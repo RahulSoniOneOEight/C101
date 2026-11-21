@@ -186,22 +186,31 @@ flutter test:                313 passed
 production Compose QC:       PASS
 ```
 
-## 8. Candidate freeze — blocked by production identifiers
+## 8. Candidate freeze — source and Flutter frozen, images pending
 
-A deployable candidate cannot be frozen yet:
+**Frozen:**
 
-1. **No registry target** was supplied, so there are no deployable
-   `@sha256` image references. A local registry would produce rehearsal
-   digests only.
-2. The production Medusa **publishable API key** does not exist until the
-   production database is created. The Flutter web artifact bakes that key at
-   build time, so hashing a build with the staging key would be wrong.
-3. Production identity (`IDENTITY_MODE=directory`, Resend key) and the
+| Item | Value |
+|---|---|
+| Source tag | `bazarbee-prod-candidate-20261122` |
+| Source commit | the commit the tag points to (`git rev-parse bazarbee-prod-candidate-20261122`) |
+| Flutter archive | `D:\BazarBee-production-artifacts\flutter-web-prod-candidate-20261122.tar.gz` |
+| Flutter SHA-256 | `4bf11a1001fd06e817df9a79ca72083347b19dfdb3c3733557d569a535cbdfa0` |
+| Flutter index SHA-256 | `b2037fbf9a81ca8b1d5272b87df1aabc297e19cf50423e14f46b405fde42cc94` |
+| Flutter build | `BUILDKART_ENVIRONMENT=production`, API `https://api.gobazarbee.com`, COD-only |
+
+The unused direct-Medusa key was removed from the Flutter build, so no
+staging publishable key is baked into the artifact.
+
+**Still missing for a complete candidate:**
+
+1. **Registry digests** — no registry target or credentials were supplied.
+   No deployable `@sha256` image references exist; no local digests were
+   misrepresented as production.
+2. Production identity (`IDENTITY_MODE=directory`, Resend key) and the
    production Cloudflare/Access values are not configured.
 
-No tag, digest or Flutter hash was fabricated. The freeze needs either a
-limited pre-provisioning authorization to create the production key, or a
-runtime-config change so Flutter does not bake it.
+No image digest was fabricated.
 
 ## 9. Cleanup
 
