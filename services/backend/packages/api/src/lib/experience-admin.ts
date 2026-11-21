@@ -8,9 +8,6 @@ import { MedusaError } from "@medusajs/framework/utils";
  */
 export function experienceAdminConfig(): { baseUrl: string; secret: string } {
   const environment = process.env.BUILDKART_ENVIRONMENT ?? "development";
-  if (environment === "production") {
-    throw new MedusaError(MedusaError.Types.NOT_FOUND, "Not found");
-  }
   // The dashboard runs inside the private compose network. Prefer the operator service origin
   // (`http://experience-api:9020` in hosted staging); a public hostname may not resolve from the
   // container and would fail DNS even though the browser can reach it.
@@ -23,11 +20,26 @@ export function experienceAdminConfig(): { baseUrl: string; secret: string } {
   if (!baseUrl) {
     throw new MedusaError(
       MedusaError.Types.UNEXPECTED_STATE,
-      "EXPERIENCE_API_URL is required for the admin proxy in staging.",
+      "EXPERIENCE_API_URL is required for the admin proxy.",
     );
   }
-  // Staging uses the same dummy service secret as the Experience API. Production never reaches
-  // this branch and must supply the real secret through the environment.
+
+  if (environment === "production") {
+    const productionSecret = process.env.EXPERIENCE_ADMIN_SERVICE_SECRET?.trim();
+    if (
+      !productionSecret ||
+      productionSecret.length < 24 ||
+      productionSecret === "buildkart-staging-dummy-admin-service-secret"
+    ) {
+      throw new MedusaError(
+        MedusaError.Types.UNEXPECTED_STATE,
+        "Production admin proxy requires a unique EXPERIENCE_ADMIN_SERVICE_SECRET.",
+      );
+    }
+    return { baseUrl, secret: productionSecret };
+  }
+
+  // Staging uses the same dummy service secret as the Experience API.
   const secret =
     process.env.EXPERIENCE_ADMIN_SERVICE_SECRET?.trim() ||
     "buildkart-staging-dummy-admin-service-secret";

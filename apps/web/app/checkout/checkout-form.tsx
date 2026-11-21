@@ -76,7 +76,7 @@ export function CheckoutForm({
 }: {
   defaultEmail: string;
   signedIn: boolean;
-  paymentMode: "simulated" | "provider";
+  paymentMode: "simulated" | "provider" | "cod";
 }) {
   const { items, ready, subtotalMinor, currency, clear } = useCart();
   const idempotencyKeyRef = useRef("");
@@ -87,7 +87,9 @@ export function CheckoutForm({
   const cartChannel =
     cartChannels.size === 1 ? (Array.from(cartChannels)[0] as "b2c" | "b2b") : null;
   const [state, setState] = useState<State>({ status: "idle" });
-  const [paymentMethod, setPaymentMethod] = useState<"razorpay" | "cod">("razorpay");
+  const [paymentMethod, setPaymentMethod] = useState<"razorpay" | "cod">(
+    paymentMode === "cod" ? "cod" : "razorpay",
+  );
   const [postalCode, setPostalCode] = useState("302001");
   const [city, setCity] = useState("Jaipur");
   const [quote, setQuote] = useState<QuoteState>({ status: "idle" });
@@ -488,6 +490,10 @@ export function CheckoutForm({
     if (!signedIn && !idempotencyKeyRef.current) {
       idempotencyKeyRef.current = crypto.randomUUID();
     }
+    if (paymentMode === "cod") {
+      await placeCodOrder(form);
+      return;
+    }
     if (paymentMode === "provider") {
       if (paymentMethod === "cod") {
         await placeCodOrder(form);
@@ -561,8 +567,8 @@ export function CheckoutForm({
               ? `The Experience API returned a canonical ${state.orderType.replaceAll(
                   "_",
                   " ",
-                )} with a ${paymentMode === "provider" ? "Razorpay" : "simulated"} payment. Your owner-scoped tracking is available in Orders.`
-              : `Your guest order is confirmed with a ${paymentMode === "provider" ? "Razorpay" : "simulated"} payment. No sign-in account or password was created. Keep this reference for support; the mobile you entered is recorded for delivery.`}
+                )} with a ${paymentMode === "provider" ? "Razorpay" : paymentMode === "cod" ? "cash on delivery" : "simulated"} payment. Your owner-scoped tracking is available in Orders.`
+              : `Your guest order is confirmed with a ${paymentMode === "provider" ? "Razorpay" : paymentMode === "cod" ? "cash on delivery" : "simulated"} payment. No sign-in account or password was created. Keep this reference for support; the mobile you entered is recorded for delivery.`}
         </p>
         <div className="order-reference">
           <span>Order reference</span>
@@ -819,12 +825,18 @@ export function CheckoutForm({
         <div className="checkout-block">
           <span className="eyebrow">Payment</span>
           <h2>
-            {paymentMode === "provider" ? "How would you like to pay?" : "Simulated prepaid payment"}
+            {paymentMode === "provider"
+              ? "How would you like to pay?"
+              : paymentMode === "cod"
+                ? "Cash on delivery"
+                : "Simulated prepaid payment"}
           </h2>
           <p className="muted">
             {paymentMode === "provider"
               ? "Pay online now with Razorpay, or choose cash on delivery and pay the seller when the order arrives."
-              : "This staging pilot records a simulated payment only. No card is charged and no money moves."}
+              : paymentMode === "cod"
+                ? "Pay the seller in cash when the order arrives. No online payment is taken."
+                : "This staging pilot records a simulated payment only. No card is charged and no money moves."}
           </p>
           {paymentMode === "provider" ? (
             <div className="payment-options" role="radiogroup" aria-label="Payment method">
@@ -863,6 +875,15 @@ export function CheckoutForm({
                 {paymentMethod === "cod" ? <span className="status-pill">Selected</span> : null}
               </button>
             </div>
+          ) : paymentMode === "cod" ? (
+            <div className="payment-choice">
+              <span className="payment-radio" aria-hidden="true">●</span>
+              <div>
+                <strong>Cash on delivery</strong>
+                <p>Pay the seller in cash when the order arrives. No online payment is taken.</p>
+              </div>
+              <span className="status-pill">Selected</span>
+            </div>
           ) : (
             <div className="payment-choice">
               <span className="payment-radio" aria-hidden="true">●</span>
@@ -894,14 +915,15 @@ export function CheckoutForm({
             : quoted
               ? paymentMode === "provider" && paymentMethod === "razorpay"
                 ? `Pay ${formatMoney(quoted.total, summaryCurrency)} with Razorpay`
-                : paymentMode === "provider" && paymentMethod === "cod"
+                : (paymentMode === "provider" && paymentMethod === "cod") || paymentMode === "cod"
                   ? `Place COD order — ${formatMoney(quoted.total, summaryCurrency)}`
                   : `Place order — ${formatMoney(quoted.total, summaryCurrency)}`
               : "Place order"}
         </button>
         <p className="field-hint checkout-terms">
-          By placing the order you confirm this is a staging test. Prices are composed by the
-          shared Experience API and re-checked server-side.
+          {paymentMode === "simulated"
+            ? "By placing the order you confirm this is a staging test. Prices are composed by the shared Experience API and re-checked server-side."
+            : "By placing the order you confirm your delivery details. Prices are re-checked server-side before the order is created."}
         </p>
       </form>
 

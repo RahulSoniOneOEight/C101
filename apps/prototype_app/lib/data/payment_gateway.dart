@@ -1,5 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../core/app_config.dart';
 import '../domain/models.dart';
 import '../domain/payment_models.dart';
 
@@ -44,8 +45,33 @@ class MockPaymentGateway implements PaymentGateway {
   }
 }
 
-/// Swappable gateway. Override this in tests or wire the live gateway here once
-/// a payment backend exists.
+/// Production prepaid is disabled in the COD-only launch. Any accidental call
+/// must fail closed instead of returning a mock "captured" payment.
+class UnsupportedPaymentGateway implements PaymentGateway {
+  const UnsupportedPaymentGateway();
+
+  @override
+  Future<PaymentResult> createAndCapture({
+    required Money amount,
+    required String orderRef,
+  }) async {
+    throw StateError(
+      'Prepaid payment is disabled in this environment; use cash on delivery.',
+    );
+  }
+
+  @override
+  Future<PaymentResult> refund({required String paymentId}) async {
+    throw StateError(
+      'Prepaid payment is disabled in this environment; no refund is available.',
+    );
+  }
+}
+
+/// Swappable gateway. Staging/dev uses the deterministic mock; production
+/// fails closed because the COD-only launch has no prepaid gateway.
 final paymentGatewayProvider = Provider<PaymentGateway>(
-  (ref) => MockPaymentGateway(),
+  (ref) => AppConfig.environment == 'production'
+      ? const UnsupportedPaymentGateway()
+      : MockPaymentGateway(),
 );
