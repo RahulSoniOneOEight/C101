@@ -1,5 +1,5 @@
 change_id: CHG-020
-revision: 4
+revision: 5
 request: >-
   Establish the governed path from the bounded hosted-staging pilot to a production release. This
   contract enumerates the production gates that must be closed, the provider and assurance
@@ -146,6 +146,6 @@ release_authorization:
   decision_ref: D-020-12
   required_roles: [release-authority, executive-sponsor, security]
   independence: waived-by-amendment-AMD-020-01
-  status: not-requested
+  status: awaiting-release-authorization
   released_candidate: null
-status: implementation-scope-approved-awaiting-gate-evidence
+status: gate-waivers-recorded-awaiting-release-decision

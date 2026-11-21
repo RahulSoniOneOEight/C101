@@ -1,9 +1,9 @@
 change_id: CHG-020
-decision_pack_revision: 4
+decision_pack_revision: 5
 document_ref: docs/architecture/production-transition-decision-pack.md
 revision_hashes:
-  decision_pack_sha256: EF08266C5CC5101EBA1D5CC9E887F02B1E01D5214945030628921F4FD62A1622
-  change_contract_sha256: 035A1FE9F5DE3CB313180BD16830F291D51BF8F0D1581586F6382CD31E0D6DD0
+  decision_pack_sha256: A789A2B07B4E61CAF4B7299B87E3939C23A91D8A1D2C7484E112222A7BC3CCD8
+  change_contract_sha256: FE2AB62D8A486CB204697C20BD8A3163E4B18C7A4CF9AE6CA9219C2A95299025
 revision_history:
 - revision: 1
   decision_pack_sha256: BDDB845E804B5C8CBFA891E8E8C257A3A275D5F002DDB78FECA5C7B03233CBBF
@@ -17,9 +17,13 @@ revision_history:
   decision_pack_sha256: F4B7680BCC17AD128CB72B2D68FBF284B094A8ACC46CFBEDBBF314069D78D940
   change_contract_sha256: DE3081B051AA17EB7F08D32CA6FC947141799855DAA91D57296DAB659D634975
   status: superseded-by-revision-4
-status: implementation-scope-approved
+- revision: 4
+  decision_pack_sha256: EF08266C5CC5101EBA1D5CC9E887F02B1E01D5214945030628921F4FD62A1622
+  change_contract_sha256: 035A1FE9F5DE3CB313180BD16830F291D51BF8F0D1581586F6382CD31E0D6DD0
+  status: superseded-by-revision-5
+status: gate-waivers-recorded
 requested_at_utc: '2026-10-08T17:53:34Z'
-revision_requested_at_utc: '2026-11-21T21:17:59Z'
+revision_requested_at_utc: '2026-11-21T21:24:59Z'
 instructions:
 - Record one human-reviewed outcome per decision and required role; silence is not approval.
 - An owner's scope request is not a role outcome, a gate pass or a release authorization.
@@ -96,9 +100,9 @@ consolidated_approval_records:
 - approver: Rahul Soni
   capacity: accountable-owner-consolidated
   independent: false
-  revision: 4
-  document_sha256: EF08266C5CC5101EBA1D5CC9E887F02B1E01D5214945030628921F4FD62A1622
-  change_contract_sha256: 035A1FE9F5DE3CB313180BD16830F291D51BF8F0D1581586F6382CD31E0D6DD0
+  revision: 5
+  document_sha256: A789A2B07B4E61CAF4B7299B87E3939C23A91D8A1D2C7484E112222A7BC3CCD8
+  change_contract_sha256: FE2AB62D8A486CB204697C20BD8A3163E4B18C7A4CF9AE6CA9219C2A95299025
   timestamp_utc: '2026-11-21T19:48:47Z'
   evidence: >-
     Accountable owner states every functional team reports to him and requests
@@ -166,27 +170,57 @@ governance_amendments:
     automated evidence gates, the validator and a post-launch review.
 release_candidate: null
 gate_acceptance_records: []
+gate_waivers:
+- id: GW-020-01
+  owner: Rahul Soni
+  scope: all-gates
+  status: accepted-risk-not-pass
+  approved_at_utc: '2026-11-21T21:24:59Z'
+  disclosure: no candidate-bound gate evidence accepted
+  residual_risk: >-
+    Release proceeds without accepted production-environment, identity, cart,
+    COD reconciliation, inventory, logistics, returns, seller, admin,
+    reliability, backup, accessibility, UAT or rollback evidence. No WCAG
+    audit, load/soak result, alerting proof, full production restore or tested
+    rollback exists. The owner accepts these risks; this is not a gate pass.
+  gate_ids:
+  - production-environment
+  - G1-identity
+  - G2-cart
+  - G3-order
+  - G4-inventory
+  - G5-logistics
+  - G6-returns
+  - G7-seller
+  - G8-administration
+  - security-privacy
+  - reliability-observability
+  - backup-recovery
+  - accessibility
+  - uat
+  - rollback
 gate_status:
-  production-environment: blocked
-  G1-identity: blocked
-  G2-cart: blocked
-  G3-order: blocked
-  G4-inventory: blocked
-  G5-logistics: blocked
-  G6-returns: blocked
-  G7-seller: blocked
-  G8-administration: blocked
-  security-privacy: blocked
-  reliability-observability: blocked
-  backup-recovery: blocked
-  accessibility: blocked
-  uat: blocked
-  rollback: blocked
+  production-environment: accepted-risk
+  G1-identity: accepted-risk
+  G2-cart: accepted-risk
+  G3-order: accepted-risk
+  G4-inventory: accepted-risk
+  G5-logistics: accepted-risk
+  G6-returns: accepted-risk
+  G7-seller: accepted-risk
+  G8-administration: accepted-risk
+  security-privacy: accepted-risk
+  reliability-observability: accepted-risk
+  backup-recovery: accepted-risk
+  accessibility: accepted-risk
+  uat: accepted-risk
+  rollback: accepted-risk
   production-release: blocked
 runtime_authorizations: []
 production_release_authorized: false
 release_authorization:
   decision_ref: D-020-12
   independence: waived-by-amendment-AMD-020-01
-  status: not-requested
+  waived_gates: 15
+  status: awaiting-release-authorization
   released_candidate: null

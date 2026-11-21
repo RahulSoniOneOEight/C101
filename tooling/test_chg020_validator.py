@@ -67,6 +67,8 @@ def main() -> None:
 
     # Case A: only the release decision approved while gates remain open -> must be rejected.
     case_a = copy.deepcopy(base)
+    case_a["gate_waivers"] = []
+    case_a["gate_status"] = {key: "blocked" for key in case_a["gate_status"]}
     case_a["approval_records"] = [
         approval(base, "D-020-12", role, "approved")
         for role in ["release-authority", "executive-sponsor", "security"]
@@ -88,6 +90,8 @@ def main() -> None:
     # candidate-bound evidence must prevent release and gate passes.
     case_c = copy.deepcopy(base)
     case_c["consolidated_approval_records"] = []
+    case_c["gate_waivers"] = []
+    case_c["gate_status"] = {key: "blocked" for key in case_c["gate_status"]}
     case_c["approval_records"] = [
         approval(base, decision["id"], role, "approved")
         for decision in base["decisions"]

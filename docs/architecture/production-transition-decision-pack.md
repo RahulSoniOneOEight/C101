@@ -1,7 +1,7 @@
 # BuildKart Production Transition Decision Pack
 
 **Change Contract:** `CHG-020`
-**Revision:** 4 — AMD-020-01 single-owner release authorization, independence disclosed
+**Revision:** 5 — AMD-020-01 single-owner release plus GW-020-01 gate risk waiver
 **Status:** Implementation scope approved; release gates awaiting candidate-bound evidence
 **Scope:** Governed transition from the bounded hosted-staging pilot to a production release
 
@@ -172,3 +172,22 @@ This amendment does **not**:
 approve a release containing unverified defects. Compensating controls are the
 automated evidence gates, the validator and a post-launch review. This risk is
 accepted by the accountable owner and must be disclosed in the release record.
+
+## 12. Gate risk waiver GW-020-01 — owner acceptance, 2026-11-22
+
+The accountable owner waived **all 15 gates** as accepted risk. This is
+explicitly **not a gate pass** and not evidence. Gate status is
+`accepted-risk`, and the release record must disclose the waived gates.
+
+Accepted residual risks include:
+
+- no accepted production-environment, identity, cart, COD reconciliation,
+  inventory, logistics, returns, seller, admin, reliability, backup,
+  accessibility, UAT or rollback evidence;
+- no WCAG 2.2 AA audit, load/soak result, alerting proof, full production
+  restore or tested rollback;
+- one person can authorize release without an independent check (AMD-020-01).
+
+This waiver does **not** remove the candidate manifest requirement: the exact
+tag, registry `@sha256` digests, migrations and Flutter hash must still be
+frozen before `D-020-12`. It does not authorize provisioning by itself.

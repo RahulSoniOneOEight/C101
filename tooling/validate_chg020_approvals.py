@@ -23,7 +23,7 @@ PACK = ROOT / "docs" / "architecture" / "production-transition-decision-pack.md"
 ALLOWED = {"approved", "approved-with-amendment", "rejected", "deferred"}
 PASSING = {"approved"}
 RELEASE_DECISION = "D-020-12"
-EXPECTED_REVISION = 4
+EXPECTED_REVISION = 5
 CONSOLIDATED_SCOPE = "D-020-01..D-020-11 implementation-scope"
 HEX64 = re.compile(r"[0-9a-fA-F]{64}")
 
@@ -274,6 +274,27 @@ def main() -> None:
         assert len(reviewers) >= minimum_reviewers, f"{gate} needs human review"
         accepted_gates.add(gate)
 
+    waived_gates: set[str] = set()
+    for waiver in ledger.get("gate_waivers", []):
+        assert waiver["status"] == "accepted-risk-not-pass", (
+            "gate waivers must be recorded as accepted risk, not pass"
+        )
+        assert waiver["owner"] == (ledger.get("single_owner_accountability") or {}).get(
+            "accountable_owner"
+        ), "gate waiver owner must be the accountable owner"
+        assert waiver["approved_at_utc"].endswith("Z")
+        assert waiver["disclosure"].strip()
+        assert waiver["residual_risk"].strip()
+        for gate in waiver["gate_ids"]:
+            assert gate in GATE_OWNER, f"unknown gate waiver: {gate}"
+            assert gate not in waived_gates, f"duplicate gate waiver: {gate}"
+            waived_gates.add(gate)
+
+    assert not (accepted_gates & waived_gates), "a gate cannot be both passed and waived"
+    if waived_gates:
+        assert release_waiver, "gate waivers require amendment AMD-020-01"
+
+    all_gates_release_eligible = (accepted_gates | waived_gates) == set(GATE_OWNER)
     all_gate_evidence_passed = accepted_gates == set(GATE_OWNER)
 
     outstanding = {
@@ -284,7 +305,7 @@ def main() -> None:
     release_blocking = any(item.startswith(f"{RELEASE_DECISION}/") for item in blocking)
     release_approved = required[RELEASE_DECISION] <= outcomes[RELEASE_DECISION]
     if release_approved and not release_blocking:
-        assert implementation_approved and all_gate_evidence_passed, (
+        assert implementation_approved and all_gates_release_eligible, (
             "production release cannot be authorized while gates remain open"
         )
         release_signers = {names[(RELEASE_DECISION, role)] for role in release_roles}
@@ -298,11 +319,16 @@ def main() -> None:
             )
     production_release_authorized = (
         release_approved and not release_blocking
-        and implementation_approved and all_gate_evidence_passed
+        and implementation_approved and all_gates_release_eligible
     )
 
     expected_gates: dict[str, str] = {
-        key: ("pass" if key in accepted_gates else "blocked") for key in GATE_OWNER
+        key: (
+            "pass"
+            if key in accepted_gates
+            else "accepted-risk" if key in waived_gates else "blocked"
+        )
+        for key in GATE_OWNER
     }
     expected_gates["production-release"] = "authorized" if production_release_authorized else "blocked"
 
@@ -312,10 +338,14 @@ def main() -> None:
     if production_release_authorized:
         change_status = ledger_status = "production-release-authorized"
         release_status = "authorized"
+    elif implementation_approved and all_gates_release_eligible:
+        change_status = "gate-waivers-recorded-awaiting-release-decision"
+        ledger_status = "gate-waivers-recorded"
+        release_status = "awaiting-release-authorization"
     elif implementation_approved:
         change_status = "implementation-scope-approved-awaiting-gate-evidence"
         ledger_status = "implementation-scope-approved"
-        release_status = "awaiting-release-authorization" if all_gate_evidence_passed else "not-requested"
+        release_status = "not-requested"
     else:
         change_status = "proposed-awaiting-human-approval"
         ledger_status = "awaiting-human-review"
@@ -345,6 +375,7 @@ def main() -> None:
         print(f"- {decision}: {', '.join(roles)}")
     print(f"Implementation scope approved: {'YES' if implementation_approved else 'NO'}")
     print(f"Candidate-bound gate evidence accepted: {len(accepted_gates)}/{len(GATE_OWNER)}")
+    print(f"Gates waived as accepted risk: {len(waived_gates)}/{len(GATE_OWNER)}")
     print(f"Production release authorized: {'YES' if production_release_authorized else 'NO'}")
 
 
