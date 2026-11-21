@@ -348,9 +348,19 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
   }
   const adminServiceSecret =
     env.BUILDKART_ADMIN_SERVICE_SECRET?.trim() ||
-    "buildkart-staging-dummy-admin-service-secret";
-  if (adminServiceSecret.length < 24) {
-    throw new Error("BUILDKART_ADMIN_SERVICE_SECRET must be at least 24 characters when configured.");
+    (environment === "production" ? undefined : "buildkart-staging-dummy-admin-service-secret");
+  if (!adminServiceSecret || adminServiceSecret.length < 24) {
+    throw new Error(
+      environment === "production"
+        ? "BUILDKART_ADMIN_SERVICE_SECRET is required in production and must be at least 24 characters."
+        : "BUILDKART_ADMIN_SERVICE_SECRET must be at least 24 characters when configured.",
+    );
+  }
+  if (
+    environment === "production" &&
+    adminServiceSecret === "buildkart-staging-dummy-admin-service-secret"
+  ) {
+    throw new Error("BUILDKART_ADMIN_SERVICE_SECRET must not use the staging default in production.");
   }
 
   const evidenceDir = env.EVIDENCE_DIR?.trim() || "./data/evidence";
