@@ -21,11 +21,21 @@ evidence covers and what is still missing.
 | G7-seller | PARTIAL | Seller shipment authorization | Full seller journey, settlement, seller UAT |
 | G8-administration | PARTIAL | Ops pages/staff, RBAC, Cloudflare sync (mocked) | Ops UAT, audited override/DLQ drill |
 | security-privacy | WAIVER-DEPENDENT | Owner risk acceptance `RA-020-01` | Formal waiver or security evidence; cannot be a `pass` |
-| reliability-observability | MISSING | None | Load/soak, SLOs, dashboards, alerts |
+| reliability-observability | PARTIAL | `/metrics`, worker metrics, `load-test.ts` with PS-10 targets | Executed load/soak, approved SLOs, alert rules/dashboards, on-call |
 | backup-recovery | PARTIAL | Staging five-DB restore | Production full restore, independent key escrow, RPO/RTO |
-| accessibility | MISSING | Flutter tests only | WCAG 2.2 AA audit |
+| accessibility | PARTIAL | Semantics widgets and `browse_controls_test.dart` | WCAG 2.2 AA audit, contrast/touch/keyboard/screen-reader |
 | uat | WAIVER-DEPENDENT | Owner skipped | Formal waiver or named sign-off |
 | rollback | MISSING | None | Tested app/schema/config rollback |
+
+## Missing-evidence detail
+
+| Area | Checked | What exists | What is actually missing |
+|---|---|---|---|
+| Reliability | `load-test.ts`, `/metrics`, worker metrics, PS-10 targets | Instrumentation and a load script | A recorded run at approved load, SLO sign-off, alerting/dashboards, on-call |
+| Accessibility | Flutter semantics tests and `Semantics` widgets | Partial semantics coverage | WCAG 2.2 AA audit across customer, seller and admin; contrast, touch targets, keyboard and screen reader |
+| Rollback | Hosted scripts and docs | Only comments/prose | A rehearsed application/schema rollback or forward-fix with recorded result |
+| Backup/recovery | `restore-proof.sh`, `backup-postgres.sh` | Staging five-DB restore | Full production-like restore of DBs, media, evidence, config, Redis/NATS; escrowed key |
+| Production environment | Production Compose + tunnel example | Blueprint and structural QC | A running isolated preview with TLS, private data and port/tunnel proof |
 
 ## What closes the matrix
 
