@@ -1,7 +1,7 @@
 # BuildKart Production Transition Decision Pack
 
 **Change Contract:** `CHG-020`
-**Revision:** 3 — disclosed single-owner accountability; revision 1 received no approval records
+**Revision:** 4 — AMD-020-01 single-owner release authorization, independence disclosed
 **Status:** Implementation scope approved; release gates awaiting candidate-bound evidence
 **Scope:** Governed transition from the bounded hosted-staging pilot to a production release
 
@@ -65,7 +65,9 @@ record must state that review was not independent.
 
 - Requires `G1`–`G8` and the cross-cutting gates to be `pass` for the **same immutable release
   candidate**.
-- Requires Release Authority, Executive Sponsor and Security to each record approval.
+- Requires Release Authority, Executive Sponsor and Security to each record approval. Under
+  amendment AMD-020-01, the accountable owner may hold all three roles without an independent
+  reviewer; the disclosure and residual risk are recorded below.
 - Is recorded as a distinct, hash-bound outcome; it is never inferred from gate approvals alone.
 - Cannot be self-authorized by any agent, and cannot be granted from a chat instruction.
 
@@ -116,9 +118,11 @@ consolidated approval. Revision 3 records that structure honestly:
   Logistics, Marketplace, Operations or Integration team, and it creates no
   test result. Gate acceptance remains evidence-bound and must disclose
   non-independent review.
-- `D-020-12` is **not** covered. It stays `not-requested` until a frozen
-  candidate and accepted G1–G8/cross-cutting evidence exist, and it requires a
-  distinct release decision.
+- `D-020-12` is **not** covered by consolidation. It stays `not-requested`
+  until a frozen candidate and accepted G1–G8/cross-cutting evidence exist.
+  Amendment AMD-020-01 separately permits the owner to hold the release roles
+  without an independent reviewer; that is disclosed, not disguised as
+  independent approval.
 - Independent second approval for consequential superadmin actions remains an
   open operational control. A single owner cannot provide it; record the
   accepted compensating control or limit those actions instead of pretending
@@ -145,3 +149,26 @@ performed under this direction. The `security-privacy` gate therefore remains
 **owner-accepted-risk**, not `pass`. `D-020-12` still requires the separate
 release decision and the remaining functional evidence; this acceptance does
 not authorize production provisioning or launch.
+
+## 11. Amendment AMD-020-01 — single-owner release authorization
+
+**Effective:** 2026-11-22. **Approved by:** Rahul Soni, accountable owner.
+**Scope:** independence requirement for `D-020-12` only.
+
+Release Authority, Executive Sponsor and Security may be held by the same
+accountable owner, with **no independent reviewer**. The validator accepts
+this only when the amendment is recorded in the approval ledger and the
+contract carries the matching waiver reference.
+
+This amendment does **not**:
+
+- make any gate `pass`;
+- remove the candidate-bound test evidence requirement;
+- remove the frozen tag, registry-digest, migration or Flutter-hash manifest;
+- authorize provisioning by itself; `D-020-12` must still be recorded for the
+  exact candidate.
+
+**Residual risk:** production release has no independent check. One person can
+approve a release containing unverified defects. Compensating controls are the
+automated evidence gates, the validator and a post-launch review. This risk is
+accepted by the accountable owner and must be disclosed in the release record.

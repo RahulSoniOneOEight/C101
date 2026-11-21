@@ -23,7 +23,7 @@ PACK = ROOT / "docs" / "architecture" / "production-transition-decision-pack.md"
 ALLOWED = {"approved", "approved-with-amendment", "rejected", "deferred"}
 PASSING = {"approved"}
 RELEASE_DECISION = "D-020-12"
-EXPECTED_REVISION = 3
+EXPECTED_REVISION = 4
 CONSOLIDATED_SCOPE = "D-020-01..D-020-11 implementation-scope"
 HEX64 = re.compile(r"[0-9a-fA-F]{64}")
 
@@ -108,6 +108,28 @@ def main() -> None:
 
     for request in ledger.get("owner_requests", []):
         assert request["requester"].strip()
+
+    amendments = {a["id"]: a for a in ledger.get("governance_amendments", [])}
+    release_waiver = amendments.get("AMD-020-01")
+    if release_waiver:
+        assert release_waiver["scope"] == "release-independence"
+        assert release_waiver["status"] == "approved"
+        assert release_waiver["approved_by"].strip()
+        assert release_waiver["disclosure"].strip()
+        assert release_waiver["residual_risk"].strip()
+        assert change["release_authorization"].get("independence") == (
+            "waived-by-amendment-AMD-020-01"
+        ), "contract must record the release-independence waiver"
+        assert ledger["release_authorization"].get("independence") == (
+            "waived-by-amendment-AMD-020-01"
+        ), "ledger must record the release-independence waiver"
+        assert (ledger.get("single_owner_accountability") or {}).get(
+            "release_independence"
+        ) == "waived-by-amendment-AMD-020-01", "single-owner record must disclose the waiver"
+    else:
+        assert change["release_authorization"].get("independence") is None, (
+            "contract claims a waiver but no amendment is recorded"
+        )
 
     single_owner = ledger.get("single_owner_accountability") or {}
     model = change.get("approval_model") or {}
@@ -265,9 +287,15 @@ def main() -> None:
         assert implementation_approved and all_gate_evidence_passed, (
             "production release cannot be authorized while gates remain open"
         )
-        assert len({names[(RELEASE_DECISION, role)] for role in release_roles}) >= 2, (
-            "production release needs an independent security reviewer"
-        )
+        release_signers = {names[(RELEASE_DECISION, role)] for role in release_roles}
+        if release_waiver:
+            assert release_waiver["approved_by"].casefold() in release_signers, (
+                "release signer must match the recorded amendment owner"
+            )
+        else:
+            assert len(release_signers) >= 2, (
+                "production release needs an independent security reviewer"
+            )
     production_release_authorized = (
         release_approved and not release_blocking
         and implementation_approved and all_gate_evidence_passed

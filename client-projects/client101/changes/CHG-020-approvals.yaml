@@ -1,9 +1,9 @@
 change_id: CHG-020
-decision_pack_revision: 3
+decision_pack_revision: 4
 document_ref: docs/architecture/production-transition-decision-pack.md
 revision_hashes:
-  decision_pack_sha256: F4B7680BCC17AD128CB72B2D68FBF284B094A8ACC46CFBEDBBF314069D78D940
-  change_contract_sha256: DE3081B051AA17EB7F08D32CA6FC947141799855DAA91D57296DAB659D634975
+  decision_pack_sha256: EF08266C5CC5101EBA1D5CC9E887F02B1E01D5214945030628921F4FD62A1622
+  change_contract_sha256: 035A1FE9F5DE3CB313180BD16830F291D51BF8F0D1581586F6382CD31E0D6DD0
 revision_history:
 - revision: 1
   decision_pack_sha256: BDDB845E804B5C8CBFA891E8E8C257A3A275D5F002DDB78FECA5C7B03233CBBF
@@ -13,9 +13,13 @@ revision_history:
   decision_pack_sha256: B3CA2DFEC8FFB29EC71F229E32BD1A296C17B5CFB0E98A2F801171E34EF8958C
   change_contract_sha256: 4E7B51C0D959ABE538FEB5DE0B3B978E2B734CDE7238FA40E959023E08E5FE8B
   status: superseded-by-revision-3
+- revision: 3
+  decision_pack_sha256: F4B7680BCC17AD128CB72B2D68FBF284B094A8ACC46CFBEDBBF314069D78D940
+  change_contract_sha256: DE3081B051AA17EB7F08D32CA6FC947141799855DAA91D57296DAB659D634975
+  status: superseded-by-revision-4
 status: implementation-scope-approved
 requested_at_utc: '2026-10-08T17:53:34Z'
-revision_requested_at_utc: '2026-11-21T19:48:47Z'
+revision_requested_at_utc: '2026-11-21T21:17:59Z'
 instructions:
 - Record one human-reviewed outcome per decision and required role; silence is not approval.
 - An owner's scope request is not a role outcome, a gate pass or a release authorization.
@@ -79,6 +83,7 @@ single_owner_accountability:
   accountable_owner: Rahul Soni
   reporting_structure: all-functional-teams-report-to-owner
   independence: none-within-organisation
+  release_independence: waived-by-amendment-AMD-020-01
   scope: D-020-01..D-020-11 implementation-scope
   approved_at_utc: '2026-11-21T19:48:47Z'
   approval_source: accountable-owner-instruction-in-conversation
@@ -91,9 +96,9 @@ consolidated_approval_records:
 - approver: Rahul Soni
   capacity: accountable-owner-consolidated
   independent: false
-  revision: 3
-  document_sha256: F4B7680BCC17AD128CB72B2D68FBF284B094A8ACC46CFBEDBBF314069D78D940
-  change_contract_sha256: DE3081B051AA17EB7F08D32CA6FC947141799855DAA91D57296DAB659D634975
+  revision: 4
+  document_sha256: EF08266C5CC5101EBA1D5CC9E887F02B1E01D5214945030628921F4FD62A1622
+  change_contract_sha256: 035A1FE9F5DE3CB313180BD16830F291D51BF8F0D1581586F6382CD31E0D6DD0
   timestamp_utc: '2026-11-21T19:48:47Z'
   evidence: >-
     Accountable owner states every functional team reports to him and requests
@@ -147,6 +152,18 @@ risk_acceptances:
   - No independent pentest, ASV/SAST or secret-scan attestation
   - No production secrets or production Cloudflare account
   effect: security-privacy gate remains owner-accepted-risk, not pass
+governance_amendments:
+- id: AMD-020-01
+  subject: single-owner release authorization
+  scope: release-independence
+  approved_by: Rahul Soni
+  approved_at_utc: '2026-11-21T21:17:59Z'
+  status: approved
+  disclosure: no independent release reviewer
+  residual_risk: >-
+    Production release has no independent check. One person may approve a
+    release containing unverified defects. Compensating controls are the
+    automated evidence gates, the validator and a post-launch review.
 release_candidate: null
 gate_acceptance_records: []
 gate_status:
@@ -170,5 +187,6 @@ runtime_authorizations: []
 production_release_authorized: false
 release_authorization:
   decision_ref: D-020-12
+  independence: waived-by-amendment-AMD-020-01
   status: not-requested
   released_candidate: null

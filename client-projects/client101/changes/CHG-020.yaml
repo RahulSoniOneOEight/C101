@@ -1,5 +1,5 @@
 change_id: CHG-020
-revision: 3
+revision: 4
 request: >-
   Establish the governed path from the bounded hosted-staging pilot to a production release. This
   contract enumerates the production gates that must be closed, the provider and assurance
@@ -89,6 +89,7 @@ approval_model:
   decision_to_implement: D-020-01..D-020-11
   evidence_acceptance: separate-candidate-bound-gate-records
   release_decision: D-020-12
+  release_independence: waived-by-amendment-AMD-020-01
   explanation: >-
     Every functional team reports to the accountable owner. His approval is
     recorded in a consolidated owner capacity for implementation scope only.
@@ -124,7 +125,9 @@ constraints:
 - Production customer data, providers and release remain unauthorized until their gate decisions pass.
 - Production secrets, keystores and credentials are never committed to Git or recorded in chat.
 - Numeric RPO/RTO, SLO and performance targets require explicit human approval.
-- No role, and no agent, may self-authorize production release.
+- Production release requires the separate D-020-12 decision. Amendment AMD-020-01 permits the
+  accountable owner to hold the release roles without an independent reviewer; the residual risk
+  is recorded and disclosed.
 - Consolidated owner approval covers D-020-01..11 implementation scope only and is disclosed as
   non-independent; it is not gate evidence or a production-release authorization.
 - Gate acceptance requires candidate-bound test evidence even under the single-owner model.
@@ -142,6 +145,7 @@ decision_approval:
 release_authorization:
   decision_ref: D-020-12
   required_roles: [release-authority, executive-sponsor, security]
+  independence: waived-by-amendment-AMD-020-01
   status: not-requested
   released_candidate: null
 status: implementation-scope-approved-awaiting-gate-evidence

@@ -127,6 +127,12 @@ def main() -> None:
     assert not ok and "D-020-12 cannot be consolidated" in message, message
     print("PASS G: consolidated approval cannot cover the release decision.")
 
+    case_h = copy.deepcopy(base)
+    case_h["governance_amendments"] = []
+    ok, message = run_validator(module, case_h)
+    assert not ok and "no amendment is recorded" in message, message
+    print("PASS H: release waiver without a recorded amendment is rejected.")
+
     print("PASS: CHG-020 release guards hold.")
 
 
