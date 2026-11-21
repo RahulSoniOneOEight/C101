@@ -66,9 +66,11 @@ void main() {
 
   testWidgets('Onboarding shows the welcome content and benefits',
       (tester) async {
-    await tester.pumpWidget(MaterialApp(
-      theme: AgencyTheme.light(),
-      home: const OnboardingScreen(),
+    await tester.pumpWidget(ProviderScope(
+      child: MaterialApp(
+        theme: AgencyTheme.light(),
+        home: const OnboardingScreen(),
+      ),
     ));
     await tester.pumpAndSettle();
 

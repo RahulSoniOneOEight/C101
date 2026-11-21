@@ -32,10 +32,12 @@ class AppConfig {
     defaultValue: 'http://localhost:9020',
   );
 
+  /// Only the unused direct-Medusa client needs this. The app's live traffic
+  /// goes through the Experience API, which holds the server-side key, so a
+  /// production build must not bake a staging publishable key.
   static const String medusaPublishableKey = String.fromEnvironment(
     'MEDUSA_PUBLISHABLE_KEY',
-    defaultValue:
-        'pk_2e029a34f69466612ff50c36ba44e37f87dc05e99f8d291ec25096a5a2d37235',
+    defaultValue: '',
   );
 
   /// Whether the storefront may fall back to the seeded demo catalog when the
@@ -76,9 +78,9 @@ class AppConfig {
 
   static void validateForRelease() {
     if (!kReleaseMode) return;
-    if (environment != 'staging') {
+    if (environment != 'staging' && environment != 'production') {
       throw StateError(
-          'Release builds for this pilot must set BUILDKART_ENVIRONMENT=staging.');
+          'Release builds must set BUILDKART_ENVIRONMENT=staging or production.');
     }
     for (final entry in <String, String>{
       'EXPERIENCE_API_BASE_URL': experienceApiBaseUrl,

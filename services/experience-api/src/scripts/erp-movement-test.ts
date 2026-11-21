@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { loadConfig } from "../config.js";
 import { TrytonClient } from "../tryton/client.js";
+import { createPilotSession } from "./pilot-session.js";
 
 /**
  * E-017-017 Tryton staging movement and accounting evidence.
@@ -11,7 +12,13 @@ import { TrytonClient } from "../tryton/client.js";
  */
 
 const config = loadConfig(process.env);
-const BASE = `http://localhost:${config.port}`;
+const BASE = (process.env.EXPERIENCE_BASE_URL ?? `http://localhost:${config.port}`).replace(/\/+$/, "");
+const adminSecret = process.env.BUILDKART_ADMIN_SERVICE_SECRET;
+const pilot = await createPilotSession(BASE);
+const adminHeaders = {
+  ...(adminSecret ? { "x-buildkart-admin-service-secret": adminSecret } : {}),
+  authorization: `Bearer ${pilot.token}`,
+};
 const client = new TrytonClient(config);
 
 const SKU = "ERP-MOVEMENT-TEST-SKU";
@@ -23,14 +30,14 @@ async function api(
 ): Promise<{ status: number; body: Record<string, unknown> }> {
   const r = await fetch(`${BASE}${path}`, {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers: { "content-type": "application/json", ...adminHeaders },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   return { status: r.status, body: (await r.json().catch(() => ({}))) as Record<string, unknown> };
 }
 
 async function apiGet<T>(path: string): Promise<T> {
-  const r = await fetch(`${BASE}${path}`);
+  const r = await fetch(`${BASE}${path}`, { headers: adminHeaders });
   if (!r.ok) throw new Error(`${path} -> ${r.status}`);
   return (await r.json()) as T;
 }
@@ -44,8 +51,13 @@ try {
   await api("/v1/admin/tryton/variants", { sku: SKU, name: "ERP Movement Test SKU", price: 10000 });
   await api("/v1/admin/inventory/available", { sku: SKU, available: 10 });
 
-  // Commit path: reserve -> draft move, commit -> allocated (assigned).
-  const commitRef = `erp-${runId}-commit`;
+  // Reserve requires a real checkout reference owned by the pilot session.
+  const commitCart = await api("/v1/carts", {
+    region_id: config.medusaRegionId,
+    currency_code: "inr",
+  });
+  assert.ok(commitCart.body.id, "commit cart id is required");
+  const commitRef = String(commitCart.body.id);
   const reserve = await api(`/v1/checkouts/${commitRef}/reserve`, { sku: SKU, quantity: 1 });
   assert.equal(reserve.status, 201, "reserve should succeed");
   const moveId = reserve.body.tryton_move_id as number;
@@ -58,7 +70,12 @@ try {
   assert.equal(await moveState(moveId), "assigned", "committed move should be assigned");
 
   // Release path: reserve -> release -> cancelled move.
-  const releaseRef = `erp-${runId}-release`;
+  const releaseCart = await api("/v1/carts", {
+    region_id: config.medusaRegionId,
+    currency_code: "inr",
+  });
+  assert.ok(releaseCart.body.id, "release cart id is required");
+  const releaseRef = String(releaseCart.body.id);
   const reserve2 = await api(`/v1/checkouts/${releaseRef}/reserve`, { sku: SKU, quantity: 1 });
   const moveId2 = reserve2.body.tryton_move_id as number;
   assert.ok(moveId2, "second reserve must create a move");

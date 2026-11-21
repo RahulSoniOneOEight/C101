@@ -1,0 +1,24 @@
+# Staging-only static Flutter connector. It runs alongside the existing
+# buildkart-flutter container, which stays on Coolify/Traefik for DNS rollback.
+# This is NOT the production Compose project.
+name: bazarbee-staging-flutter-tunnel
+
+services:
+  flutter:
+    image: nginx:1.27-alpine
+    pull_policy: never
+    restart: unless-stopped
+    volumes:
+      - /opt/buildkart-flutter/web:/usr/share/nginx/html:ro
+      - ./flutter-nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    networks: [tunnel]
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+networks:
+  tunnel:
+    external: true
+    name: buildkart-hosted-pilot_tunnel

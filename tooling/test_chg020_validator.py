@@ -1,13 +1,4 @@
-"""Negative tests for the CHG-020 validator's release guards.
-
-Proves two safety properties:
-
-A. Approving only the production-release decision (D-020-12) while the gate decisions remain open
-   is rejected — a release cannot be authorized before its gates pass.
-B. Explicitly rejecting the production-release decision keeps production unauthorized.
-
-Run: python tooling/test_chg020_validator.py
-"""
+"""CHG-020 release guards: no release or gate pass from chat, role approvals or fake status."""
 
 from __future__ import annotations
 
@@ -44,7 +35,7 @@ def approval(ledger: dict, decision: str, role: str, outcome: str) -> dict:
         "outcome": outcome,
         "evidence": "Negative-test fixture; not a real approval.",
         "timestamp_utc": "2026-10-08T00:00:00Z",
-        "revision": 1,
+        "revision": ledger["decision_pack_revision"],
         "document_sha256": hashes["decision_pack_sha256"],
         "change_contract_sha256": hashes["change_contract_sha256"],
     }
@@ -92,6 +83,49 @@ def main() -> None:
     assert ok, f"validator rejected an explicit release denial: {output}"
     assert "Production release authorized: NO" in output
     print("PASS B: rejected release decision keeps production unauthorized.")
+
+    # Even if every role is *claimed* to approve every decision, missing
+    # candidate-bound evidence must prevent release and gate passes.
+    case_c = copy.deepcopy(base)
+    case_c["consolidated_approval_records"] = []
+    case_c["approval_records"] = [
+        approval(base, decision["id"], role, "approved")
+        for decision in base["decisions"]
+        for role in decision["required_roles"]
+    ]
+    ok, message = run_validator(module, case_c)
+    assert not ok and "gates remain open" in message, message
+    print("PASS C: claimed approvals for all roles cannot bypass missing gate evidence.")
+
+    case_d = copy.deepcopy(base)
+    case_d["gate_status"]["G1-identity"] = "pass"
+    ok, message = run_validator(module, case_d)
+    assert not ok and "gate_status[G1-identity]" in message, message
+    print("PASS D: a forged gate pass without acceptance is rejected.")
+
+    case_e = copy.deepcopy(base)
+    case_e["revision_hashes"]["decision_pack_sha256"] = "0" * 64
+    ok, message = run_validator(module, case_e)
+    assert not ok and "decision-pack hash is stale" in message, message
+    print("PASS E: an unreviewed document baseline is rejected.")
+
+    ok, output = run_validator(module, base)
+    assert ok, output
+    assert "34 role outcomes recorded" in output
+    assert "Implementation scope approved: YES" in output
+    assert "Candidate-bound gate evidence accepted: 0/" in output
+    assert "Production release authorized: NO" in output
+    print("PASS F: disclosed owner consolidation approves scope but no gates.")
+
+    case_g = copy.deepcopy(base)
+    case_g["consolidated_approval_records"][0]["decision_records"].append({
+        "decision_id": "D-020-12",
+        "roles": ["release-authority", "executive-sponsor", "security"],
+        "outcome": "approved",
+    })
+    ok, message = run_validator(module, case_g)
+    assert not ok and "D-020-12 cannot be consolidated" in message, message
+    print("PASS G: consolidated approval cannot cover the release decision.")
 
     print("PASS: CHG-020 release guards hold.")
 

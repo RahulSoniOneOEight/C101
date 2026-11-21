@@ -10,7 +10,7 @@ import { loadConfig } from "../config.js";
  */
 
 const config = loadConfig(process.env);
-const BASE = `http://localhost:${config.port}`;
+const BASE = (process.env.EXPERIENCE_BASE_URL ?? `http://localhost:${config.port}`).replace(/\/+$/, "");
 
 async function getJson<T>(path: string): Promise<T> {
   const r = await fetch(`${BASE}${path}`);

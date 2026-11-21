@@ -2278,7 +2278,35 @@ async function completeCanonicalCart(input: {
         quantity: number;
         line_id?: string;
       }> = [];
+      // Reuse an explicit /reserve move instead of creating a second Tryton move for the
+      // same line. The correlation store correctly refuses to replace an established
+      // tryton_move_id with a different one.
+      const existingReservation = await reservations.getReservation(cartId);
+      const existingLine = existingReservation?.move_id
+        ? (cart.items ?? []).find((item) => {
+            const offer = item.metadata?.offer_id
+              ? offerById.get(item.metadata.offer_id)
+              : undefined;
+            return (item.sku ?? offer?.sku ?? item.variant_id) === existingReservation.sku;
+          })
+        : undefined;
+      if (existingReservation?.move_id && existingLine) {
+        await erp.commit(existingReservation.move_id).catch((error: Error) => {
+          console.warn(
+            `[experience-api] Tryton commit reuse failed for move ${existingReservation.move_id}:`,
+            error.message,
+          );
+        });
+        await reservations.markCommitted(cartId).catch(() => undefined);
+        reservationMoves.push({
+          move_id: existingReservation.move_id,
+          sku: existingReservation.sku,
+          quantity: existingLine.quantity,
+          line_id: existingLine.id,
+        });
+      }
       for (const item of cart.items ?? []) {
+        if (existingLine && item.id === existingLine.id) continue;
         const offer = item.metadata?.offer_id
           ? offerById.get(item.metadata.offer_id)
           : undefined;
@@ -2292,6 +2320,16 @@ async function completeCanonicalCart(input: {
           );
           const moveId = await erp.reserve(`${cartId}:${item.id}`, sku, item.quantity);
           await erp.commit(moveId);
+          // Keep the reservation ledger in sync with automatic completion so a later
+          // release/re-reserve can find and replace this move.
+          await reservations
+            .recordReservation(cartId, sku, item.quantity, moveId)
+            .catch((error: Error) => {
+              console.warn(
+                `[experience-api] Reservation record failed for ${sku}:`,
+                error.message,
+              );
+            });
           reservationMoves.push({
             move_id: moveId,
             sku,
@@ -8927,9 +8965,10 @@ async function handle(req: Request, url: URL, cid: string): Promise<Response> {
       return problem(400, "invalid-reservation", "sku and positive integer quantity are required.");
     }
 
-    // Idempotency: re-reserving an already-reserved checkout returns the existing reservation.
+    // Idempotency: re-reserving an active checkout returns the existing reservation.
+    // A released reservation may be re-opened with a new Tryton move.
     const existing = await reservations.getReservation(checkoutId);
-    if (existing) {
+    if (existing && existing.status !== "released") {
       return json({
         checkout_id: checkoutId,
         reservation_id: existing.move_id ? `tryton_move_${existing.move_id}` : null,
@@ -8941,6 +8980,7 @@ async function handle(req: Request, url: URL, cid: string): Promise<Response> {
         correlation_id: cid,
       });
     }
+    const replacingReleased = existing?.status === "released";
 
     const quantity = body.quantity as number;
     const sku = body.sku;
@@ -8951,8 +8991,15 @@ async function handle(req: Request, url: URL, cid: string): Promise<Response> {
         return problem(409, "insufficient-stock", `Insufficient stock for SKU ${sku}.`);
       }
       const moveId = await erp.reserve(checkoutId, sku, quantity);
-      await reservations.recordReservation(checkoutId, sku, quantity, moveId);
-      await correlation.link(checkoutId, { trytonMove: moveId });
+      if (replacingReleased) {
+        await reservations.replaceReservation(checkoutId, sku, quantity, moveId);
+        await correlation.replaceMove(checkoutId, moveId, [
+          { move_id: moveId, sku, quantity },
+        ]);
+      } else {
+        await reservations.recordReservation(checkoutId, sku, quantity, moveId);
+        await correlation.link(checkoutId, { trytonMove: moveId });
+      }
       await events.append({
         event_type: "inventory.reservation_created",
         aggregate_type: "checkout",
@@ -8994,6 +9041,7 @@ async function handle(req: Request, url: URL, cid: string): Promise<Response> {
     }
     try {
       await erp.commit(ref.tryton_move_id);
+      await reservations.markCommitted(checkoutId);
       await events.append({
         event_type: "inventory.reservation_committed",
         aggregate_type: "checkout",

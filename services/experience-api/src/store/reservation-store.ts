@@ -100,6 +100,35 @@ export class ReservationStore {
     );
   }
 
+  /** Re-open a released checkout with a new Tryton move. */
+  async replaceReservation(
+    checkoutRef: string,
+    sku: string,
+    quantity: number,
+    moveId: number | null,
+  ): Promise<void> {
+    await this.ready;
+    await this.pool.query(
+      `INSERT INTO reservation (checkout_ref, sku, quantity, move_id, status, reserved_at)
+       VALUES ($1, $2, $3, $4, 'reserved', now())
+       ON CONFLICT (checkout_ref) DO UPDATE SET
+         sku = EXCLUDED.sku,
+         quantity = EXCLUDED.quantity,
+         move_id = EXCLUDED.move_id,
+         status = 'reserved',
+         reserved_at = now()`,
+      [checkoutRef, sku, quantity, moveId],
+    );
+  }
+
+  async markCommitted(checkoutRef: string): Promise<void> {
+    await this.ready;
+    await this.pool.query(
+      "UPDATE reservation SET status = 'committed' WHERE checkout_ref = $1",
+      [checkoutRef],
+    );
+  }
+
   /** Decrement the ledger and mark the reservation released; returns the released record or null. */
   async release(checkoutRef: string): Promise<ReservationRecord | null> {
     await this.ready;

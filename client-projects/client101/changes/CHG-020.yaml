@@ -1,11 +1,13 @@
 change_id: CHG-020
-revision: 1
+revision: 3
 request: >-
   Establish the governed path from the bounded hosted-staging pilot to a production release. This
   contract enumerates the production gates that must be closed, the provider and assurance
   obligations they carry, and the separate, explicitly recorded production-release authorization.
-  Approval of an individual gate authorizes implementation and evidence only. Production release
-  requires the dedicated release-authorization decision (D-020-12) with its own accountable roles.
+   Approval of a scoped D-020-01..11 decision permits bounded staging/pre-production implementation
+   and evidence gathering only; a gate PASS additionally requires candidate-bound test evidence and
+   named acceptance. Production release requires the dedicated release-authorization decision
+   (D-020-12) with its own accountable roles.
   Nothing in this contract authorizes production effects until that decision is recorded and its
   gate evidence is accepted.
 type: production-transition
@@ -77,6 +79,21 @@ decision_approval_roles:
   D-020-10: [security, legal-privacy, architecture]
   D-020-11: [architecture, operations, security]
   D-020-12: [release-authority, executive-sponsor, security]
+approval_model:
+  proposal_status: approved-by-accountable-owner
+  owner: Rahul Soni
+  owner_claimed_role: project-owner
+  accountability_structure: all-functional-teams-report-to-owner
+  consolidated_scope_approval: true
+  independence: none-within-organisation
+  decision_to_implement: D-020-01..D-020-11
+  evidence_acceptance: separate-candidate-bound-gate-records
+  release_decision: D-020-12
+  explanation: >-
+    Every functional team reports to the accountable owner. His approval is
+    recorded in a consolidated owner capacity for implementation scope only.
+    The record discloses that this is not independent specialist review; it
+    creates no test result, gate pass, or production-release authority.
 required_approvals:
 - product
 - architecture
@@ -108,15 +125,18 @@ constraints:
 - Production secrets, keystores and credentials are never committed to Git or recorded in chat.
 - Numeric RPO/RTO, SLO and performance targets require explicit human approval.
 - No role, and no agent, may self-authorize production release.
+- Consolidated owner approval covers D-020-01..11 implementation scope only and is disclosed as
+  non-independent; it is not gate evidence or a production-release authorization.
+- Gate acceptance requires candidate-bound test evidence even under the single-owner model.
 - This contract does not modify canonical entity ownership.
 production_release_authorized: false
 approval_required: true
 decision_approval:
-  status: awaiting-human-review
-  approved_by: null
-  approved_at_utc: null
+  status: approved-for-bounded-staging-preparation
+  approved_by: Rahul Soni
+  approved_at_utc: '2026-11-21T19:48:47Z'
   ledger_ref: client-projects/client101/changes/CHG-020-approvals.yaml
-  runtime_implementation_authorized: false
+  runtime_implementation_authorized: true
   runtime_scope: production-transition-gated
   production_release_authorized: false
 release_authorization:
@@ -124,4 +144,4 @@ release_authorization:
   required_roles: [release-authority, executive-sponsor, security]
   status: not-requested
   released_candidate: null
-status: proposed-awaiting-human-approval
+status: implementation-scope-approved-awaiting-gate-evidence

@@ -198,15 +198,17 @@ void main() {
     expect(find.text('Standard'), findsNothing);
     expect(find.text('Express'), findsNothing);
 
-    final placeOrder = find.widgetWithText(FilledButton, 'Place order');
+    final prepaidCopy = find.textContaining('Simulated prepaid payment');
     await tester.scrollUntilVisible(
-      placeOrder,
-      200,
+      prepaidCopy,
+      300,
       scrollable: find.byType(Scrollable).first,
     );
-    await tester.drag(find.byType(Scrollable).first, const Offset(0, -100));
     await tester.pumpAndSettle();
-    expect(find.text('Simulated prepaid payment'), findsOneWidget);
+    expect(prepaidCopy, findsOneWidget);
+    expect(find.text('Prepaid (staging simulated)'), findsOneWidget);
+
+    final placeOrder = find.widgetWithText(FilledButton, 'Place order');
     await tester.tap(placeOrder);
     await tester.pumpAndSettle();
 

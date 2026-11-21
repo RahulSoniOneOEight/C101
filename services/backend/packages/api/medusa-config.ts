@@ -75,6 +75,19 @@ module.exports = withMercur({
           },
         ],
       },
+    }] : paymentRuntime.codOnlyEnabled ? [{
+      resolve: '@medusajs/medusa/payment',
+      options: {
+        providers: [
+          {
+            resolve: './src/modules/cod-payment',
+            id: 'cod',
+            options: {
+              testData: process.env.BUILDKART_ENVIRONMENT !== 'production',
+            },
+          },
+        ],
+      },
     }] : paymentRuntime.providerEnabled ? [{
       resolve: '@medusajs/medusa/payment',
       options: {

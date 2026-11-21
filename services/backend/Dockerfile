@@ -1,5 +1,5 @@
 # BuildKart hosted Mercur backend (Medusa + Mercur + bundled admin/vendor panels).
-# Staging only — not a production image.
+# Production builds must pass the production build args; the defaults remain staging-safe.
 
 FROM oven/bun:1.3.11 AS bun-runtime
 FROM node:22.22.0-bookworm-slim
@@ -25,10 +25,15 @@ RUN bun install --frozen-lockfile
 # NODE_ENV=production makes bundle-dashboards enforce the base path and the backend URL instead of
 # warning and skipping.
 ENV NODE_ENV=production
-# The payment runtime guard reads BUILDKART_ENVIRONMENT before NODE_ENV. Without this the production
-# image build would refuse to load medusa-config.ts with the simulated provider. Staging only.
-ENV BUILDKART_ENVIRONMENT=staging
+# The payment runtime guard reads BUILDKART_ENVIRONMENT before NODE_ENV. Defaults are
+# staging-safe; a production build passes production/cod and the COD-only acknowledgement.
+ARG BUILDKART_ENVIRONMENT=staging
+ARG PAYMENT_ADAPTER_MODE=simulated
+ARG ALLOW_COD_ONLY_PRODUCTION=false
 ARG MERCUR_BACKEND_URL
+ENV BUILDKART_ENVIRONMENT=$BUILDKART_ENVIRONMENT
+ENV PAYMENT_ADAPTER_MODE=$PAYMENT_ADAPTER_MODE
+ENV ALLOW_COD_ONLY_PRODUCTION=$ALLOW_COD_ONLY_PRODUCTION
 ENV MERCUR_BACKEND_URL=$MERCUR_BACKEND_URL
 
 RUN npm run build --workspace @acme/admin

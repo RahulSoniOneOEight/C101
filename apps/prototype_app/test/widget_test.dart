@@ -76,7 +76,7 @@ void main() {
       findsOneWidget,
     );
     expect(find.text('Welcome back'), findsOneWidget);
-    expect(find.text('Get OTP'), findsOneWidget);
+    expect(find.text('Email me a code'), findsOneWidget);
     expect(find.text('Sign In'), findsNothing);
   });
 }

@@ -1,9 +1,10 @@
 name: buildkart-hosted-pilot
 
-# Edge: the Customer host (`PUBLIC_API_HOSTNAME`) and the Operator host (`PUBLIC_OPS_HOSTNAME`) are
-# terminated by Coolify's existing Traefik on :80/:443 (Let's Encrypt). The `proxy` service joins
-# the external `coolify` network and publishes no host ports. The optional Cloudflare Tunnel edge is
-# in docker-compose.cloudflared.yml instead. Only the proxy is reachable from outside.
+# Edge: the customer API host (`PUBLIC_API_HOSTNAME`) and operator host (`PUBLIC_OPS_HOSTNAME`)
+# can reach this proxy through the existing Cloudflare Tunnel. Coolify Traefik on :80/:443 and its
+# TLS routes remain for staging DNS rollback. The proxy joins both `tunnel` and external `coolify`
+# networks but publishes no host ports. Cloudflared is in docker-compose.cloudflared.yml; the
+# staging Flutter tunnel-only static service has its own Compose file and does not join `coolify`.
 
 services:
   postgres:

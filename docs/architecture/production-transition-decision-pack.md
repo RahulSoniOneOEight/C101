@@ -1,16 +1,17 @@
 # BuildKart Production Transition Decision Pack
 
 **Change Contract:** `CHG-020`
-**Revision:** 1
-**Status:** Proposed — human approval required
+**Revision:** 3 — disclosed single-owner accountability; revision 1 received no approval records
+**Status:** Implementation scope approved; release gates awaiting candidate-bound evidence
 **Scope:** Governed transition from the bounded hosted-staging pilot to a production release
 
 ## 1. Decision requested
 
-Approve or amend the gate structure below. Approval of a gate decision authorizes **implementation
-and evidence only**. Production release is a **separate** decision (`D-020-12`) that must be recorded
-by its own accountable roles. Until `D-020-12` is recorded and its gate evidence accepted, all
-production effects, production data and production providers remain prohibited.
+Approve or amend the gate structure below. Approval of a D-020-01..11 decision authorizes **bounded
+staging/pre-production implementation and evidence gathering only**, never a gate `pass`.
+Production release is a **separate** decision (`D-020-12`) that must be recorded
+by its own accountable roles after independent acceptance of every gate for one immutable
+candidate. Until then, all production effects, data, resources and providers remain prohibited.
 
 Current baseline: `production_release_authorized: false`. Every gate in
 `docs/architecture/production-release-gates.md` is FAIL, per
@@ -35,7 +36,12 @@ Current baseline: `production_release_authorized: false`. Every gate in
 
 ## 3. Gate closure requirement
 
-Each gate decision is approved only when its record links:
+Keep **scope decision**, **gate acceptance** and **release decision** distinct.
+Scope decisions D-020-01..11 require the named role outcomes listed above and authorize
+only implementation/evidence in staging or an isolated test-data rehearsal. A gate is
+not `pass` merely because its scope decision is approved. Gate acceptance additionally
+requires a separate record bound to the exact candidate and accepted by the accountable
+reviewers; it must link:
 
 - approved owner, policy and API/event schema versions;
 - environment and exact release candidate;
@@ -45,6 +51,15 @@ Each gate decision is approved only when its record links:
 - observability dashboard, alerts and owned runbook;
 - reconciliation/rollback/recovery proof;
 - UAT result and named approver/date.
+
+The release-candidate record must list an immutable source tag/commit, registry
+`@sha256:` image references, migration IDs/order and Flutter artifact SHA-256.
+Missing records stay blocked. Do not use approval ledger edits to manufacture
+evidence. Every functional team reports to the accountable owner, so his
+consolidated approval is recorded for implementation scope with the lack of
+independent review disclosed. It authorises bounded staging/pre-production
+work only. Gate acceptance still requires the linked evidence above, and the
+record must state that review was not independent.
 
 ## 4. Production release authorization (D-020-12)
 
@@ -88,3 +103,45 @@ The requester accepted the compensating control in writing on 2026-11-21. Produc
 **separate Cloudflare account**. Sellers are excluded from TOTP and stay on the Mercur seller login
 behind the Access `BazarBee Sellers` group. Free-tier rate limits are accepted (120 requests / 10 s
 per IP per colo, 10 s mitigation). Review date: 90 days after the first production staff user.
+
+## 9. Single-owner accountability — recorded, implementation scope only
+
+Rahul Soni confirmed that every functional team reports to him and asked for a
+consolidated approval. Revision 3 records that structure honestly:
+
+- His approval covers D-020-01..11 **implementation scope** in staging or an
+  isolated test-data rehearsal. It is recorded as
+  `accountable-owner-consolidated`, with `independent: false`.
+- It is **not** an attestation from a separate Security, Finance, Legal/Privacy,
+  Logistics, Marketplace, Operations or Integration team, and it creates no
+  test result. Gate acceptance remains evidence-bound and must disclose
+  non-independent review.
+- `D-020-12` is **not** covered. It stays `not-requested` until a frozen
+  candidate and accepted G1–G8/cross-cutting evidence exist, and it requires a
+  distinct release decision.
+- Independent second approval for consequential superadmin actions remains an
+  open operational control. A single owner cannot provide it; record the
+  accepted compensating control or limit those actions instead of pretending
+  the control is satisfied.
+
+## 10. Owner risk acceptance — premises and host security, 2026-11-22
+
+The accountable owner has directed that the physical premises and the host
+environment be treated as secure and **out of scope for further work**. This
+is recorded as an **owner risk acceptance**, not a gate pass and not tested
+evidence.
+
+Accepted residual risks (named so the acceptance is informed):
+
+- effective SSH still permits root and password login;
+- Coolify management ports `8000`, `6001`, `6002` and `8080` remain published;
+- UFW is inactive;
+- no second independent administrator or tested Emergency-mode rescue;
+- no independent pentest, ASV/SAST or secret-scan attestation;
+- production secrets and a production Cloudflare account do not yet exist.
+
+No further hardening, SSH/firewall change, pentest or premises work will be
+performed under this direction. The `security-privacy` gate therefore remains
+**owner-accepted-risk**, not `pass`. `D-020-12` still requires the separate
+release decision and the remaining functional evidence; this acceptance does
+not authorize production provisioning or launch.

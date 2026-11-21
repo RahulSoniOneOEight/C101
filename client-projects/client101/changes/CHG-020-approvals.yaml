@@ -1,13 +1,25 @@
 change_id: CHG-020
-decision_pack_revision: 1
+decision_pack_revision: 3
 document_ref: docs/architecture/production-transition-decision-pack.md
 revision_hashes:
+  decision_pack_sha256: F4B7680BCC17AD128CB72B2D68FBF284B094A8ACC46CFBEDBBF314069D78D940
+  change_contract_sha256: DE3081B051AA17EB7F08D32CA6FC947141799855DAA91D57296DAB659D634975
+revision_history:
+- revision: 1
   decision_pack_sha256: BDDB845E804B5C8CBFA891E8E8C257A3A275D5F002DDB78FECA5C7B03233CBBF
   change_contract_sha256: DE1A8B13F788622310259EDC4226103F3664EBE979D85DC8F8BAA51D072021D8
-status: awaiting-human-review
+  status: superseded-without-approval
+- revision: 2
+  decision_pack_sha256: B3CA2DFEC8FFB29EC71F229E32BD1A296C17B5CFB0E98A2F801171E34EF8958C
+  change_contract_sha256: 4E7B51C0D959ABE538FEB5DE0B3B978E2B734CDE7238FA40E959023E08E5FE8B
+  status: superseded-by-revision-3
+status: implementation-scope-approved
 requested_at_utc: '2026-10-08T17:53:34Z'
+revision_requested_at_utc: '2026-11-21T19:48:47Z'
 instructions:
 - Record one human-reviewed outcome per decision and required role; silence is not approval.
+- An owner's scope request is not a role outcome, a gate pass or a release authorization.
+- Gate acceptance requires a distinct candidate-bound evidence record; role decisions alone never pass gates.
 - Approved-with-amendment must identify the replacement baseline and incorporated revision.
 - Rejected or deferred decisions block the corresponding production implementation.
 - Approving gates 1..11 authorizes implementation and evidence only, never production release.
@@ -54,6 +66,89 @@ decisions:
   required_roles: [release-authority, executive-sponsor, security]
 approval_records: []
 batch_approval_records: []
+owner_requests:
+- requester: Rahul Soni
+  role_as_stated: project-owner
+  source: conversation
+  requested_at_utc: '2026-11-21T19:35:31Z'
+  request: consider-all-D-020-01-through-D-020-12-approved
+  recorded_as_approval: false
+  reason: consolidation-recorded-separately-release-remains-evidence-gated
+single_owner_accountability:
+  enabled: true
+  accountable_owner: Rahul Soni
+  reporting_structure: all-functional-teams-report-to-owner
+  independence: none-within-organisation
+  scope: D-020-01..D-020-11 implementation-scope
+  approved_at_utc: '2026-11-21T19:48:47Z'
+  approval_source: accountable-owner-instruction-in-conversation
+  residual_risk: >-
+    No independent specialist or second-person reviewer exists. Consolidated
+    approval is not equivalent to independent Security, Finance, Legal/Privacy
+    or operational assurance. Consequential superadmin second approval remains
+    an open operational control; this record does not claim it is satisfied.
+consolidated_approval_records:
+- approver: Rahul Soni
+  capacity: accountable-owner-consolidated
+  independent: false
+  revision: 3
+  document_sha256: F4B7680BCC17AD128CB72B2D68FBF284B094A8ACC46CFBEDBBF314069D78D940
+  change_contract_sha256: DE3081B051AA17EB7F08D32CA6FC947141799855DAA91D57296DAB659D634975
+  timestamp_utc: '2026-11-21T19:48:47Z'
+  evidence: >-
+    Accountable owner states every functional team reports to him and requests
+    consolidated approval of implementation scope. Recorded as non-independent.
+  decision_records:
+  - decision_id: D-020-01
+    roles: [product, architecture, security, operations]
+    outcome: approved
+  - decision_id: D-020-02
+    roles: [product, security, legal-privacy]
+    outcome: approved
+  - decision_id: D-020-03
+    roles: [finance, security, integration-owners]
+    outcome: approved
+  - decision_id: D-020-04
+    roles: [product, architecture, marketplace]
+    outcome: approved
+  - decision_id: D-020-05
+    roles: [architecture, operations, integration-owners]
+    outcome: approved
+  - decision_id: D-020-06
+    roles: [operations, logistics, integration-owners]
+    outcome: approved
+  - decision_id: D-020-07
+    roles: [finance, operations, legal-privacy]
+    outcome: approved
+  - decision_id: D-020-08
+    roles: [marketplace, product, operations]
+    outcome: approved
+  - decision_id: D-020-09
+    roles: [operations, security, marketplace]
+    outcome: approved
+  - decision_id: D-020-10
+    roles: [security, legal-privacy, architecture]
+    outcome: approved
+  - decision_id: D-020-11
+    roles: [architecture, operations, security]
+    outcome: approved
+risk_acceptances:
+- id: RA-020-01
+  owner: Rahul Soni
+  scope: premises-and-host-security
+  status: accepted-risk-not-gate-pass
+  accepted_at_utc: '2026-11-21T20:24:36Z'
+  source: owner-instruction-in-conversation
+  residual_risks:
+  - Effective SSH permits root and password login
+  - Coolify management ports 8000, 6001, 6002 and 8080 remain published
+  - UFW is inactive
+  - No second independent administrator or tested Emergency-mode rescue
+  - No independent pentest, ASV/SAST or secret-scan attestation
+  - No production secrets or production Cloudflare account
+  effect: security-privacy gate remains owner-accepted-risk, not pass
+release_candidate: null
+gate_acceptance_records: []
 gate_status:
   production-environment: blocked
   G1-identity: blocked

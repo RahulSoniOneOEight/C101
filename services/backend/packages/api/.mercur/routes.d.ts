@@ -511,8 +511,18 @@ export type Routes = {
         };
         buildkart: {
             categories: typeof import("../src/api/admin/buildkart/categories/route");
+            cod: {
+                collections: typeof import("../src/api/admin/buildkart/cod/collections/route");
+                commission: typeof import("../src/api/admin/buildkart/cod/commission/route");
+                policies: typeof import("../src/api/admin/buildkart/cod/policies/route");
+                statements: typeof import("../src/api/admin/buildkart/cod/statements/route");
+            };
             content: typeof import("../src/api/admin/buildkart/content/route") & {
                 preview: typeof import("../src/api/admin/buildkart/content/preview/route");
+            };
+            deliveryRates: typeof import("../src/api/admin/buildkart/delivery-rates/route") & {
+                $id: typeof import("../src/api/admin/buildkart/delivery-rates/[id]/route");
+                bulk: typeof import("../src/api/admin/buildkart/delivery-rates/bulk/route");
             };
             inventory: {
                 requests: typeof import("../src/api/admin/buildkart/inventory/requests/route") & {
@@ -528,6 +538,14 @@ export type Routes = {
             };
             merchandisingOffers: typeof import("../src/api/admin/buildkart/merchandising-offers/route");
             merchandisingPresets: typeof import("../src/api/admin/buildkart/merchandising-presets/route");
+            merchandising: {
+                boughtTogether: typeof import("../src/api/admin/buildkart/merchandising/bought-together/route") & {
+                    $id: typeof import("../src/api/admin/buildkart/merchandising/bought-together/[id]/route") & {
+                        audit: typeof import("../src/api/admin/buildkart/merchandising/bought-together/[id]/audit/route");
+                    };
+                    candidates: typeof import("../src/api/admin/buildkart/merchandising/bought-together/candidates/route");
+                };
+            };
             offers: {
                 $id: {
                     b2bPricing: typeof import("../src/api/admin/buildkart/offers/[id]/b2b-pricing/route");
@@ -537,10 +555,12 @@ export type Routes = {
             orderChannels: typeof import("../src/api/admin/buildkart/order-channels/route");
             orderGroups: {
                 $id: {
+                    cod: typeof import("../src/api/admin/buildkart/order-groups/[id]/cod/route");
                     deliveryReturns: typeof import("../src/api/admin/buildkart/order-groups/[id]/delivery-returns/route");
                 };
             };
             orderStatuses: typeof import("../src/api/admin/buildkart/order-statuses/route");
+            productImport: typeof import("../src/api/admin/buildkart/product-import/route");
             productStudio: typeof import("../src/api/admin/buildkart/product-studio/route") & {
                 $id: typeof import("../src/api/admin/buildkart/product-studio/[id]/route") & {
                     review: typeof import("../src/api/admin/buildkart/product-studio/[id]/review/route");
@@ -694,7 +714,7 @@ export type Routes = {
         sellers: typeof import("@mercurjs/core/api/store/sellers/route") & {
             $id: typeof import("@mercurjs/core/api/store/sellers/[id]/route");
         };
-        shippingOptions: typeof import("@mercurjs/core/api/store/shipping-options/route") & {
+        shippingOptions: typeof import("../src/api/store/shipping-options/route") & {
             $id: {
                 calculate: typeof import("@medusajs/medusa/api/store/shipping-options/[id]/calculate/route");
             };
@@ -987,6 +1007,10 @@ export type Routes = {
         stores: typeof import("@mercurjs/core/api/vendor/stores/route");
         uploads: typeof import("@mercurjs/core/api/vendor/uploads/route");
         buildkart: {
+            deliveryRates: typeof import("../src/api/vendor/buildkart/delivery-rates/route") & {
+                $id: typeof import("../src/api/vendor/buildkart/delivery-rates/[id]/route");
+                bulk: typeof import("../src/api/vendor/buildkart/delivery-rates/bulk/route");
+            };
             inventory: {
                 requests: typeof import("../src/api/vendor/buildkart/inventory/requests/route");
                 summary: typeof import("../src/api/vendor/buildkart/inventory/summary/route");
@@ -1016,6 +1040,7 @@ export type Routes = {
             shipmentExceptions: typeof import("../src/api/vendor/buildkart/shipment-exceptions/route");
             shipments: typeof import("../src/api/vendor/buildkart/shipments/route") & {
                 $id: typeof import("../src/api/vendor/buildkart/shipments/[id]/route") & {
+                    cod: typeof import("../src/api/vendor/buildkart/shipments/[id]/cod/route");
                     status: typeof import("../src/api/vendor/buildkart/shipments/[id]/status/route");
                 };
             };

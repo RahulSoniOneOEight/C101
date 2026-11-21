@@ -141,8 +141,9 @@ Future<void> _capture(WidgetTester tester, String name) async {
 
 void main() {
   testWidgets('onboarding', (t) async {
-    await t.pumpWidget(MaterialApp(
-        theme: AgencyTheme.light(), home: const OnboardingScreen()));
+    await t.pumpWidget(ProviderScope(
+        child: MaterialApp(
+            theme: AgencyTheme.light(), home: const OnboardingScreen())));
     await _capture(t, 'onboarding');
   });
 

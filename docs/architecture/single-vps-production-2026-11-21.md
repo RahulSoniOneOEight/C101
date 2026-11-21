@@ -33,7 +33,7 @@ Recommended: a **parallel production project on the same VPS**.
 - new Compose project name, networks, volumes and databases
 - fresh production secrets
 - approved master data imported from a sanitized staging dump
-- staging stopped but kept intact for rollback
+- staging stopped but kept intact for testing; never use its test database as production rollback
 - cutover by DNS/tunnel, not by mutating the running stack
 
 An in-place promotion is possible but riskier; the runbook is in section 8.
@@ -189,11 +189,16 @@ Controls:
 - [ ] run the UAT matrix; set `OPS_TOTP_GATE=enforce`
 - [ ] announce
 
-### Phase 5 - rollback window
+### Phase 5 - production-preserving rollback window
 
-- [ ] keep staging stopped but intact for 7-14 days
-- [ ] rollback = repoint DNS/tunnel to staging + restore the last backup
-- [ ] after the window, decommission or keep staging only for change windows
+- [ ] keep staging stopped but intact for independent change-window tests
+- [ ] retain the previous **production** image digests and compatible migrations
+- [ ] on failure, stop new checkout if needed, roll back production image/config and retain the
+      production database; reconcile payments/webhooks and orders before reopening traffic
+- [ ] if a database restore is unavoidable, use a production backup only with a signed recovery
+      decision that accounts for every transaction after that backup
+- [ ] never repoint production DNS/tunnel to staging: test identities and divergent orders make this
+      unsafe even if staging is still available
 
 ## 8. In-place promotion variant
 

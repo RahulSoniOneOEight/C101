@@ -10,7 +10,7 @@ import { MAX_PILOT_USERS } from "./auth/pilot-users.js";
 import { randomBytes } from "node:crypto";
 
 export type Environment = "development" | "integration" | "staging" | "production";
-export type PaymentAdapterMode = "simulated" | "provider";
+export type PaymentAdapterMode = "simulated" | "provider" | "cod";
 
 const ALLOWED_ENVIRONMENTS: Environment[] = [
   "development",
@@ -29,7 +29,7 @@ function readEnvironment(raw: string | undefined): Environment {
 
 function readAdapterMode(raw: string | undefined): PaymentAdapterMode {
   const value = (raw ?? "simulated").trim() as PaymentAdapterMode;
-  if (value !== "simulated" && value !== "provider") {
+  if (value !== "simulated" && value !== "provider" && value !== "cod") {
     throw new Error(`Unknown PAYMENT_ADAPTER_MODE: ${value}`);
   }
   return value;
@@ -179,12 +179,33 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     );
   }
 
+  if (paymentAdapterMode === "cod" && environment === "production" && env.ALLOW_COD_ONLY_PRODUCTION !== "true") {
+    throw new Error(
+      "COD-only production requires ALLOW_COD_ONLY_PRODUCTION=true. " +
+        "Prepaid is disabled; confirm the scope reduction explicitly.",
+    );
+  }
+
   const razorpayKeyId = env.RAZORPAY_KEY_ID?.trim() || undefined;
   const razorpayKeySecret = env.RAZORPAY_KEY_SECRET?.trim() || undefined;
   const razorpayWebhookSecret = env.RAZORPAY_WEBHOOK_SECRET?.trim() || undefined;
   if (paymentAdapterMode === "provider" && (!razorpayKeyId || !razorpayKeySecret)) {
     throw new Error(
       "PAYMENT_ADAPTER_MODE=provider requires RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET.",
+    );
+  }
+  if (environment === "production" && razorpayKeyId?.startsWith("rzp_test")) {
+    throw new Error(
+      "Production requires live Razorpay keys; rzp_test_ keys are test-only.",
+    );
+  }
+  if (
+    environment !== "production" &&
+    razorpayKeyId?.startsWith("rzp_live") &&
+    env.ALLOW_LIVE_PAYMENTS_IN_STAGING !== "true"
+  ) {
+    throw new Error(
+      "Live Razorpay keys are not permitted outside production. Use test keys for staging.",
     );
   }
 

@@ -5,6 +5,11 @@
 **Status:** Advisory, read-only assessment. No production authorization is implied or granted.
 **Related:** `docs/architecture/production-release-gates.md`, `docs/architecture/backend-production-gap-register.md`, `client-projects/client101/changes/CHG-020.yaml`
 
+> Historical baseline (2026-10-08). Razorpay, seller-collected COD and ops
+> identity changed on staging after this assessment. See
+> `production-readiness-delta-2026-11-21.md` before using these findings.
+> Neither document grants a gate pass or `D-020-12` authorization.
+
 ## 1. Conclusion
 
 The repository is a deliberately **bounded staging/pilot scaffold**, not a production system. Every

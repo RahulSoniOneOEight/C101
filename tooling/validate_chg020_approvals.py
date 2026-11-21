@@ -1,16 +1,14 @@
-"""Validate CHG-020 production-transition approval evidence without granting release authority.
+"""Validate CHG-020 scope decisions, candidate-bound gate evidence and release separately.
 
-This validator enforces two independent facts:
-
-1. Gate decisions (D-020-01..D-020-11) and the production-release decision (D-020-12) are separate.
-   Approving gates authorizes implementation and evidence only.
-2. Production release is authorized only when D-020-12 is fully approved by its accountable roles
-   AND every gate decision is approved for the same revision. No agent may self-authorize release.
+Passing a scope decision alone never marks a release gate as passed. This checks
+the structure and integrity of human evidence records; it cannot attest that
+their linked test results or human identities are authentic.
 """
 
 from __future__ import annotations
 
 import hashlib
+import re
 from collections import defaultdict
 from pathlib import Path
 from typing import Any
@@ -23,10 +21,13 @@ CHANGE = ROOT / "client-projects" / "client101" / "changes" / "CHG-020.yaml"
 LEDGER = ROOT / "client-projects" / "client101" / "changes" / "CHG-020-approvals.yaml"
 PACK = ROOT / "docs" / "architecture" / "production-transition-decision-pack.md"
 ALLOWED = {"approved", "approved-with-amendment", "rejected", "deferred"}
-PASSING = {"approved", "approved-with-amendment"}
+PASSING = {"approved"}
 RELEASE_DECISION = "D-020-12"
+EXPECTED_REVISION = 3
+CONSOLIDATED_SCOPE = "D-020-01..D-020-11 implementation-scope"
+HEX64 = re.compile(r"[0-9a-fA-F]{64}")
 
-# gate_status key -> owning decision
+# gate_status key -> roles required to accept evidence for this gate.
 GATE_OWNER = {
     "production-environment": "D-020-01",
     "G1-identity": "D-020-02",
@@ -56,11 +57,37 @@ def sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes().replace(b"\r\n", b"\n")).hexdigest().upper()
 
 
+def candidate_hash(candidate: Any) -> str | None:
+    """Require a frozen, hash-checked manifest before accepting gate evidence."""
+    if candidate is None:
+        return None
+    assert isinstance(candidate, dict), "release_candidate must be a mapping"
+    ref = candidate["manifest_path"]
+    assert isinstance(ref, str) and ref, "manifest_path is required"
+    relative = Path(ref)
+    assert not relative.is_absolute() and ".." not in relative.parts, "unsafe manifest_path"
+    manifest_path = (ROOT / relative).resolve()
+    assert manifest_path.is_relative_to(ROOT.resolve()), "manifest_path escapes repository"
+    assert manifest_path.is_file(), "candidate manifest is missing"
+    digest = sha256(manifest_path)
+    assert candidate["manifest_sha256"] == digest, "candidate manifest hash is stale"
+    manifest = load(manifest_path)
+    assert isinstance(manifest["source_tag"], str) and manifest["source_tag"].strip()
+    assert re.fullmatch(r"[0-9a-fA-F]{40}", manifest["source_commit"])
+    assert isinstance(manifest["registry_images"], dict) and manifest["registry_images"]
+    for image in manifest["registry_images"].values():
+        assert isinstance(image, str) and re.fullmatch(r".+@sha256:[0-9a-fA-F]{64}", image)
+    assert isinstance(manifest["migrations"], list) and manifest["migrations"]
+    assert all(isinstance(m, str) and m.strip() for m in manifest["migrations"])
+    assert HEX64.fullmatch(manifest["flutter_sha256"])
+    return digest
+
+
 def main() -> None:
     change = load(CHANGE)
     ledger = load(LEDGER)
     assert change["change_id"] == ledger["change_id"] == "CHG-020"
-    assert change["revision"] == ledger["decision_pack_revision"] == 1
+    assert change["revision"] == ledger["decision_pack_revision"] == EXPECTED_REVISION
     assert change["approval_required"] is True
 
     hashes = ledger["revision_hashes"]
@@ -79,32 +106,58 @@ def main() -> None:
     release_roles = set(change["release_authorization"]["required_roles"])
     assert release_roles == required[RELEASE_DECISION], "release roles must equal D-020-12 roles"
 
+    for request in ledger.get("owner_requests", []):
+        assert request["requester"].strip()
+
+    single_owner = ledger.get("single_owner_accountability") or {}
+    model = change.get("approval_model") or {}
+    consolidated_enabled = single_owner.get("enabled") is True
+    if consolidated_enabled:
+        assert model.get("consolidated_scope_approval") is True, (
+            "contract does not permit consolidated owner approval"
+        )
+        assert single_owner["accountable_owner"] == model["owner"], "owner identity mismatch"
+        assert single_owner["scope"] == CONSOLIDATED_SCOPE, "consolidated scope changed"
+        assert single_owner["independence"] == "none-within-organisation"
+    else:
+        assert model.get("consolidated_scope_approval") is not True, (
+            "contract claims consolidation but ledger disables it"
+        )
+
     outcomes: dict[str, set[str]] = defaultdict(set)
     blocking: list[str] = []
     seen: set[tuple[str, str]] = set()
+    names: dict[tuple[str, str], str] = {}
 
-    def record_outcome(decision: str, role: str, outcome: str) -> None:
+    def record_outcome(decision: str, role: str, outcome: str, name: str) -> None:
         assert decision in required, f"unknown decision: {decision}"
         assert role in required[decision], f"{role} cannot approve {decision}"
         assert (decision, role) not in seen, f"duplicate approval: {decision}/{role}"
         assert outcome in ALLOWED
+        assert outcome != "approved-with-amendment", (
+            "incorporate the amendment into a new reviewed revision before approval"
+        )
+        assert isinstance(name, str) and name.strip(), "named approver required"
         seen.add((decision, role))
+        names[(decision, role)] = name.strip().casefold()
         if outcome in PASSING:
             outcomes[decision].add(role)
         else:
             blocking.append(f"{decision}/{role}={outcome}")
 
     for approval in ledger["approval_records"]:
-        assert approval["revision"] == 1
+        assert approval["revision"] == EXPECTED_REVISION
         assert approval["document_sha256"] == hashes["decision_pack_sha256"]
         assert approval["change_contract_sha256"] == hashes["change_contract_sha256"]
-        assert approval["approver"]["name"].strip()
         assert approval["evidence"].strip()
         assert approval["timestamp_utc"].endswith("Z")
-        record_outcome(approval["decision_id"], approval["approver"]["role"], approval["outcome"])
+        record_outcome(
+            approval["decision_id"], approval["approver"]["role"],
+            approval["outcome"], approval["approver"]["name"],
+        )
 
     for batch in ledger.get("batch_approval_records", []):
-        assert batch["revision"] == 1
+        assert batch["revision"] == EXPECTED_REVISION
         assert batch["document_sha256"] == hashes["decision_pack_sha256"]
         assert batch["change_contract_sha256"] == hashes["change_contract_sha256"]
         assert batch["approver"].strip()
@@ -116,37 +169,112 @@ def main() -> None:
         for item in batch["decision_records"]:
             decision = item["decision_id"]
             assert decision not in batch_decisions, f"duplicate batch decision: {decision}"
+            assert decision != RELEASE_DECISION, "D-020-12 requires a separate decision"
             batch_decisions.add(decision)
             roles = set(item["roles"])
             assert roles == required[decision], f"incomplete role set for {decision}"
             assert roles <= authorized_roles, f"approver lacks a recorded role for {decision}"
             for role in roles:
-                record_outcome(decision, role, item["outcome"])
-        assert batch_decisions == set(required), "batch decision scope is incomplete"
+                record_outcome(decision, role, item["outcome"], batch["approver"])
 
-    def decision_state(decision: str) -> str:
-        if any(item.startswith(f"{decision}/") for item in blocking):
-            return "blocked"
-        if required[decision] <= outcomes[decision]:
-            return "approved"
-        return "pending"
+    consolidated = 0
+    for record in ledger.get("consolidated_approval_records", []):
+        assert consolidated_enabled, "consolidated approval without declared single-owner model"
+        assert record["approver"] == single_owner["accountable_owner"], (
+            "consolidated approver is not the accountable owner"
+        )
+        assert record["independent"] is False, "consolidated approval cannot claim independence"
+        assert record["revision"] == EXPECTED_REVISION
+        assert record["document_sha256"] == hashes["decision_pack_sha256"]
+        assert record["change_contract_sha256"] == hashes["change_contract_sha256"]
+        assert record["evidence"].strip()
+        assert record["timestamp_utc"].endswith("Z")
+        consolidated_decisions: set[str] = set()
+        for item in record["decision_records"]:
+            decision = item["decision_id"]
+            assert decision != RELEASE_DECISION, "D-020-12 cannot be consolidated"
+            assert decision not in consolidated_decisions, f"duplicate consolidated decision: {decision}"
+            consolidated_decisions.add(decision)
+            roles = set(item["roles"])
+            assert roles == required[decision], f"incomplete role set for {decision}"
+            for role in roles:
+                record_outcome(decision, role, item["outcome"], record["approver"])
+            consolidated += 1
+
+    implementation_decisions = set(required) - {RELEASE_DECISION}
+    implementation_approved = all(
+        required[d] <= outcomes[d]
+        and not any(item.startswith(f"{d}/") for item in blocking)
+        for d in implementation_decisions
+    )
+
+    frozen_candidate = candidate_hash(ledger.get("release_candidate"))
+    accepted_gates: set[str] = set()
+    for record in ledger.get("gate_acceptance_records", []):
+        gate = record["gate_id"]
+        assert gate in GATE_OWNER, f"unknown gate: {gate}"
+        assert gate not in accepted_gates, f"duplicate gate acceptance: {gate}"
+        owner = GATE_OWNER[gate]
+        assert required[owner] <= outcomes[owner], f"{gate} scope decision is not approved"
+        assert not any(item.startswith(f"{owner}/") for item in blocking), (
+            f"{gate} scope decision is blocked"
+        )
+        assert frozen_candidate is not None, "gate acceptance needs a frozen candidate"
+        assert record["candidate_sha256"] == frozen_candidate, "gate candidate mismatch"
+        assert record["revision"] == EXPECTED_REVISION
+        assert record["document_sha256"] == hashes["decision_pack_sha256"]
+        assert record["change_contract_sha256"] == hashes["change_contract_sha256"]
+        assert record["outcome"] == "pass", "only accepted passes belong in gate_acceptance_records"
+        for field in ("evidence_refs", "test_runs", "negative_tests"):
+            assert isinstance(record.get(field), list) and record[field], f"{gate} needs {field}"
+            assert all(isinstance(ref, str) and ref.strip() for ref in record[field])
+        if gate.startswith("G") or gate == "uat":
+            assert record.get("uat_refs"), f"{gate} needs named UAT evidence"
+        signoffs = record["approvals"]
+        roles = [item["role"] for item in signoffs]
+        assert len(roles) == len(set(roles)), f"duplicate gate reviewer role: {gate}"
+        assert set(roles) == required[GATE_OWNER[gate]], f"{gate} needs its accountable roles"
+        reviewers = set()
+        for item in signoffs:
+            assert item["outcome"] == "approved", f"{gate} has an unapproved review"
+            assert item["name"].strip() and item["timestamp_utc"].endswith("Z")
+            reviewers.add(item["name"].strip().casefold())
+        if consolidated_enabled:
+            assert record.get("review_independence") == "none", (
+                f"{gate} must disclose non-independent review"
+            )
+            assert single_owner["accountable_owner"].casefold() in reviewers, (
+                f"{gate} needs accountable-owner acceptance"
+            )
+            minimum_reviewers = 1
+        else:
+            minimum_reviewers = 2
+        assert len(reviewers) >= minimum_reviewers, f"{gate} needs human review"
+        accepted_gates.add(gate)
+
+    all_gate_evidence_passed = accepted_gates == set(GATE_OWNER)
 
     outstanding = {
         decision: sorted(required[decision] - outcomes[decision])
         for decision in required
         if required[decision] - outcomes[decision]
     }
-    all_gates_approved = not outstanding and not blocking
-
     release_blocking = any(item.startswith(f"{RELEASE_DECISION}/") for item in blocking)
     release_approved = required[RELEASE_DECISION] <= outcomes[RELEASE_DECISION]
-    production_release_authorized = release_approved and not release_blocking
-    if production_release_authorized:
-        assert all_gates_approved, "production release cannot be authorized while gates remain open"
+    if release_approved and not release_blocking:
+        assert implementation_approved and all_gate_evidence_passed, (
+            "production release cannot be authorized while gates remain open"
+        )
+        assert len({names[(RELEASE_DECISION, role)] for role in release_roles}) >= 2, (
+            "production release needs an independent security reviewer"
+        )
+    production_release_authorized = (
+        release_approved and not release_blocking
+        and implementation_approved and all_gate_evidence_passed
+    )
 
     expected_gates: dict[str, str] = {
-        key: ("pass" if decision_state(owner) == "approved" else "blocked")
-        for key, owner in GATE_OWNER.items()
+        key: ("pass" if key in accepted_gates else "blocked") for key in GATE_OWNER
     }
     expected_gates["production-release"] = "authorized" if production_release_authorized else "blocked"
 
@@ -156,10 +284,10 @@ def main() -> None:
     if production_release_authorized:
         change_status = ledger_status = "production-release-authorized"
         release_status = "authorized"
-    elif all_gates_approved:
-        change_status = "production-transition-gates-approved"
-        ledger_status = "approved-for-production-transition"
-        release_status = "awaiting-release-authorization"
+    elif implementation_approved:
+        change_status = "implementation-scope-approved-awaiting-gate-evidence"
+        ledger_status = "implementation-scope-approved"
+        release_status = "awaiting-release-authorization" if all_gate_evidence_passed else "not-requested"
     else:
         change_status = "proposed-awaiting-human-approval"
         ledger_status = "awaiting-human-review"
@@ -169,18 +297,26 @@ def main() -> None:
     assert change["status"] == change_status, f"Change Contract status should be {change_status}"
     assert ledger["production_release_authorized"] is production_release_authorized
     assert change["production_release_authorized"] is production_release_authorized
-    assert change["decision_approval"]["runtime_implementation_authorized"] is all_gates_approved
+    assert change["decision_approval"]["runtime_implementation_authorized"] is implementation_approved
     assert change["decision_approval"]["production_release_authorized"] is production_release_authorized
     assert change["release_authorization"]["status"] == release_status
     assert ledger["release_authorization"]["status"] == release_status
     if not production_release_authorized:
         assert ledger["release_authorization"]["released_candidate"] is None
+        assert change["release_authorization"]["released_candidate"] is None
+    else:
+        assert ledger["release_authorization"]["released_candidate"] == frozen_candidate
+        assert change["release_authorization"]["released_candidate"] == frozen_candidate
 
-    print(f"CHG-020 Revision 1 ledger valid: {len(seen)} role outcomes recorded.")
+    print(
+        f"CHG-020 Revision {EXPECTED_REVISION} ledger valid: {len(seen)} role outcomes "
+        f"recorded ({consolidated} consolidated decisions)."
+    )
     print(f"Outstanding decision/role approvals: {sum(len(r) for r in outstanding.values())}")
     for decision, roles in outstanding.items():
         print(f"- {decision}: {', '.join(roles)}")
-    print(f"All gate decisions approved: {'YES' if all_gates_approved else 'NO'}")
+    print(f"Implementation scope approved: {'YES' if implementation_approved else 'NO'}")
+    print(f"Candidate-bound gate evidence accepted: {len(accepted_gates)}/{len(GATE_OWNER)}")
     print(f"Production release authorized: {'YES' if production_release_authorized else 'NO'}")
 
 

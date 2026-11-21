@@ -11,7 +11,7 @@ import { loadConfig } from "../config.js";
  */
 
 const config = loadConfig(process.env);
-const BASE = `http://localhost:${config.port}`;
+const BASE = (process.env.EXPERIENCE_BASE_URL ?? `http://localhost:${config.port}`).replace(/\/+$/, "");
 
 async function getJson<T>(path: string): Promise<{ status: number; body: T }> {
   const r = await fetch(`${BASE}${path}`);
@@ -33,10 +33,33 @@ try {
     /Refusing to start/,
     "production + simulated must be refused",
   );
-  // Provider mode is not implemented, so it cannot silently route to a real provider either.
+  // Provider mode without credentials fails closed instead of silently
+  // selecting a real provider.
   assert.throws(
     () => loadConfig({ BUILDKART_ENVIRONMENT: "production", PAYMENT_ADAPTER_MODE: "provider" }),
-    /not implemented/i,
+    /RAZORPAY_KEY_ID/,
+  );
+  // Test keys are allowed for sandbox work but never in production.
+  assert.throws(
+    () =>
+      loadConfig({
+        BUILDKART_ENVIRONMENT: "production",
+        PAYMENT_ADAPTER_MODE: "provider",
+        RAZORPAY_KEY_ID: "rzp_test_example",
+        RAZORPAY_KEY_SECRET: "test-secret",
+      }),
+    /live Razorpay keys/,
+  );
+  // Live keys outside production would risk real charges during testing.
+  assert.throws(
+    () =>
+      loadConfig({
+        BUILDKART_ENVIRONMENT: "staging",
+        PAYMENT_ADAPTER_MODE: "provider",
+        RAZORPAY_KEY_ID: "rzp_live_example",
+        RAZORPAY_KEY_SECRET: "live-secret",
+      }),
+    /Live Razorpay keys are not permitted outside production/,
   );
 
   // 2. Staging markers are visible so a client can always tell staging from production.

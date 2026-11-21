@@ -268,7 +268,6 @@ function mapBannerFields(value: unknown): StorefrontBannerPresentation | undefin
     ...(desktop ? { image_desktop_uri: desktop } : {}),
     ...(tablet ? { image_tablet_uri: tablet } : {}),
     ...(mobile ? { image_mobile_uri: mobile } : {}),
-    ...(text(banner.imageAltText) ? { image_alt: text(banner.imageAltText) } : {}),
     ...(text(banner.imageFocalPoint) ? { image_focal_point: text(banner.imageFocalPoint) } : {}),
     ...(text(banner.ctaLabel) ? { action_label: text(banner.ctaLabel) } : {}),
     ...(actionUri(banner) ? { action_uri: actionUri(banner) } : {}),

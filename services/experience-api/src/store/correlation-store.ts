@@ -81,6 +81,29 @@ export class CorrelationStore {
     `);
   }
 
+  /**
+   * Replace Tryton move references only after the previous reservation was released.
+   * Restricted to the explicit re-reserve path; normal linking still refuses conflicts.
+   */
+  async replaceMove(
+    checkoutRef: string,
+    moveId: number,
+    moves: Array<{
+      move_id: number;
+      sku: string;
+      quantity: number;
+      line_id?: string;
+    }>,
+  ): Promise<void> {
+    await this.ready;
+    await this.pool.query(
+      `UPDATE correlation
+          SET tryton_move_id = $2, tryton_moves = $3, updated_at = now()
+        WHERE checkout_ref = $1`,
+      [checkoutRef, moveId, JSON.stringify(moves)],
+    );
+  }
+
   /** Idempotent upsert; never overwrites an established external ID with a different value. */
   async link(
     checkoutRef: string,

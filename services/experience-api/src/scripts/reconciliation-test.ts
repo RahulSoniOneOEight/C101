@@ -89,15 +89,28 @@ try {
   );
   assert.equal(completion.type, "order_group", "checkout should produce a canonical order group");
 
-  // Before reservation: the order exists but the reservation is missing -> visible mismatch.
-  const before = await experienceJson<Reconciliation>(
+  // Completion auto-reserves and commits every line.
+  const automatic = await experienceJson<Reconciliation>(
     `/v1/admin/orders/${encodeURIComponent(cart.id)}/reconciliation`,
   );
-  assert.equal(before.reconciled, false, "order without a reservation must not be reconciled");
-  assert.ok(before.mismatch_codes.includes("RESERVATION_OR_ORDER_MISSING"), "mismatch code required");
-  assert.ok(before.recovery_actions.length > 0, "recovery actions must be offered");
+  assert.equal(automatic.reconciled, true, "completion must auto-reserve and commit");
+  assert.deepEqual(automatic.mismatch_codes, []);
+  assert.equal(automatic.reservation.status, "committed");
 
-  // Recover through the API (no direct DB edits): reserve + commit on the same cart reference.
+  // Release makes the missing reservation visible.
+  const release = await experienceJson<{ status: string }>(
+    `/v1/checkouts/${encodeURIComponent(cart.id)}/release`,
+    { method: "POST" },
+  );
+  assert.equal(release.status, "released");
+  const released = await experienceJson<Reconciliation>(
+    `/v1/admin/orders/${encodeURIComponent(cart.id)}/reconciliation`,
+  );
+  assert.equal(released.reconciled, false, "released reservation must not be reconciled");
+  assert.ok(released.mismatch_codes.includes("RESERVATION_RELEASED"), "mismatch code required");
+  assert.ok(released.recovery_actions.length > 0, "recovery actions must be offered");
+
+  // Recover through the API (no direct DB edits): re-reserve + commit.
   const reserve = await experienceJson<{ status: string; tryton_move_id: number }>(
     `/v1/checkouts/${encodeURIComponent(cart.id)}/reserve`,
     { method: "POST", body: JSON.stringify({ sku: offer.sku, quantity: 1 }) },

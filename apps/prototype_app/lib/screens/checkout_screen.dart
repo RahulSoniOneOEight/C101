@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../core/app_config.dart';
 import '../data/experience_api.dart';
 import '../domain/account_models.dart';
 import '../domain/models.dart';
@@ -35,7 +36,7 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
   bool _loadingShipping = false;
   bool _bootstrapped = false;
   bool _orderPlaced = false;
-  bool _codSelected = false;
+  bool _codSelected = AppConfig.environment == 'production';
   String? _shippingError;
   String? _inlineError;
 
@@ -556,28 +557,31 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
           Text('Payment method', style: AgencyText.title),
           const SizedBox(height: AgencySpacing.sm),
           Card(
-            child: Column(
-              children: <Widget>[
-                RadioListTile<bool>(
-                  value: false,
-                  groupValue: _codSelected,
-                  onChanged: (value) => setState(() => _codSelected = value ?? false),
-                  title: const Text('Prepaid (staging simulated)'),
-                  subtitle: const Text(
-                    'Bounded staging pilot only · no real charge or payment gateway',
+            child: RadioGroup<bool>(
+              groupValue: _codSelected,
+              onChanged: (value) =>
+                  setState(() => _codSelected = value ?? false),
+              child: Column(
+                children: <Widget>[
+                  if (AppConfig.environment != 'production') ...<Widget>[
+                    const RadioListTile<bool>(
+                      value: false,
+                      title: Text('Prepaid (staging simulated)'),
+                      subtitle: Text(
+                        'Bounded staging pilot only · no real charge or payment gateway',
+                      ),
+                    ),
+                    const Divider(height: 1),
+                  ],
+                  const RadioListTile<bool>(
+                    value: true,
+                    title: Text('Cash on delivery'),
+                    subtitle: Text(
+                      'Pay the seller in cash when the order arrives. No online payment is taken.',
+                    ),
                   ),
-                ),
-                const Divider(height: 1),
-                RadioListTile<bool>(
-                  value: true,
-                  groupValue: _codSelected,
-                  onChanged: (value) => setState(() => _codSelected = value ?? false),
-                  title: const Text('Cash on delivery'),
-                  subtitle: const Text(
-                    'Pay the seller in cash when the order arrives. No online payment is taken.',
-                  ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
           const SizedBox(height: AgencySpacing.md),

@@ -7,9 +7,13 @@ loopback only so an administrator can use an SSH tunnel without exposing it publ
 
 ## Edge topology
 
-The active edge is the **existing Coolify Traefik** on :80/:443 (Let's Encrypt), because
-`pinakaplay.cloud` uses Hostinger nameservers with direct `A` records to the VPS. The `proxy`
-service joins the external `coolify` network and is routed by Traefik labels for two hostnames:
+As of 2026-11-21, `api-staging.pinakaplay.cloud` reaches the `proxy` through
+the existing Cloudflare Tunnel; `app-staging.pinakaplay.cloud` reaches a separate
+read-only Flutter static service on the tunnel network. The original Coolify
+Traefik routes on :80/:443 and the original Flutter container remain for
+rollback. See `docs/implementation/staging-tunnel-cutover-2026-11-21.md`
+before changing either DNS record or closing origin ports. The `proxy` is
+attached to both `coolify` and `tunnel`:
 
 | Host | Variable | Purpose |
 |---|---|---|
@@ -18,9 +22,11 @@ service joins the external `coolify` network and is routed by Traefik labels for
 
 A Cloudflare Tunnel edge is **active on staging** (`docker-compose.cloudflared.yml`). It requires the
 zone on Cloudflare, a token in `/etc/buildkart/secrets/cloudflared.env`, and the public hostname as
-a proxied CNAME to `<tunnel-id>.cfargotunnel.com`. The operator hostname `ops.gobazarbee.com` is
-behind Cloudflare Access; the customer, API and app hosts stay outside Access. See
-`docs/architecture/cloudflare-access.md`.
+a proxied CNAME to `<tunnel-id>.cfargotunnel.com`. The staging operator hostname
+`ops-staging.pinakaplay.cloud` is behind Cloudflare Access; the staging API and
+Flutter hosts stay outside Access. Production's `ops.gobazarbee.com` has
+separate release requirements; do not infer its readiness from this staging
+tunnel. See `docs/architecture/cloudflare-access.md`.
 
 The `proxy` always joins the `tunnel` network so a base-file `up` does not detach it. It also reads
 `/etc/buildkart/secrets/edge.env` for `EDGE_SHARED_SECRET` and rejects ops-host requests that do not
@@ -34,8 +40,11 @@ printf 'EDGE_SHARED_SECRET=%s\n' "$(openssl rand -hex 24)" >> /etc/buildkart/sec
 The same value must exist in the zone's `http_request_late_transform` rule for the ops host. Keep the
 two in step; a missing or mismatched value returns `403` on the ops host.
 
-The hostname table above is the default example. Staging now uses `gobazarbee.com` for the app host
-and `ops.gobazarbee.com` for the operator host.
+The table above describes the staging API and operator hosts. The co-hosted
+Next.js storefront also has its own `PUBLIC_APP_HOSTNAME`; do not confuse that
+web route with `app-staging.pinakaplay.cloud`, which serves Flutter Web through
+the separate static service. Production hostnames are not release-approved by
+this staging deployment.
 
 ### Recreating services and the edge
 

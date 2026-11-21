@@ -1,0 +1,287 @@
+# Production blueprint only. Do not provision or run before D-020-12 approves
+# the exact source tag, registry digests, migrations and Flutter artifact.
+# Separate from buildkart-hosted-pilot even when both projects use the same VPS.
+name: bazarbee-production
+
+services:
+  postgres:
+    image: ${PROD_POSTGRES_IMAGE:?pin an approved registry digest}
+    restart: unless-stopped
+    env_file: /etc/bazarbee-production/secrets/postgres.env
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./postgres-init:/docker-entrypoint-initdb.d:ro
+    networks: [private]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+  redis:
+    image: ${PROD_REDIS_IMAGE:?pin an approved registry digest}
+    restart: unless-stopped
+    env_file: /etc/bazarbee-production/secrets/redis.env
+    entrypoint: ["/bin/sh", "-c"]
+    command: ["exec redis-server --appendonly yes --requirepass \"$$REDIS_PASSWORD\""]
+    volumes:
+      - redis_data:/data
+    networks: [private]
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -a \"$$REDIS_PASSWORD\" ping | grep PONG"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+  nats:
+    image: ${PROD_NATS_IMAGE:?pin an approved registry digest}
+    restart: unless-stopped
+    env_file: /etc/bazarbee-production/secrets/nats.env
+    entrypoint: ["/bin/sh", "-c"]
+    command: ["exec nats-server -js -sd /data --user \"$$NATS_USER\" --pass \"$$NATS_PASSWORD\" -m 8222"]
+    volumes:
+      - nats_data:/data
+    networks: [private]
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8222/healthz"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+  # Run deliberately as a one-shot before starting application services.
+  medusa-migrate:
+    profiles: [migration]
+    image: ${PROD_MEDUSA_IMAGE:?pin an approved registry digest}
+    env_file: /etc/bazarbee-production/secrets/medusa.env
+    environment:
+      BUILDKART_ENVIRONMENT: production
+      PAYMENT_ADAPTER_MODE: cod
+      ALLOW_COD_ONLY_PRODUCTION: "true"
+    command: ["npm", "run", "predeploy"]
+    depends_on:
+      postgres: {condition: service_healthy}
+      redis: {condition: service_healthy}
+    networks: [private]
+    restart: "no"
+
+  medusa-api:
+    image: ${PROD_MEDUSA_IMAGE:?pin an approved registry digest}
+    restart: unless-stopped
+    env_file: /etc/bazarbee-production/secrets/medusa.env
+    environment:
+      BUILDKART_ENVIRONMENT: production
+      PAYMENT_ADAPTER_MODE: cod
+      ALLOW_COD_ONLY_PRODUCTION: "true"
+      MEDUSA_WORKER_MODE: server
+      DISABLE_MEDUSA_ADMIN: "true"
+      PORT: "9010"
+      CMS_OPERATOR_BASE_URL: http://cms:1337
+      EXPERIENCE_OPERATOR_BASE_URL: http://experience-api:9020
+    depends_on:
+      postgres: {condition: service_healthy}
+      redis: {condition: service_healthy}
+      cms: {condition: service_healthy}
+    networks: [private, egress]
+    volumes:
+      - medusa_uploads:/app/packages/api/static
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://localhost:9010/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 20
+      start_period: 40s
+
+  medusa-worker:
+    image: ${PROD_MEDUSA_IMAGE:?pin an approved registry digest}
+    restart: unless-stopped
+    env_file:
+      - /etc/bazarbee-production/secrets/medusa.env
+      - /etc/bazarbee-production/secrets/nats.env
+    environment:
+      BUILDKART_ENVIRONMENT: production
+      PAYMENT_ADAPTER_MODE: cod
+      ALLOW_COD_ONLY_PRODUCTION: "true"
+      MEDUSA_WORKER_MODE: worker
+      DISABLE_MEDUSA_ADMIN: "true"
+      PORT: "9011"
+      NATS_URL: nats://nats:4222
+    depends_on:
+      postgres: {condition: service_healthy}
+      redis: {condition: service_healthy}
+      nats: {condition: service_healthy}
+      experience-api: {condition: service_healthy}
+    networks: [private, egress]
+    volumes:
+      - medusa_uploads:/app/packages/api/static
+
+  tryton:
+    image: ${PROD_TRYTON_IMAGE:?pin an approved registry digest}
+    restart: unless-stopped
+    env_file: /etc/bazarbee-production/secrets/tryton.env
+    volumes:
+      - /etc/bazarbee-production/trytond.conf:/etc/tryton/trytond.conf:ro
+    depends_on:
+      postgres: {condition: service_healthy}
+    networks: [private]
+
+  workspace:
+    image: ${PROD_WORKSPACE_IMAGE:?pin an approved registry digest}
+    restart: unless-stopped
+    env_file: /etc/bazarbee-production/secrets/workspace.env
+    environment:
+      PORT: "9040"
+      BUILDKART_ENVIRONMENT: production
+    depends_on:
+      postgres: {condition: service_healthy}
+    networks: [private]
+    healthcheck:
+      test: ["CMD", "bun", "-e", "fetch('http://localhost:9040/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 20
+      start_period: 15s
+
+  cms:
+    image: ${PROD_CMS_IMAGE:?pin an approved registry digest}
+    restart: unless-stopped
+    env_file: /etc/bazarbee-production/secrets/cms.env
+    environment:
+      CMS_WEBHOOK_URL: http://experience-api:9020/v1/internal/cms/webhooks
+    # Staging reserves loopback :1337. Neither CMS is publicly exposed.
+    ports:
+      - "127.0.0.1:1338:1337"
+    volumes:
+      - cms_uploads:/opt/cms/public/uploads
+    depends_on:
+      postgres: {condition: service_healthy}
+    networks: [private, cms_admin]
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://localhost:1337/_health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 20
+      start_period: 60s
+
+  experience-api:
+    image: ${PROD_EXPERIENCE_IMAGE:?pin an approved registry digest}
+    restart: unless-stopped
+    env_file: /etc/bazarbee-production/secrets/experience-api.env
+    environment:
+      BUILDKART_ENVIRONMENT: production
+      PAYMENT_ADAPTER_MODE: cod
+      ALLOW_COD_ONLY_PRODUCTION: "true"
+      IDENTITY_MODE: directory
+      OPS_TOTP_GATE: ${PROD_OPS_TOTP_GATE:?shadow for restricted enrolment; enforce before public launch}
+      PORT: "9020"
+      CMS_BASE_URL: http://cms:1337
+      WORKSPACE_SERVICE_URL: http://workspace:9040
+      EVIDENCE_DIR: /var/lib/buildkart/evidence
+      PUBLIC_API_BASE_URL: https://api.gobazarbee.com
+      PUBLIC_OPS_BASE_URL: https://ops.gobazarbee.com
+      AUTH_EMAIL_LINK_BASE_URL: https://gobazarbee.com
+    volumes:
+      - evidence_data:/var/lib/buildkart/evidence
+    depends_on:
+      postgres: {condition: service_healthy}
+      redis: {condition: service_healthy}
+      nats: {condition: service_healthy}
+      medusa-api: {condition: service_healthy}
+      workspace: {condition: service_healthy}
+    networks: [private, egress]
+    healthcheck:
+      test: ["CMD", "bun", "-e", "fetch('http://localhost:9020/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 20
+      start_period: 20s
+
+  event-workers:
+    image: ${PROD_EXPERIENCE_IMAGE:?pin an approved registry digest}
+    command: ["bun", "run", "start:workers"]
+    restart: unless-stopped
+    env_file: /etc/bazarbee-production/secrets/experience-api.env
+    environment:
+      BUILDKART_ENVIRONMENT: production
+      PAYMENT_ADAPTER_MODE: cod
+      ALLOW_COD_ONLY_PRODUCTION: "true"
+      IDENTITY_MODE: directory
+      OPS_TOTP_GATE: ${PROD_OPS_TOTP_GATE:?shadow for restricted enrolment; enforce before public launch}
+      WORKERS_METRICS_PORT: "9030"
+    depends_on:
+      experience-api: {condition: service_healthy}
+    networks: [private, egress]
+
+  web:
+    image: ${PROD_WEB_IMAGE:?pin an approved registry digest}
+    restart: unless-stopped
+    env_file: /etc/bazarbee-production/secrets/web.env
+    environment:
+      NODE_ENV: production
+      PORT: "3000"
+      HOSTNAME: 0.0.0.0
+      EXPERIENCE_API_BASE_URL: http://experience-api:9020
+    depends_on:
+      experience-api: {condition: service_healthy}
+    networks: [private]
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3000/ >/dev/null 2>&1 || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 8
+
+  # Production Flutter artifact must be hashed and approved alongside image digests.
+  flutter:
+    image: ${PROD_NGINX_IMAGE:?pin an approved registry digest}
+    restart: unless-stopped
+    volumes:
+      - ${PROD_FLUTTER_WEB_DIR:?use an approved, immutable production artifact}:/usr/share/nginx/html:ro
+      - ./flutter-nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    networks: [tunnel]
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 8
+
+  proxy:
+    image: ${PROD_NGINX_IMAGE:?pin an approved registry digest}
+    restart: unless-stopped
+    command:
+      - /bin/sh
+      - -c
+      - envsubst '$$PUBLIC_API_HOSTNAME $$PUBLIC_OPS_HOSTNAME $$PUBLIC_APP_HOSTNAME $$EDGE_SHARED_SECRET' < /etc/nginx/nginx.conf.template > /etc/nginx/nginx.conf && exec nginx -g 'daemon off;'
+    environment:
+      PUBLIC_API_HOSTNAME: api.gobazarbee.com
+      PUBLIC_OPS_HOSTNAME: ops.gobazarbee.com
+      PUBLIC_APP_HOSTNAME: gobazarbee.com
+    env_file: /etc/bazarbee-production/secrets/edge.env
+    volumes:
+      - ./nginx.conf.template:/etc/nginx/nginx.conf.template:ro
+    depends_on:
+      experience-api: {condition: service_healthy}
+      tryton: {condition: service_started}
+      web: {condition: service_started}
+    networks: [private, tunnel]
+
+  cloudflared:
+    image: ${PROD_CLOUDFLARED_IMAGE:?pin an approved registry digest}
+    restart: unless-stopped
+    command: ["tunnel", "--no-autoupdate", "run"]
+    env_file: /etc/bazarbee-production/secrets/cloudflared.env
+    depends_on: [proxy, flutter]
+    networks: [tunnel]
+
+volumes:
+  postgres_data:
+  redis_data:
+  nats_data:
+  medusa_uploads:
+  cms_uploads:
+  evidence_data:
+
+networks:
+  private:
+    internal: true
+  egress:
+  cms_admin:
+  tunnel:

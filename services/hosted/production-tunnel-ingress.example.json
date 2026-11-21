@@ -1,0 +1,9 @@
+{
+  "ingress": [
+    {"hostname": "gobazarbee.com", "service": "http://proxy:8080"},
+    {"hostname": "api.gobazarbee.com", "service": "http://proxy:8080"},
+    {"hostname": "ops.gobazarbee.com", "service": "http://proxy:8080"},
+    {"hostname": "app.gobazarbee.com", "service": "http://flutter:80"},
+    {"service": "http_status:404"}
+  ]
+}
