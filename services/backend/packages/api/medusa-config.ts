@@ -8,6 +8,52 @@ loadEnv(process.env.NODE_ENV || 'development', process.cwd())
 
 const paymentRuntime = resolvePaymentRuntime(process.env)
 
+// Product images must be publicly readable, while uploads stay authenticated.
+// The S3 provider is enabled only when the complete R2/S3 configuration is
+// present, so development and existing staging keep the local provider.
+const s3FileConfig = {
+  file_url: process.env.S3_FILE_URL,
+  bucket: process.env.S3_BUCKET,
+  endpoint: process.env.S3_ENDPOINT,
+  access_key_id: process.env.S3_ACCESS_KEY_ID,
+  secret_access_key: process.env.S3_SECRET_ACCESS_KEY,
+}
+const s3FileEnabled = Object.values(s3FileConfig).every(
+  (value) => typeof value === 'string' && value.trim().length > 0,
+)
+
+const fileProvider = s3FileEnabled
+  ? {
+      resolve: '@medusajs/medusa/file-s3',
+      id: 's3',
+      options: {
+        ...s3FileConfig,
+        region: process.env.S3_REGION || 'auto',
+        prefix: process.env.S3_PREFIX || 'product-images',
+        cache_control: 'public, max-age=31536000, immutable',
+        // Cloudflare R2 has no object ACLs; the public custom domain grants
+        // read access. Omitting the ACL header is required there.
+        acl: false,
+        additional_client_config: {
+          forcePathStyle: true,
+          // The current AWS SDK sends checksum headers R2 rejects. Only send
+          // them when an operation actually requires one.
+          requestChecksumCalculation: 'WHEN_REQUIRED',
+          responseChecksumValidation: 'WHEN_REQUIRED',
+        },
+      },
+    }
+  : {
+      resolve: '@medusajs/medusa/file-local',
+      id: 'local',
+      options: {
+        // The local provider bakes this into every uploaded file URL.
+        // It must be the publicly reachable origin in production, or
+        // images resolve to localhost and render broken.
+        backend_url: process.env.FILE_BACKEND_URL || 'http://localhost:9000/static',
+      },
+    }
+
 // Resolves where a dashboard app lives:
 // - in the source tree (development): ../../apps/<name>
 // - in the production build artifact: hosts that deploy only `.medusa/server` (for example
@@ -151,18 +197,7 @@ module.exports = withMercur({
     {
       resolve: '@medusajs/medusa/file',
       options: {
-        providers: [
-          {
-            resolve: '@medusajs/medusa/file-local',
-            id: 'local',
-            options: {
-              // The local provider bakes this into every uploaded file URL.
-              // It must be the publicly reachable origin in production, or
-              // images resolve to localhost and render broken.
-              backend_url: process.env.FILE_BACKEND_URL || 'http://localhost:9000/static',
-            },
-          },
-        ],
+        providers: [fileProvider],
       },
     },
   ],

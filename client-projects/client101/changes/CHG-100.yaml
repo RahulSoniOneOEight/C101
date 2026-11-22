@@ -1,0 +1,107 @@
+change_id: CHG-100
+revision: 1
+status: implementation-source-verified
+request: >-
+  Let operators add product images from the local computer in Product Studio and in the
+  bulk CSV import, alongside the existing image-URL fields. Uploads use authenticated admin
+  requests and return a publicly readable catalogue URL. Bulk import accepts local image files
+  referenced by filename from the CSV.
+type: product-media-upload
+extends: []
+related:
+- CHG-086
+- CHG-099
+requested_by: human-requester
+requested_at_utc: '2026-11-23'
+approval_required: true
+approved_by: null
+approved_at_utc: null
+approval_scope: source-implementation-only
+implementation_authorized: true
+staging_data_write_authorized: false
+staging_deployment_authorized: false
+production_release_authorized: false
+
+lane: E
+release_mechanism:
+- api+ui
+- storage-provider-change
+- image-rebuild
+environment: local
+
+outcome: >-
+  An operator can paste a hosted image URL or select an image file from their computer in
+  Product Studio (main image and variant image). The uploaded file receives a public catalogue
+  URL that is written into the same field the URL path uses. In bulk import, CSV rows can name a
+  local image through image_file / variant_image_file; the admin page uploads those files only
+  when Import is confirmed and files are discarded when the row is not created.
+
+requirements:
+- id: R1
+  name: Shared upload endpoint
+  outcome: POST /admin/buildkart/product-images accepts authenticated image payloads, sniffs the real bytes, enforces JPEG/PNG/WebP/AVIF and 5 MB, and stores them with public read access.
+  status: implemented-source
+- id: R2
+  name: Product Studio local upload
+  outcome: Media section and variant editor offer Upload image; the returned URL fills the existing thumbnail or variant image_url field with a preview and inline error.
+  status: implemented-source
+- id: R3
+  name: Import local images
+  outcome: Import accepts image_file / variant_image_file CSV columns plus selected local files; missing, duplicate, mismatched or over-size files fail before any product write.
+  status: implemented-source
+- id: R4
+  name: Unreferenced upload cleanup
+  outcome: Images uploaded for rows that fail, or for an aborted import, are deleted on a best-effort basis.
+  status: implemented-source
+- id: R5
+  name: Honest partial failure
+  outcome: A row that created a product before a later step failed reports that product id instead of a bare failure.
+  status: implemented-source
+- id: R6
+  name: R2/S3 storage configuration
+  outcome: Medusa selects the S3 file provider only when the complete S3_* configuration is present; otherwise the local provider remains. R2 uses acl=false, region auto and checksum-when-required.
+  status: implemented-source
+- id: R7
+  name: Verification
+  outcome: Unit tests, admin typecheck/build and API typecheck pass; staging upload/view on web and Flutter is still outstanding because R2 is not enabled in the Cloudflare account.
+  status: in-progress
+- id: R8
+  name: No silent truncation
+  outcome: A file above the 500-row import ceiling is rejected with a clear message instead of silently processing only its first rows.
+  status: implemented-source
+
+scope_lock:
+  allowed_paths:
+  - services/backend/packages/api/src/api/admin/buildkart/product-images
+  - services/backend/packages/api/src/api/admin/buildkart/product-import
+  - services/backend/packages/api/src/lib/product-image-upload.ts
+  - services/backend/packages/api/src/lib/__tests__/product-image-upload.unit.spec.ts
+  - services/backend/packages/api/medusa-config.ts
+  - services/backend/packages/api/package.json
+  - services/backend/apps/admin/src/lib/product-images.ts
+  - services/backend/apps/admin/src/routes/product-studio/studio-form.tsx
+  - services/backend/apps/admin/src/routes/products/import/page.tsx
+  - services/hosted/secrets/medusa.env.example
+  - client-projects/client101/changes/CHG-100.yaml
+
+dependencies:
+  provider: Cloudflare R2 (currently disabled for the account; must be enabled in the dashboard)
+  public_host: dedicated media hostname connected to the R2 bucket
+  secrets: S3_* values in /etc/bazarbee-production/secrets/medusa.env
+
+verification_plan:
+- Unit tests for image type sniffing, size ceiling, name sanitisation and mismatched declared types
+- Admin typecheck and production bundle build
+- API typecheck
+- Staging: authenticated upload returns a public URL; the image loads without admin auth on web and Flutter; private files remain inaccessible
+- Staging: import with local images creates products with the expected images and removes uploads for failed rows
+
+production_impact: >-
+  Product images become publicly readable from a dedicated media hostname. Admin upload remains
+  authenticated. Cloudflare Access stays on the ops hostname; /static/ is not opened publicly.
+  No existing image URL is rewritten by this change.
+
+risks:
+- R2 is not enabled yet, so the R2 path cannot be exercised until the owner completes dashboard setup.
+- Existing images on the ops host remain Access-gated and need a separate migration decision.
+- The import row is still not atomic; R5 makes a partial row visible but does not roll it back.

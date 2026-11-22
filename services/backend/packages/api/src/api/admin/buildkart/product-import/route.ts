@@ -42,6 +42,8 @@ type ImportRow = {
   b2b_tiers?: string;
   stock_quantity?: string;
   channel?: string;
+  image_file?: string;
+  variant_image_file?: string;
 };
 
 type ImportBody = {
@@ -94,7 +96,15 @@ export async function POST(
   }
   const body = (req.body ?? {}) as ImportBody;
   const mode = body.mode === "apply" ? "apply" : "validate";
-  const rows = Array.isArray(body.rows) ? body.rows.slice(0, 500) : [];
+  const incomingRows = Array.isArray(body.rows) ? body.rows : [];
+  const MAX_IMPORT_ROWS = 500;
+  if (incomingRows.length > MAX_IMPORT_ROWS) {
+    res.status(422).json({
+      message: `Import at most ${MAX_IMPORT_ROWS} rows per file; split this file and import the rest separately.`,
+    } as never);
+    return;
+  }
+  const rows = incomingRows;
   if (rows.length === 0) {
     res.status(422).json({ message: "No rows supplied." } as never);
     return;
@@ -182,8 +192,32 @@ export async function POST(
     if (sellingMajor && sellingMinor === null) {
       errors.push("b2c_selling_price must be a positive number");
     }
+    // Prices below one paisa round to zero minor units and are rejected later
+    // by the pricing guard, after the product exists. Fail them in preflight.
+    if (listMinor !== null && listMinor < 1) {
+      errors.push("b2c_list_price must be at least 0.01");
+    }
+    if (sellingMinor !== null && sellingMinor < 1) {
+      errors.push("b2c_selling_price must be at least 0.01");
+    }
     if (listMinor !== null && sellingMinor !== null && sellingMinor > listMinor) {
       errors.push("b2c_selling_price cannot exceed b2c_list_price");
+    }
+
+    // Local image references are resolved by the admin page before import. A
+    // raw filename reaching the API means the upload step was skipped; storing
+    // it as a URL would produce a broken product image.
+    const imageFile = clean(row.image_file);
+    const variantImageFile = clean(row.variant_image_file);
+    if (imageFile) {
+      errors.push(
+        `image_file "${imageFile}" must be uploaded before import; select it in the Images step.`,
+      );
+    }
+    if (variantImageFile) {
+      errors.push(
+        `variant_image_file "${variantImageFile}" must be uploaded before import; select it in the Images step.`,
+      );
     }
 
     // Validate B2B columns before any write. Apply mode must fail here too, or a bad tier would
@@ -212,6 +246,7 @@ export async function POST(
       continue;
     }
 
+    let createdProductId: string | null = null;
     try {
       const input: StudioSaveInput = {
         title,
@@ -268,6 +303,7 @@ export async function POST(
         input,
       );
       const productId = saved.product.id;
+      createdProductId = productId;
       const offer = (saved.product.offers ?? []).find(
         (candidate: { sku?: string; id?: string }) =>
           candidate.sku === sku && candidate.id,
@@ -358,7 +394,12 @@ export async function POST(
         row: rowNumber,
         sku,
         status: "failed",
-        errors: [failure.message],
+        ...(createdProductId ? { product_id: createdProductId } : {}),
+        errors: [
+          createdProductId
+            ? `${failure.message} The product ${createdProductId} was created before this step failed - review it in Product Studio.`
+            : failure.message,
+        ],
       });
     }
   }

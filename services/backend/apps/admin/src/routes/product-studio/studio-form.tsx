@@ -18,6 +18,7 @@ import {
   useState,
 } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
+import { uploadProductImage } from "../../lib/product-images";
 
 declare const __BACKEND_URL__: string;
 
@@ -1649,6 +1650,13 @@ export function ProductStudioForm({
   const [dirty, setDirty] = useState(false);
   const [lastSaved, setLastSaved] = useState<string | null>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
+  const [imageUploading, setImageUploading] = useState<"main" | number | null>(
+    null,
+  );
+  const [imageUploadError, setImageUploadError] = useState<string | null>(null);
+  const mainImageInputRef = useRef<HTMLInputElement | null>(null);
+  const variantImageInputRef = useRef<HTMLInputElement | null>(null);
+  const pendingVariantUpload = useRef<number | null>(null);
   const [status, setStatus] = useState("draft");
   const [lifecycleState, setLifecycleState] = useState<string | null>(null);
   const [canEdit, setCanEdit] = useState(true);
@@ -2176,6 +2184,32 @@ export function ProductStudioForm({
     );
     setDirty(true);
     setNotice(null);
+  };
+
+  /**
+   * Local image upload for the main product image or one variant image.
+   * The returned public URL is written into the same field an operator would
+   * paste into, so both routes produce identical saved data.
+   */
+  const uploadImageFromDisk = async (
+    file: File | undefined,
+    target: "main" | number,
+  ) => {
+    if (!file) return;
+    setImageUploadError(null);
+    setImageUploading(target);
+    try {
+      const uploaded = await uploadProductImage(file);
+      if (target === "main") {
+        update("thumbnail", uploaded.url);
+      } else {
+        updateVariant(target, { image_url: uploaded.url });
+      }
+    } catch (caught) {
+      setImageUploadError((caught as Error).message);
+    } finally {
+      setImageUploading(null);
+    }
   };
 
   const removeVariant = (index: number) => {
@@ -2923,13 +2957,46 @@ export function ProductStudioForm({
               <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
                 <Field
                   label="Main product image URL"
-                  hint="Used on cards and the product page."
+                  hint="Paste a hosted URL or upload a file from your computer."
                 >
-                  <Input
-                    value={form.thumbnail}
-                    onChange={(event) => update("thumbnail", event.target.value)}
-                    placeholder="https://…"
-                  />
+                  <div className="flex flex-col gap-2">
+                    <Input
+                      value={form.thumbnail}
+                      onChange={(event) => update("thumbnail", event.target.value)}
+                      placeholder="https://…"
+                    />
+                    <div className="flex flex-wrap items-center gap-2">
+                      <input
+                        ref={mainImageInputRef}
+                        type="file"
+                        accept="image/jpeg,image/png,image/webp,image/avif"
+                        className="hidden"
+                        onChange={(event) => {
+                          const file = event.target.files?.[0];
+                          event.target.value = "";
+                          void uploadImageFromDisk(file, "main");
+                        }}
+                      />
+                      <Button
+                        size="small"
+                        variant="secondary"
+                        type="button"
+                        isLoading={imageUploading === "main"}
+                        disabled={imageUploading !== null}
+                        onClick={() => mainImageInputRef.current?.click()}
+                      >
+                        Upload image
+                      </Button>
+                      <Text size="xsmall" className="text-ui-fg-subtle">
+                        JPEG, PNG, WebP or AVIF · up to 5 MB
+                      </Text>
+                    </div>
+                    {imageUploadError ? (
+                      <Text size="xsmall" className="text-ui-fg-error">
+                        {imageUploadError}
+                      </Text>
+                    ) : null}
+                  </div>
                 </Field>
                 <div>
                   {form.thumbnail.trim() ? (
@@ -3636,6 +3703,44 @@ export function ProductStudioForm({
                             }
                             placeholder="https://..."
                           />
+                          <div className="mt-1 flex flex-wrap items-center gap-2">
+                            <input
+                              ref={variantImageInputRef}
+                              type="file"
+                              accept="image/jpeg,image/png,image/webp,image/avif"
+                              className="hidden"
+                              onChange={(event) => {
+                                const file = event.target.files?.[0];
+                                event.target.value = "";
+                                const target = pendingVariantUpload.current;
+                                pendingVariantUpload.current = null;
+                                if (target !== null) {
+                                  void uploadImageFromDisk(file, target);
+                                }
+                              }}
+                            />
+                            <Button
+                              size="small"
+                              variant="secondary"
+                              type="button"
+                              isLoading={imageUploading === index}
+                              disabled={imageUploading !== null}
+                              onClick={() => {
+                                pendingVariantUpload.current = index;
+                                variantImageInputRef.current?.click();
+                              }}
+                            >
+                              Upload image
+                            </Button>
+                            <span className="text-xs text-ui-fg-subtle">
+                              JPEG, PNG, WebP or AVIF · up to 5 MB
+                            </span>
+                          </div>
+                          {imageUploadError ? (
+                            <span className="text-xs text-ui-fg-error">
+                              {imageUploadError}
+                            </span>
+                          ) : null}
                         </label>
                         {variant.image_url.trim() ? (
                           <img

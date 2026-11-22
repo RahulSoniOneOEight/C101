@@ -8,6 +8,12 @@ import {
 } from "@medusajs/ui";
 import { useState } from "react";
 import { Link } from "react-router-dom";
+import {
+  checkLocalImage,
+  discardUploadedProductImage,
+  imageFileKey,
+  uploadProductImage,
+} from "../../../lib/product-images";
 
 declare const __BACKEND_URL__: string;
 
@@ -38,6 +44,8 @@ const TEMPLATE_COLUMNS = [
   "b2b_tiers",
   "stock_quantity",
   "channel",
+  "image_file",
+  "variant_image_file",
 ];
 
 const SAMPLE = [
@@ -67,6 +75,8 @@ const SAMPLE = [
   "5:950|10:900",
   "50",
   "b2c",
+  "",
+  "",
 ];
 
 type RowResult = {
@@ -140,9 +150,13 @@ const download = (name: string, content: string) => {
   URL.revokeObjectURL(url);
 };
 
+/** Source of one local image, keyed by its lowercase basename. */
+type LocalImageIndex = Map<string, File>;
+
 export default function ProductImportPage() {
   const [rows, setRows] = useState<Array<Record<string, string>>>([]);
   const [fileName, setFileName] = useState("");
+  const [imageFiles, setImageFiles] = useState<LocalImageIndex>(new Map());
   const [result, setResult] = useState<ImportResponse | null>(null);
   const [busy, setBusy] = useState<"validate" | "apply" | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -156,12 +170,58 @@ export default function ProductImportPage() {
     }
     setBusy(mode);
     setError(null);
+
+    const uploadedByRow = new Map<number, string[]>();
     try {
+      const payload = rows.map((row) => ({ ...row }));
+
+      // Resolve local image references before the server sees the rows.
+      for (const [index, row] of payload.entries()) {
+        const rowNumber = index + 2;
+        const targets = [
+          { column: "image_file", urlColumn: "image_url" },
+          { column: "variant_image_file", urlColumn: "variant_image_url" },
+        ] as const;
+
+        for (const target of targets) {
+          const reference = (row[target.column] ?? "").trim();
+          if (!reference) continue;
+
+          if ((row[target.urlColumn] ?? "").trim()) {
+            throw new Error(
+              `Row ${rowNumber}: provide either ${target.urlColumn} or ${target.column}, not both.`,
+            );
+          }
+
+          const file = imageFiles.get(imageFileKey(reference));
+          if (!file) {
+            throw new Error(
+              `Row ${rowNumber}: no selected image matches "${reference}".`,
+            );
+          }
+          const problem = checkLocalImage(file);
+          if (problem) throw new Error(`Row ${rowNumber}: ${problem}`);
+
+          if (mode === "apply") {
+            const uploaded = await uploadProductImage(file);
+            row[target.urlColumn] = uploaded.url;
+            const existing = uploadedByRow.get(rowNumber) ?? [];
+            existing.push(uploaded.id);
+            uploadedByRow.set(rowNumber, existing);
+          }
+        }
+
+        // These columns describe files on the operator's machine. They are not
+        // product data and must never be stored or sent to the API route.
+        delete row.image_file;
+        delete row.variant_image_file;
+      }
+
       const response = await fetch(`${backend}/admin/buildkart/product-import`, {
         method: "POST",
         credentials: "include",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ mode, rows }),
+        body: JSON.stringify({ mode, rows: payload }),
       });
       const body = (await response.json().catch(() => ({}))) as
         | ImportResponse
@@ -171,13 +231,46 @@ export default function ProductImportPage() {
           (body as { message?: string }).message ?? `Request failed (${response.status}).`,
         );
       }
-      setResult(body as ImportResponse);
+
+      const applied = body as ImportResponse;
+      setResult(applied);
+
+      // Images for rows that were not created are unreferenced: remove them.
+      if (mode === "apply") {
+        for (const row of applied.results) {
+          if (row.status === "created") continue;
+          const ids = uploadedByRow.get(row.row) ?? [];
+          await Promise.all(ids.map((id) => discardUploadedProductImage(id)));
+        }
+      }
     } catch (caught) {
+      for (const ids of uploadedByRow.values()) {
+        await Promise.all(ids.map((id) => discardUploadedProductImage(id)));
+      }
       setError((caught as Error).message);
     } finally {
       setBusy(null);
     }
   }
+
+  const selectImages = (files: FileList | null) => {
+    const next: LocalImageIndex = new Map();
+    for (const file of Array.from(files ?? [])) {
+      const key = imageFileKey(file.name);
+      if (!key || next.has(key)) {
+        setError(
+          key
+            ? `Two selected images share the name "${file.name}". Keep one per filename.`
+            : "Every selected image needs a filename.",
+        );
+        return;
+      }
+      next.set(key, file);
+    }
+    setImageFiles(next);
+    setResult(null);
+    setError(null);
+  };
 
   const failures = result?.results.filter((row) => row.status === "failed") ?? [];
   // Failed rows are skipped; valid rows can still be imported.
@@ -292,7 +385,52 @@ export default function ProductImportPage() {
                 </Table>
               </div>
             ) : null}
-            <div className="mt-3 flex flex-wrap gap-2">
+          </div>
+
+          <div className="border-t border-ui-border-base pt-4">
+            <Heading level="h2">3. Images from this computer (optional)</Heading>
+            <Text size="small" className="mt-1 max-w-2xl text-ui-fg-subtle">
+              Put the filename in the row&apos;s <code>image_file</code> or{" "}
+              <code>variant_image_file</code> column and select the matching
+              files here. One row can reference one main image and one variant
+              image. Select an image here <strong>or</strong> paste a hosted URL,
+              not both. Files are uploaded only when you click Import.
+            </Text>
+            <div className="mt-3 flex flex-wrap items-center gap-3">
+              <input
+                type="file"
+                multiple
+                accept="image/jpeg,image/png,image/webp,image/avif"
+                onChange={(event) => {
+                  selectImages(event.target.files);
+                  event.target.value = "";
+                }}
+                className="text-sm text-ui-fg-base"
+              />
+              {imageFiles.size > 0 ? (
+                <Text size="small" className="text-ui-fg-subtle">
+                  {imageFiles.size} image{imageFiles.size === 1 ? "" : "s"} selected
+                </Text>
+              ) : null}
+            </div>
+            {imageFiles.size > 0 ? (
+              <ul className="mt-2 flex flex-wrap gap-2 text-xs text-ui-fg-subtle">
+                {Array.from(imageFiles.keys())
+                  .sort()
+                  .map((name) => (
+                    <li
+                      key={name}
+                      className="rounded-md border border-ui-border-base px-2 py-1"
+                    >
+                      {name}
+                    </li>
+                  ))}
+              </ul>
+            ) : null}
+          </div>
+
+          <div className="border-t border-ui-border-base pt-4">
+            <div className="flex flex-wrap gap-2">
               <Button
                 size="small"
                 variant="secondary"
@@ -321,7 +459,7 @@ export default function ProductImportPage() {
           {result ? (
             <div className="border-t border-ui-border-base pt-4">
               <div className="flex flex-wrap items-center gap-3">
-                <Heading level="h2">3. Results</Heading>
+                <Heading level="h2">4. Results</Heading>
                 <StatusBadge color="grey">
                   {result.totals.created} created · {result.totals.ready} ready ·{" "}
                   {result.totals.failed} failed
