@@ -126,6 +126,11 @@ production_evidence:
   - unauthenticated POST to the upload route returns the ops gate redirect (302)
   - test objects deleted after verification
   - S3 credentials live only in /etc/bazarbee-production/secrets/medusa.env (root 600)
+  - >-
+    Post-deploy incident: recreating medusa-api changed its container IP while nginx kept the
+    startup-resolved address, returning 502 on ops.gobazarbee.com/dashboard. Restarting the
+    proxy container restored the route. Any future medusa recreation must restart
+    bazarbee-production-proxy-1 (or nginx must adopt dynamic upstream resolution).
 
 residual_risks:
 - >-
