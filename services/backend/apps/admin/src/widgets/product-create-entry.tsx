@@ -58,6 +58,14 @@ function ProductCreateEntry() {
           <Button
             size="small"
             variant="secondary"
+            onClick={() => navigate("/products/images")}
+            data-testid="product-image-update-cta"
+          >
+            Update images
+          </Button>
+          <Button
+            size="small"
+            variant="secondary"
             onClick={() => navigate("/products/import")}
             data-testid="product-import-cta"
           >
