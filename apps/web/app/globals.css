@@ -4663,8 +4663,8 @@ textarea:focus-visible {
 .category-media .category-icon {
   position: absolute;
   left: 14px;
-  bottom: -18px;
-  z-index: 1;
+  bottom: 14px;
+  z-index: 2;
   margin: 0;
 }
 .category-tile.has-media .category-name {
