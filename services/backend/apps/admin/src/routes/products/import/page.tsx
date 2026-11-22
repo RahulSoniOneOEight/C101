@@ -171,7 +171,9 @@ export default function ProductImportPage() {
     setBusy(mode);
     setError(null);
 
-    const uploadedByRow = new Map<number, string[]>();
+    // One upload per unique file, shared by every row that references it.
+    const uploadedByKey = new Map<string, { id: string; url: string }>();
+    const keysByRow = new Map<number, Set<string>>();
     try {
       const payload = rows.map((row) => ({ ...row }));
 
@@ -193,7 +195,8 @@ export default function ProductImportPage() {
             );
           }
 
-          const file = imageFiles.get(imageFileKey(reference));
+          const key = imageFileKey(reference);
+          const file = imageFiles.get(key);
           if (!file) {
             throw new Error(
               `Row ${rowNumber}: no selected image matches "${reference}".`,
@@ -203,11 +206,15 @@ export default function ProductImportPage() {
           if (problem) throw new Error(`Row ${rowNumber}: ${problem}`);
 
           if (mode === "apply") {
-            const uploaded = await uploadProductImage(file);
+            let uploaded = uploadedByKey.get(key);
+            if (!uploaded) {
+              uploaded = await uploadProductImage(file);
+              uploadedByKey.set(key, uploaded);
+            }
             row[target.urlColumn] = uploaded.url;
-            const existing = uploadedByRow.get(rowNumber) ?? [];
-            existing.push(uploaded.id);
-            uploadedByRow.set(rowNumber, existing);
+            const keys = keysByRow.get(rowNumber) ?? new Set<string>();
+            keys.add(key);
+            keysByRow.set(rowNumber, keys);
           }
         }
 
@@ -235,17 +242,22 @@ export default function ProductImportPage() {
       const applied = body as ImportResponse;
       setResult(applied);
 
-      // Images for rows that were not created are unreferenced: remove them.
+      // Only delete uploads that no successfully created row references: a
+      // shared image may still be used by a row that succeeded.
       if (mode === "apply") {
+        const usedKeys = new Set<string>();
         for (const row of applied.results) {
-          if (row.status === "created") continue;
-          const ids = uploadedByRow.get(row.row) ?? [];
-          await Promise.all(ids.map((id) => discardUploadedProductImage(id)));
+          if (row.status !== "created") continue;
+          for (const key of keysByRow.get(row.row) ?? []) usedKeys.add(key);
+        }
+        for (const [key, uploaded] of uploadedByKey) {
+          if (usedKeys.has(key)) continue;
+          await discardUploadedProductImage(uploaded.id);
         }
       }
     } catch (caught) {
-      for (const ids of uploadedByRow.values()) {
-        await Promise.all(ids.map((id) => discardUploadedProductImage(id)));
+      for (const uploaded of uploadedByKey.values()) {
+        await discardUploadedProductImage(uploaded.id);
       }
       setError((caught as Error).message);
     } finally {

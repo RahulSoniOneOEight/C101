@@ -235,6 +235,33 @@ export async function POST(
       if ((existing ?? []).length > 0) {
         errors.push(`SKU "${sku}" already exists - edit that product in the studio`);
       }
+
+      // Soft-deleted products keep their inventory item and offer. A new variant
+      // can pass the check above and still fail during offer provisioning on the
+      // unique inventory SKU, leaving a created product behind.
+      const { data: inventoryRows } = await query.graph({
+        entity: "inventory_item",
+        fields: ["id", "sku"],
+        filters: { sku },
+        pagination: { take: 1, skip: 0 },
+      });
+      if ((inventoryRows ?? []).length > 0) {
+        errors.push(
+          `SKU "${sku}" is still held by an existing inventory item - remove the old offer or use a new SKU`,
+        );
+      }
+
+      if (sellerId) {
+        const { data: offerRows } = await query.graph({
+          entity: "offer",
+          fields: ["id", "sku"],
+          filters: { sku, seller_id: sellerId },
+          pagination: { take: 1, skip: 0 },
+        });
+        if ((offerRows ?? []).length > 0) {
+          errors.push(`SKU "${sku}" is already listed by this seller`);
+        }
+      }
     }
 
     if (errors.length > 0) {
