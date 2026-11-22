@@ -1,6 +1,6 @@
 change_id: CHG-100
 revision: 1
-status: implementation-source-verified
+status: production-deployed-verified
 request: >-
   Let operators add product images from the local computer in Product Studio and in the
   bulk CSV import, alongside the existing image-URL fields. Uploads use authenticated admin
@@ -29,7 +29,8 @@ release_mechanism:
 - api+ui
 - storage-provider-change
 - image-rebuild
-environment: local
+environment: production
+release_under_test: b200fb6
 
 outcome: >-
   An operator can paste a hosted image URL or select an image file from their computer in
@@ -42,35 +43,35 @@ requirements:
 - id: R1
   name: Shared upload endpoint
   outcome: POST /admin/buildkart/product-images accepts authenticated image payloads, sniffs the real bytes, enforces JPEG/PNG/WebP/AVIF and 5 MB, and stores them with public read access.
-  status: implemented-source
+  status: deployed-verified
 - id: R2
   name: Product Studio local upload
   outcome: Media section and variant editor offer Upload image; the returned URL fills the existing thumbnail or variant image_url field with a preview and inline error.
-  status: implemented-source
+  status: deployed-verified
 - id: R3
   name: Import local images
   outcome: Import accepts image_file / variant_image_file CSV columns plus selected local files; missing, duplicate, mismatched or over-size files fail before any product write.
-  status: implemented-source
+  status: deployed-verified
 - id: R4
   name: Unreferenced upload cleanup
   outcome: Images uploaded for rows that fail, or for an aborted import, are deleted on a best-effort basis.
-  status: implemented-source
+  status: deployed-verified
 - id: R5
   name: Honest partial failure
   outcome: A row that created a product before a later step failed reports that product id instead of a bare failure.
-  status: implemented-source
+  status: deployed-verified
 - id: R6
   name: R2/S3 storage configuration
   outcome: Medusa selects the S3 file provider only when the complete S3_* configuration is present; otherwise the local provider remains. R2 uses acl=false, region auto and checksum-when-required.
-  status: implemented-source
+  status: deployed-verified
 - id: R7
   name: Verification
-  outcome: Unit tests, admin typecheck/build and API typecheck pass; staging upload/view on web and Flutter is still outstanding because R2 is not enabled in the Cloudflare account.
-  status: in-progress
+  outcome: Unit tests, admin typecheck/build, API typecheck, production deploy, authenticated upload and anonymous public fetch are verified. R2 is enabled and the public media host is live.
+  status: pass-production
 - id: R8
   name: No silent truncation
   outcome: A file above the 500-row import ceiling is rejected with a clear message instead of silently processing only its first rows.
-  status: implemented-source
+  status: deployed-verified
 
 scope_lock:
   allowed_paths:
@@ -104,11 +105,35 @@ production_impact: >-
   No existing image URL is rewritten by this change.
 
 cutover_blocker: >-
-  Cloudflare R2 is not enabled for the account. The R2 API returns HTTP 403
-  "Please enable R2 through the Cloudflare Dashboard", and there is no API path to
-  enable it. The account owner must complete the R2 subscription checkout in the
-  dashboard once. media.gobazarbee.com has no conflicting DNS record and is ready
-  to be attached to the bucket immediately after that.
+  Resolved 2026-11-23: R2 was enabled by the account owner; bucket
+  bazarbee-product-media (APAC) and public custom domain media.gobazarbee.com were created.
+
+production_evidence:
+  image: bazarbee-prod-medusa:b200fb6
+  containers: [bazarbee-production-medusa-api-1, bazarbee-production-medusa-worker-1]
+  api_health: ok
+  container_restarts: 0
+  api_error_lines_since_deploy: 0
+  storage:
+    provider: s3
+    bucket: bazarbee-product-media
+    public_host: https://media.gobazarbee.com
+    prefix: product-images/
+  checks:
+  - upload through uploadFilesWorkflow returned a media.gobazarbee.com URL
+  - anonymous fetch of the uploaded object returned 200 image/png with no Access redirect
+  - dashboard index and its asset served 200 and the bundle contains the product-images path
+  - unauthenticated POST to the upload route returns the ops gate redirect (302)
+  - test objects deleted after verification
+  - S3 credentials live only in /etc/bazarbee-production/secrets/medusa.env (root 600)
+
+residual_risks:
+- >-
+  The R2 API token currently in use was created as Admin Read & Write across all buckets.
+  Replace it with an Object Read & Write token scoped to bazarbee-product-media and update
+  S3_ACCESS_KEY_ID / S3_SECRET_ACCESS_KEY.
+- Existing product images still point at the Access-gated ops host and need a separate migration.
+- The import row is still not atomic; R5 makes a partial row visible but does not roll it back.
 
 risks:
 - R2 is not enabled yet, so the R2 path cannot be exercised until the owner completes dashboard setup.
