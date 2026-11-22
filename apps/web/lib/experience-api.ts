@@ -713,6 +713,27 @@ export async function listProducts(limit = 24): Promise<ComposedProduct[]> {
 }
 
 /**
+ * The whole commercially-ready catalogue, paged at the API's 250 ceiling.
+ * Storefront category pages filter in memory, so a fixed first page silently
+ * hid products beyond it.
+ */
+export async function listAllProducts(): Promise<ComposedProduct[]> {
+  const pageSize = 250;
+  const seen = new Map<string, ComposedProduct>();
+  for (let offset = 0; offset < 5000; offset += pageSize) {
+    const data = await call<{ products: ComposedProduct[] }>(
+      `/v1/products?limit=${pageSize}&offset=${offset}`,
+    );
+    const batch = data.products ?? [];
+    for (const product of batch) {
+      if (product?.id) seen.set(product.id, product);
+    }
+    if (batch.length < pageSize) break;
+  }
+  return [...seen.values()];
+}
+
+/**
  * Trade catalogue. The Experience API composes the same product/variant/offer path but reads the
  * `b2b` sales channel and only returns offers with active B2B terms (MOQ + quantity tiers).
  */

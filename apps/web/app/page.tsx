@@ -4,7 +4,7 @@ import {
   formatMoney,
   getStorefrontAppShell,
   getStorefrontPresentation,
-  listProducts,
+  listAllProducts,
   type ComposedProduct,
   type StorefrontBanner,
   type StorefrontPresentation,
@@ -199,7 +199,7 @@ export default async function HomePage() {
   let loadError = "";
 
   const [productsResult, presentationResult, shellResult] = await Promise.allSettled([
-    listProducts(60),
+    listAllProducts(),
     getStorefrontPresentation("b2c", locale),
     getStorefrontAppShell("b2c", locale),
   ]);
@@ -215,9 +215,10 @@ export default async function HomePage() {
   const campaign = firstBanner(banners, "b2c.home.campaign-strip");
   const cmsCategories = presentation?.categories ?? [];
   const counts = categoryCount(products, cmsCategories);
-  const visibleCmsCategories = cmsCategories.filter(
-    (category) => (counts.get(category.category_id) ?? 0) > 0,
-  );
+  const visibleCmsCategories = [
+    ...cmsCategories.filter((category) => (counts.get(category.category_id) ?? 0) > 0),
+    ...cmsCategories.filter((category) => (counts.get(category.category_id) ?? 0) === 0),
+  ];
   const brandCount = new Set(
     products.map((product) => product.best_price?.seller_name).filter(Boolean),
   ).size;

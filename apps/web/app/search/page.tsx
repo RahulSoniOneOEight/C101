@@ -1,7 +1,7 @@
 import Link from "next/link";
 import {
   getStorefrontPresentation,
-  listProducts,
+  listAllProducts,
   type ComposedProduct,
   type StorefrontCategory,
 } from "@/lib/experience-api";
@@ -97,7 +97,7 @@ export default async function SearchPage({
   let loadError = "";
 
   const [productsResult, presentationResult] = await Promise.allSettled([
-    listProducts(60),
+    listAllProducts(),
     getStorefrontPresentation("b2c", locale),
   ]);
   if (productsResult.status === "fulfilled") products = productsResult.value;
