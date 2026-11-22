@@ -19,6 +19,14 @@ import { ManualShipmentStatus } from "./admin/buildkart/shipments/[id]/status/va
 
 const routes = [
   {
+    // Product images arrive as base64 JSON. The default body limit is far too
+    // small for a normal photo, so allow the documented 5 MB image ceiling plus
+    // base64 overhead on this one route.
+    method: ["POST"],
+    matcher: "/admin/buildkart/product-images",
+    bodyParser: { sizeLimit: "12mb" },
+  },
+  {
     method: ["POST"],
     matcher: "/admin/buildkart/shipments/:id/status",
     middlewares: [validateAndTransformBody(ManualShipmentStatus)],

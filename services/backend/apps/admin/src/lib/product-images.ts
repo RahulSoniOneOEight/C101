@@ -30,6 +30,36 @@ export function checkLocalImage(file: File): string | null {
   return null;
 }
 
+/**
+ * Re-encode large photos before upload. The admin API accepts a JSON body with
+ * base64 content, and the request is rejected well below 5 MB once encoded, so
+ * shrinking here keeps a valid photo from failing with 413.
+ */
+async function shrinkImage(file: File): Promise<File> {
+  const LIMIT_BYTES = 350_000;
+  if (file.size <= LIMIT_BYTES || typeof document === "undefined") return file;
+  try {
+    const bitmap = await createImageBitmap(file);
+    const maxSide = 1200;
+    const scale = Math.min(1, maxSide / Math.max(bitmap.width, bitmap.height));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.round(bitmap.width * scale);
+    canvas.height = Math.round(bitmap.height * scale);
+    const context = canvas.getContext("2d");
+    if (!context) return file;
+    context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    const blob = await new Promise<Blob | null>((resolve) =>
+      canvas.toBlob(resolve, "image/jpeg", 0.82),
+    );
+    if (!blob || blob.size >= file.size) return file;
+    const name = file.name.replace(/\.[^.]+$/, "") + ".jpg";
+    return new File([blob], name, { type: "image/jpeg" });
+  } catch {
+    return file;
+  }
+}
+
+
 /** Upload one local image and return its public catalogue URL. */
 export async function uploadProductImage(
   file: File,
@@ -37,13 +67,14 @@ export async function uploadProductImage(
   const problem = checkLocalImage(file);
   if (problem) throw new Error(problem);
 
-  const content = await readFileAsBase64(file);
+  const prepared = await shrinkImage(file);
+  const content = await readFileAsBase64(prepared);
   const response = await fetch(`${backend}/admin/buildkart/product-images`, {
     method: "POST",
     credentials: "include",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
-      files: [{ name: file.name, type: file.type, content }],
+      files: [{ name: prepared.name, type: prepared.type, content }],
     }),
   });
   const body = (await response.json().catch(() => ({}))) as {
