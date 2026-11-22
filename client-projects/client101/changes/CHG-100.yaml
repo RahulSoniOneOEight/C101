@@ -14,13 +14,15 @@ related:
 requested_by: human-requester
 requested_at_utc: '2026-11-23'
 approval_required: true
-approved_by: null
-approved_at_utc: null
-approval_scope: source-implementation-only
+approved_by: human-requester
+approved_at_utc: '2026-11-23'
+approval_source: chat-production-authorized
+approval_scope: product-media-upload-production-release
 implementation_authorized: true
 staging_data_write_authorized: false
 staging_deployment_authorized: false
-production_release_authorized: false
+staging_skipped_by: human-requester
+production_release_authorized: true
 
 lane: E
 release_mechanism:
@@ -100,6 +102,13 @@ production_impact: >-
   Product images become publicly readable from a dedicated media hostname. Admin upload remains
   authenticated. Cloudflare Access stays on the ops hostname; /static/ is not opened publicly.
   No existing image URL is rewritten by this change.
+
+cutover_blocker: >-
+  Cloudflare R2 is not enabled for the account. The R2 API returns HTTP 403
+  "Please enable R2 through the Cloudflare Dashboard", and there is no API path to
+  enable it. The account owner must complete the R2 subscription checkout in the
+  dashboard once. media.gobazarbee.com has no conflicting DNS record and is ready
+  to be attached to the bucket immediately after that.
 
 risks:
 - R2 is not enabled yet, so the R2 path cannot be exercised until the owner completes dashboard setup.
