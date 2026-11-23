@@ -67,7 +67,7 @@ void main() {
     await pumpScreen(tester, const OnboardingScreen());
     await expectLater(
       find.byType(MaterialApp),
-      matchesGoldenFile('goldens/onboarding.png'),
+      matchesGoldenFile('goldens/auth/onboarding.png'),
     );
   });
 
@@ -75,7 +75,7 @@ void main() {
     await pumpScreen(tester, const LoginScreen());
     await expectLater(
       find.byType(MaterialApp),
-      matchesGoldenFile('goldens/login.png'),
+      matchesGoldenFile('goldens/auth/login.png'),
     );
   });
 

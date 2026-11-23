@@ -62,6 +62,8 @@ void main() {
 
     // Onboarding → Login. Both consumer and trade modes now require an
     // allowlisted OTP identity, so the consumer path no longer bypasses auth.
+    await tester.ensureVisible(find.text('Get Started'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Get Started'));
     await tester.pumpAndSettle();
 

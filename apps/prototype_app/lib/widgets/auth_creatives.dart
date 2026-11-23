@@ -129,9 +129,14 @@ class BrandedBanner extends StatelessWidget {
           children: <Widget>[
             const HexagonBackdrop(radius: 22, showAccents: true),
             Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 24),
+              padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 18),
               child: Center(
-                child: showWordmark ? _wordmark() : _tagline(),
+                // The banner keeps its mock aspect ratio; on narrow cards the
+                // copy scales down instead of overflowing the fixed height.
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: showWordmark ? _wordmark() : _tagline(),
+                ),
               ),
             ),
           ],
