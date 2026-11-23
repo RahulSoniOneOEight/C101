@@ -210,18 +210,27 @@ final wishlistProvider =
 // ---------------------------------------------------------------------------
 
 class PaymentMethodsNotifier extends Notifier<List<PaymentMethod>> {
+  /// Card that older builds seeded into a fresh profile. It was never a real
+  /// saved card, so it is dropped on read and never seeded again.
+  static const _legacySeedCardId = 'pm_saved_hdfc';
+
   @override
   List<PaymentMethod> build() {
     final store = ref.read(localStoreProvider);
     final supported = _supportedMethods();
     if (!store.hasPaymentMethods()) {
-      final seed = <PaymentMethod>[...supported, _savedCardSeed()];
-      store.writePaymentMethods(seed);
-      return seed;
+      store.writePaymentMethods(supported);
+      return supported;
     }
     final stored = store.readPaymentMethods();
     // Guard against a stale/partial store: keep supported methods always.
-    final saved = stored.where((m) => m.removable).toList();
+    final saved = stored
+        .where((m) => m.removable && m.id != _legacySeedCardId)
+        .toList();
+    if (saved.length != stored.where((m) => m.removable).length) {
+      // Persist the cleanup so the demo card cannot reappear from storage.
+      store.writePaymentMethods(<PaymentMethod>[...supported, ...saved]);
+    }
     return <PaymentMethod>[...supported, ...saved];
   }
 
@@ -446,14 +455,6 @@ List<PaymentMethod> _supportedMethods() => const <PaymentMethod>[
         removable: false,
       ),
     ];
-
-PaymentMethod _savedCardSeed() => const PaymentMethod(
-      id: 'pm_saved_hdfc',
-      kind: PaymentMethodKind.card,
-      label: 'HDFC •••• 4821',
-      detail: 'Expires 08/29',
-      isDefault: true,
-    );
 
 String _todayLabel() {
   const months = <String>[

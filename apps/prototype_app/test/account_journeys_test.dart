@@ -137,6 +137,9 @@ void main() {
     final c = await _container();
     final methods = c.read(paymentMethodsProvider);
     expect(methods.where((m) => !m.removable).length, greaterThanOrEqualTo(4));
+    // A fresh profile must not carry the old demo card.
+    expect(methods.any((m) => m.id == 'pm_saved_hdfc'), isFalse);
+    expect(methods.where((m) => m.removable), isEmpty);
 
     await c.read(paymentMethodsProvider.notifier).addSaved(const PaymentMethod(
           id: 'pm_card_test',
