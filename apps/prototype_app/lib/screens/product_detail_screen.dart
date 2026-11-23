@@ -1,15 +1,13 @@
-import 'package:agency_flutter_ui/agency_flutter_ui.dart';
+﻿import 'package:agency_flutter_ui/agency_flutter_ui.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
-import '../data/demo_gallery.dart';
 import '../domain/models.dart';
 import '../domain/conversation_models.dart';
 import '../widgets/cart_feedback.dart';
 import '../widgets/cart_product_card.dart';
 import '../widgets/bought_together_section.dart';
-import '../widgets/market_comparison.dart';
 import '../widgets/fulfilment_promise_card.dart';
 import '../providers/account_providers.dart';
 import '../providers/cart_actions.dart';
@@ -92,10 +90,6 @@ class _ProductDetailState extends ConsumerState<_ProductDetail> {
   /// sellable variant.
   String? _selectedVariantId;
 
-  /// U-017 gallery state.
-  final PageController _galleryController = PageController();
-  int _galleryIndex = 0;
-
   /// Sticky buy bar appears once the buy box scrolls away.
   final ScrollController _scroll = ScrollController();
   bool _showSticky = false;
@@ -111,7 +105,6 @@ class _ProductDetailState extends ConsumerState<_ProductDetail> {
 
   @override
   void dispose() {
-    _galleryController.dispose();
     _scroll.dispose();
     super.dispose();
   }
@@ -120,7 +113,6 @@ class _ProductDetailState extends ConsumerState<_ProductDetail> {
 
   @override
   Widget build(BuildContext context) {
-    final canAdd = product.price != null;
     final related = ref.watch(productsProvider).value ?? const <Product>[];
     final relatedProducts =
         related.where((p) => p.id != product.id).take(6).toList();
@@ -152,7 +144,10 @@ class _ProductDetailState extends ConsumerState<_ProductDetail> {
           );
     final effectivePrice =
         selectedVariant?.price ?? selected?.price ?? product.price;
-    final effectiveMrp = selectedVariant?.mrp ?? selected?.mrp ?? product.mrp;
+    // Add/Buy follow the price the page actually shows. A detail payload may
+    // price the offer through the selected seller while the product-level price
+    // is absent; that used to grey out the buy buttons on a purchasable SKU.
+    final canAdd = effectivePrice != null;
     final effectiveOfferId =
         selectedVariant?.offerId ?? selected?.id ?? product.offerId ?? '';
     final effectiveVariantId =
@@ -169,7 +164,7 @@ class _ProductDetailState extends ConsumerState<_ProductDetail> {
             _identity(context, selectedVariant),
             const SizedBox(height: AgencySpacing.sm),
             _priceRow(context, selectedVariant, selected),
-            _availability(context),
+            _availability(context, selectedVariant),
             const SizedBox(height: AgencySpacing.md),
             if (variants.isNotEmpty) ...<Widget>[
               _variantSection(context, variants, selectedVariant),
@@ -189,15 +184,6 @@ class _ProductDetailState extends ConsumerState<_ProductDetail> {
             _description(context),
             const SizedBox(height: AgencySpacing.lg),
             _fullSpecs(context, selectedVariant),
-            // Price comparison belongs below the facts, not above the buy box.
-            if (product.catalogueImport == null) ...<Widget>[
-              const SizedBox(height: AgencySpacing.lg),
-              _benchmark(context, effectivePrice, effectiveMrp),
-            ],
-            if (effectivePrice != null) ...<Widget>[
-              const SizedBox(height: AgencySpacing.md),
-              MarketComparison(sellingPrice: effectivePrice),
-            ],
             const SizedBox(height: AgencySpacing.lg),
             // A grouped product's seller is shown per SKU above; repeating the
             // list would print the same seller once per variant as if they
@@ -230,10 +216,11 @@ class _ProductDetailState extends ConsumerState<_ProductDetail> {
     );
   }
 
-  /// Brand → name → short detail → SKU/variant (U-017 §2).
+  /// Brand -> name -> catalogue detail -> SKU/variant (U-017 §2).
   Widget _identity(BuildContext context, ProductVariant? selectedVariant) {
     final colors =
         Theme.of(context).extension<AgencyColors>() ?? AgencyColors.light;
+    final detail = product.description?.trim() ?? '';
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
@@ -249,11 +236,15 @@ class _ProductDetailState extends ConsumerState<_ProductDetail> {
                 fontSize: 18,
                 fontWeight: FontWeight.w600,
                 color: colors.contentPrimary)),
-        const SizedBox(height: 2),
-        Text(
-          'Short detail and highlights arrive with the real catalogue copy.',
-          style: TextStyle(fontSize: 12, color: colors.contentSecondary),
-        ),
+        if (detail.isNotEmpty) ...<Widget>[
+          const SizedBox(height: 2),
+          Text(
+            detail,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(fontSize: 12, color: colors.contentSecondary),
+          ),
+        ],
         if (selectedVariant?.sku != null) ...<Widget>[
           const SizedBox(height: 4),
           Text(
@@ -266,9 +257,26 @@ class _ProductDetailState extends ConsumerState<_ProductDetail> {
     );
   }
 
-  Widget _availability(BuildContext context) {
+  /// Stock and delivery, from the selected SKU. Never a blanket "in stock":
+  /// when the payload carries no availability the line says so instead of
+  /// promising a product the buyer may not get.
+  Widget _availability(BuildContext context, ProductVariant? selectedVariant) {
     final colors =
         Theme.of(context).extension<AgencyColors>() ?? AgencyColors.light;
+    final bool? inStock = selectedVariant?.inStock;
+    final note = product.deliveryNote?.trim();
+    final String label;
+    final Color dot;
+    if (inStock == true) {
+      label = 'In stock';
+      dot = colors.trust;
+    } else if (inStock == false) {
+      label = 'Out of stock';
+      dot = Theme.of(context).colorScheme.error;
+    } else {
+      label = 'Availability confirmed at checkout';
+      dot = colors.contentSecondary;
+    }
     return Padding(
       padding: const EdgeInsets.only(top: 4),
       child: Row(
@@ -276,13 +284,12 @@ class _ProductDetailState extends ConsumerState<_ProductDetail> {
           Container(
             width: 7,
             height: 7,
-            decoration:
-                BoxDecoration(color: colors.trust, shape: BoxShape.circle),
+            decoration: BoxDecoration(color: dot, shape: BoxShape.circle),
           ),
           const SizedBox(width: 6),
           Expanded(
             child: Text(
-              'In stock · Free delivery in 3–5 days',
+              note != null && note.isNotEmpty ? '$label · $note' : label,
               style: TextStyle(fontSize: 12, color: colors.contentSecondary),
             ),
           ),
@@ -291,46 +298,25 @@ class _ProductDetailState extends ConsumerState<_ProductDetail> {
     );
   }
 
-  /// Small chip that keeps demo content honest (U-017 R5).
-  Widget _demoChip(BuildContext context, String label) {
-    final colors =
-        Theme.of(context).extension<AgencyColors>() ?? AgencyColors.light;
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-      decoration: BoxDecoration(
-        color: colors.surfaceInteractive,
-        borderRadius: BorderRadius.circular(999),
-      ),
-      child: Text(label,
-          style: TextStyle(fontSize: 10, color: colors.contentSecondary)),
-    );
-  }
-
   Widget _keySpecs(BuildContext context, ProductVariant? selectedVariant) {
     final colors =
         Theme.of(context).extension<AgencyColors>() ?? AgencyColors.light;
     final rows = <(String, String)>[
       if (product.brand != null) ('Brand', product.brand!),
+      if (product.categoryLabel != null) ('Category', product.categoryLabel!),
       if (selectedVariant?.sku != null) ('SKU', selectedVariant!.sku!),
-      ('Material', 'Demo value'),
-      ('Size', 'Demo value'),
-      ('Grade', 'Demo value'),
+      if (selectedVariant?.sellerName != null)
+        ('Seller', selectedVariant!.sellerName!),
     ];
+    if (rows.isEmpty) return const SizedBox.shrink();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
-        Wrap(
-          spacing: AgencySpacing.sm,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: <Widget>[
-            Text('Key specifications',
-                style: TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w600,
-                    color: colors.contentPrimary)),
-            _demoChip(context, 'Demo content'),
-          ],
-        ),
+        Text('Key specifications',
+            style: TextStyle(
+                fontSize: 14,
+                fontWeight: FontWeight.w600,
+                color: colors.contentPrimary)),
         const SizedBox(height: AgencySpacing.sm),
         for (final row in rows)
           Padding(
@@ -358,32 +344,19 @@ class _ProductDetailState extends ConsumerState<_ProductDetail> {
   Widget _description(BuildContext context) {
     final colors =
         Theme.of(context).extension<AgencyColors>() ?? AgencyColors.light;
+    final copy = product.description?.trim() ?? '';
+    if (copy.isEmpty) return const SizedBox.shrink();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
-        Wrap(
-          spacing: AgencySpacing.sm,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: <Widget>[
-            Text('Description',
-                style: TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w600,
-                    color: colors.contentPrimary)),
-            _demoChip(context, 'Demo content'),
-          ],
-        ),
+        Text('Description',
+            style: TextStyle(
+                fontSize: 14,
+                fontWeight: FontWeight.w600,
+                color: colors.contentPrimary)),
         const SizedBox(height: AgencySpacing.sm),
         Text(
-          'This is placeholder description copy shown while the catalogue '
-          'content is being prepared for staging.',
-          style: TextStyle(
-              fontSize: 12, height: 1.5, color: colors.contentSecondary),
-        ),
-        const SizedBox(height: AgencySpacing.sm),
-        Text(
-          'Real product copy, usage guidance and warranty details will replace '
-          'this text before launch.',
+          copy,
           style: TextStyle(
               fontSize: 12, height: 1.5, color: colors.contentSecondary),
         ),
@@ -400,25 +373,16 @@ class _ProductDetailState extends ConsumerState<_ProductDetail> {
       if (selectedVariant?.sku != null) ('SKU', selectedVariant!.sku!),
       if (selectedVariant?.sellerName != null)
         ('Seller', selectedVariant!.sellerName!),
-      ('Model', 'Demo value'),
-      ('Warranty', 'Demo value'),
-      ('Country of origin', 'Demo value'),
     ];
+    if (rows.isEmpty) return const SizedBox.shrink();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
-        Wrap(
-          spacing: AgencySpacing.sm,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: <Widget>[
-            Text('Full specifications',
-                style: TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w600,
-                    color: colors.contentPrimary)),
-            _demoChip(context, 'Demo content'),
-          ],
-        ),
+        Text('Full specifications',
+            style: TextStyle(
+                fontSize: 14,
+                fontWeight: FontWeight.w600,
+                color: colors.contentPrimary)),
         const SizedBox(height: AgencySpacing.sm),
         for (final row in rows)
           Padding(
@@ -444,11 +408,15 @@ class _ProductDetailState extends ConsumerState<_ProductDetail> {
     );
   }
 
+  /// Product image. The composed catalogue exposes one thumbnail per product;
+  /// the PDP shows exactly that, and the neutral placeholder when it is absent.
+  /// Staging-only stock-photo complements were removed so a shopper never sees
+  /// a reference image passed off as the product.
   Widget _gallery(BuildContext context) {
     final colors =
         Theme.of(context).extension<AgencyColors>() ?? AgencyColors.light;
-    final images = pdpImages(productId: product.id, thumbnail: product.thumbnail);
-    if (images.isEmpty) {
+    final url = product.thumbnail?.trim() ?? '';
+    if (url.isEmpty) {
       return AspectRatio(
         aspectRatio: 4 / 3,
         child: DecoratedBox(
@@ -463,139 +431,29 @@ class _ProductDetailState extends ConsumerState<_ProductDetail> {
         ),
       );
     }
-    return Column(
-      children: <Widget>[
-        AspectRatio(
-          aspectRatio: 4 / 3,
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(AgencyRadius.lg),
-            child: ColoredBox(
-              color: colors.surfacePage,
-              child: Stack(
-                fit: StackFit.expand,
-                children: <Widget>[
-                  PageView.builder(
-                    controller: _galleryController,
-                    itemCount: images.length,
-                    onPageChanged: (index) =>
-                        setState(() => _galleryIndex = index),
-                    itemBuilder: (context, index) {
-                      final image = images[index];
-                      return Semantics(
-                        image: true,
-                        label: image.representative
-                            ? 'Representative image — not the exact product'
-                            : '${product.title} image ${index + 1} of ${images.length}',
-                        child: Image.network(
-                          image.url,
-                          fit: BoxFit.contain,
-                          errorBuilder: (_, __, ___) => Center(
-                            child: Icon(Icons.image_outlined,
-                                size: 56, color: colors.contentSecondary),
-                          ),
-                        ),
-                      );
-                    },
-                  ),
-                  Positioned(
-                    top: AgencySpacing.sm,
-                    left: AgencySpacing.sm,
-                    child: _overlayChip(
-                      context,
-                      '${_galleryIndex + 1} / ${images.length}',
-                    ),
-                  ),
-                  if (images[_galleryIndex].representative)
-                    Positioned(
-                      left: AgencySpacing.sm,
-                      bottom: AgencySpacing.sm,
-                      child: _overlayChip(context, 'Representative image'),
-                    ),
-                ],
+    return AspectRatio(
+      aspectRatio: 4 / 3,
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(AgencyRadius.lg),
+        child: ColoredBox(
+          color: colors.surfacePage,
+          child: Semantics(
+            image: true,
+            label: '${product.title} image',
+            child: Image.network(
+              url,
+              fit: BoxFit.contain,
+              errorBuilder: (_, __, ___) => Center(
+                child: Icon(Icons.image_outlined,
+                    size: 56, color: colors.contentSecondary),
               ),
             ),
           ),
         ),
-        if (images.length > 1) ...<Widget>[
-          const SizedBox(height: AgencySpacing.sm),
-          Row(
-            children: <Widget>[
-              for (var i = 0; i < images.length; i++)
-                GestureDetector(
-                  onTap: () => _galleryController.animateToPage(
-                    i,
-                    duration: const Duration(milliseconds: 220),
-                    curve: Curves.easeOut,
-                  ),
-                  child: Container(
-                    width: 7,
-                    height: 7,
-                    margin: const EdgeInsets.only(right: 6),
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: i == _galleryIndex
-                          ? colors.actionPrimary
-                          : colors.borderDefault,
-                    ),
-                  ),
-                ),
-              const Spacer(),
-              for (var i = 0; i < images.length; i++)
-                GestureDetector(
-                  onTap: () => _galleryController.animateToPage(
-                    i,
-                    duration: const Duration(milliseconds: 220),
-                    curve: Curves.easeOut,
-                  ),
-                  child: Container(
-                    width: 44,
-                    height: 44,
-                    margin: const EdgeInsets.only(left: 6),
-                    decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(AgencyRadius.sm),
-                      border: Border.all(
-                        color: i == _galleryIndex
-                            ? colors.actionPrimary
-                            : colors.borderDefault,
-                        width: i == _galleryIndex ? 2 : 1,
-                      ),
-                    ),
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.circular(AgencyRadius.sm - 1),
-                      child: Image.network(
-                        images[i].url,
-                        fit: BoxFit.cover,
-                        errorBuilder: (_, __, ___) => Icon(
-                          Icons.image_outlined,
-                          size: 16,
-                          color: colors.contentSecondary,
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-            ],
-          ),
-        ],
-      ],
+      ),
     );
   }
 
-  /// Small translucent chip used over the gallery image.
-  Widget _overlayChip(BuildContext context, String label) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-      decoration: BoxDecoration(
-        color: Colors.black.withValues(alpha: 0.55),
-        borderRadius: BorderRadius.circular(999),
-      ),
-      child: Text(label,
-          style: const TextStyle(
-              fontSize: 10,
-              color: Colors.white,
-              fontWeight: FontWeight.w600)),
-    );
-  }
 
   Future<void> _addToCart(
     BuildContext context,
@@ -840,82 +698,6 @@ class _ProductDetailState extends ConsumerState<_ProductDetail> {
     );
   }
 
-  Widget _benchmark(BuildContext context, Money? price, Money? mrp) {
-    final colors =
-        Theme.of(context).extension<AgencyColors>() ?? AgencyColors.light;
-    mrp ??= price;
-    if (price == null || mrp == null) return const SizedBox.shrink();
-    final save = Money(
-        amount: mrp.amount - price.amount, currencyCode: price.currencyCode);
-    final flipkart = Money(
-        amount: (mrp.amount * 0.93).round(), currencyCode: price.currencyCode);
-    final amazon = Money(
-        amount: (mrp.amount * 0.95).round(), currencyCode: price.currencyCode);
-
-    return Container(
-      padding: const EdgeInsets.all(AgencySpacing.md),
-      decoration: BoxDecoration(
-        color: colors.surfaceRaised,
-        borderRadius: BorderRadius.circular(AgencyRadius.lg),
-        border: Border.all(color: colors.borderDefault),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          Text('Price comparison',
-              style: TextStyle(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w600,
-                  color: colors.contentPrimary)),
-          const SizedBox(height: AgencySpacing.sm),
-          _compareRow(context, 'Flipkart', flipkart.formatted),
-          _compareRow(context, 'Amazon', amazon.formatted),
-          _compareRow(context, 'Market Price', mrp.formatted),
-          _compareRow(context, 'BazarBee', price.formatted, highlight: true),
-          const Divider(height: AgencySpacing.lg),
-          Row(
-            children: <Widget>[
-              Icon(Icons.savings_outlined, size: 16, color: colors.trust),
-              const SizedBox(width: AgencySpacing.xs),
-              Text('You save ${save.formatted}',
-                  style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w600,
-                      color: colors.trust)),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _compareRow(BuildContext context, String label, String value,
-      {bool highlight = false}) {
-    final colors =
-        Theme.of(context).extension<AgencyColors>() ?? AgencyColors.light;
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 4),
-      child: Row(
-        children: <Widget>[
-          Expanded(
-            child: Text(label,
-                style: TextStyle(
-                    fontSize: 12,
-                    color: highlight
-                        ? colors.actionPrimary
-                        : colors.contentSecondary,
-                    fontWeight: highlight ? FontWeight.w600 : FontWeight.w400)),
-          ),
-          Text(value,
-              style: TextStyle(
-                  fontSize: 13,
-                  color:
-                      highlight ? colors.actionPrimary : colors.contentPrimary,
-                  fontWeight: highlight ? FontWeight.w700 : FontWeight.w500)),
-        ],
-      ),
-    );
-  }
 
   /// Every SKU of a grouped product, each with its own price and SKU code.
   Widget _variantSection(BuildContext context, List<ProductVariant> variants,

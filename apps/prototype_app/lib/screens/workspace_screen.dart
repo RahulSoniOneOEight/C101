@@ -1,4 +1,4 @@
-import 'dart:async';
+﻿import 'dart:async';
 import 'dart:convert';
 
 import 'package:agency_flutter_ui/agency_flutter_ui.dart';
@@ -535,7 +535,7 @@ class _WorkspaceScreenState extends ConsumerState<WorkspaceScreen> {
             const SizedBox(width: AgencySpacing.sm),
             Expanded(
               child: Text(
-                'Staging pilot · conversation, purchase drafts and revision-bound approvals. Cart build is explicit and revalidated; checkout remains a separate step.',
+                'Collaborative buying · conversation, purchase drafts and revision-bound approvals. Cart build is explicit and revalidated; checkout remains a separate step.',
                 style: TextStyle(
                     fontSize: 10, height: 1.35, color: colors.contentSecondary),
               ),
@@ -830,7 +830,7 @@ class _WorkspaceScreenState extends ConsumerState<WorkspaceScreen> {
           _approvalCard(colors, view),
           const SizedBox(height: AgencySpacing.lg),
           Text(
-            'Prices are immutable staging snapshots. Cart build revalidates '
+            'Prices are frozen at the moment of proposal. Cart build revalidates '
             'availability, seller, MOQ and price before adding; checkout and '
             'order creation remain separate.',
             style: TextStyle(
@@ -868,7 +868,9 @@ class _WorkspaceScreenState extends ConsumerState<WorkspaceScreen> {
               _pill(colors, _label(draft.lifecycleStatus),
                   _statusColor(colors, draft.lifecycleStatus)),
               _pill(colors, 'You: ${draft.role}', colors.contentSecondary),
-              _pill(colors, 'Staging data', colors.feedbackWarning),
+              // Staging marker only on a non-production build.
+              if (AppConfig.environment != 'production')
+                _pill(colors, 'Staging data', colors.feedbackWarning),
             ],
           ),
         ],

@@ -1,4 +1,4 @@
-import 'dart:convert';
+﻿import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
@@ -177,7 +177,7 @@ void main() {
     expect(product.matchesQuery('no-such-sku'), isFalse);
   });
 
-  test('an imported SKU never gets a derived MRP, discount or review tag', () {
+  test('no SKU gets a derived MRP, discount or review tag', () {
     final imported = Product.fromComposedJson(<String, dynamic>{
       'id': 'prod_imported',
       'title': '1/2in Drive 24 Pcs Socket Set',
@@ -208,9 +208,11 @@ void main() {
         'list_amount_minor': 10000,
       },
     });
-    // The demonstration catalogue keeps its review-only enrichment.
-    expect(demo.mrp, isNotNull);
-    expect(demo.badges, isNotEmpty);
+    // No list price in the payload, no discount and no tag: a live catalogue
+    // must not manufacture either one.
+    expect(demo.mrp, isNull);
+    expect(demo.discountPercent, isNull);
+    expect(demo.badges, isEmpty);
   });
 
   test('the catalogue is read across pages until the reported count', () async {

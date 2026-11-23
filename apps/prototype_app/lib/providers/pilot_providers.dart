@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../data/experience_api.dart';
 import '../notifications/push_notification_coordinator.dart';
+import 'account_providers.dart';
 import 'notifications_providers.dart';
 
 /// Riverpod wiring for the shared Experience API. These providers connect the Flutter state layer
@@ -54,7 +55,21 @@ class PilotOtpNotifier extends Notifier<Map<String, dynamic>?> {
     }
     final api = ref.read(experienceApiProvider);
     final result = await api.verifyOtp(challengeId, code);
+    return _afterSignIn(result);
+  }
+
+  /// Completes a magic-link sign-in with the token from the emailed URL.
+  Future<Map<String, dynamic>> verifyMagicLink(String token) async {
+    final api = ref.read(experienceApiProvider);
+    final result = await api.verifyMagicLink(token);
+    return _afterSignIn(result);
+  }
+
+  Future<Map<String, dynamic>> _afterSignIn(
+      Map<String, dynamic> result) async {
     state = result;
+    ref.invalidate(sessionEmailProvider);
+    ref.invalidate(profileProvider);
     try {
       await ref.read(pushNotificationCoordinatorProvider).activate();
     } catch (_) {

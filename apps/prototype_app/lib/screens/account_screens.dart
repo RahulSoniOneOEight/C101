@@ -1,11 +1,14 @@
-import 'package:agency_flutter_ui/agency_flutter_ui.dart';
+﻿import 'package:agency_flutter_ui/agency_flutter_ui.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../data/invoice_file.dart';
+import '../data/experience_api.dart';
+import '../data/local_store.dart';
 import '../domain/account_models.dart';
 import '../providers/account_providers.dart';
+import '../providers/cart_providers.dart';
 import '../providers/pilot_providers.dart';
 import '../widgets/status_views.dart';
 
@@ -55,6 +58,74 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
         ));
     if (mounted) {
       PinToast.show(context, 'Profile updated', tone: PinToastTone.success);
+    }
+  }
+
+  Future<void> _deleteAccount() async {
+    final confirmation = TextEditingController();
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          title: const Text('Delete your account?'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              const Text(
+                'Your profile, saved addresses, payment methods and wishlist '
+                'will be removed and you will be signed out. Order records are '
+                'kept as required by law. This cannot be undone.',
+                style: TextStyle(height: 1.4),
+              ),
+              const SizedBox(height: 16),
+              TextField(
+                controller: confirmation,
+                autofocus: true,
+                decoration:
+                    const InputDecoration(labelText: 'Type DELETE to confirm'),
+                onChanged: (_) => setDialogState(() {}),
+              ),
+            ],
+          ),
+          actions: <Widget>[
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              style: FilledButton.styleFrom(
+                backgroundColor: Theme.of(context).colorScheme.error,
+              ),
+              onPressed: confirmation.text.trim().toUpperCase() == 'DELETE'
+                  ? () => Navigator.pop(dialogContext, true)
+                  : null,
+              child: const Text('Delete account'),
+            ),
+          ],
+        ),
+      ),
+    );
+    confirmation.dispose();
+    if (confirmed != true) return;
+
+    try {
+      await ref.read(experienceApiProvider).deleteAccount();
+      await ref.read(localStoreProvider).clearAll();
+      await ref.read(experienceApiProvider).clearSession();
+      ref.invalidate(profileProvider);
+      ref.invalidate(addressesProvider);
+      ref.invalidate(paymentMethodsProvider);
+      ref.invalidate(wishlistProvider);
+      ref.invalidate(cartProvider);
+      ref.invalidate(sessionEmailProvider);
+      if (mounted) context.go('/onboarding');
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Could not delete the account: $error')),
+        );
+      }
     }
   }
 
@@ -108,6 +179,45 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
               child: PinWorkflowAction(
                 label: 'Save changes',
                 onPressed: _save,
+              ),
+            ),
+            const SizedBox(height: AgencySpacing.xl),
+            const Divider(),
+            const SizedBox(height: AgencySpacing.sm),
+            Text(
+              'Delete account',
+              style: TextStyle(
+                fontSize: 14,
+                fontWeight: FontWeight.w600,
+                color: Theme.of(context).colorScheme.error,
+              ),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              'Permanently removes your profile, addresses, payment methods and '
+              'wishlist, and signs you out. Order records are retained as '
+              'required by law.',
+              style: TextStyle(
+                fontSize: 12,
+                height: 1.4,
+                color: Theme.of(context)
+                        .extension<AgencyColors>()
+                        ?.contentSecondary ??
+                    Colors.grey,
+              ),
+            ),
+            const SizedBox(height: AgencySpacing.sm),
+            SizedBox(
+              width: double.infinity,
+              child: OutlinedButton.icon(
+                onPressed: _deleteAccount,
+                icon: const Icon(Icons.delete_outline, size: 18),
+                label: const Text('Delete my account'),
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: Theme.of(context).colorScheme.error,
+                  side: BorderSide(color: Theme.of(context).colorScheme.error),
+                  minimumSize: const Size.fromHeight(48),
+                ),
               ),
             ),
           ],
@@ -1335,7 +1445,7 @@ class SettingsScreen extends ConsumerWidget {
             title: const Text('WhatsApp order updates',
                 style: TextStyle(fontSize: 13)),
             subtitle: const Text(
-                'Staging preference only · messaging is not connected',
+                'Not connected yet - no message will be sent',
                 style: TextStyle(fontSize: 11)),
           ),
           const Divider(),

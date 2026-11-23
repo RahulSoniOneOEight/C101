@@ -1,4 +1,4 @@
-import 'package:agency_flutter_ui/agency_flutter_ui.dart';
+﻿import 'package:agency_flutter_ui/agency_flutter_ui.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -7,7 +7,6 @@ import '../domain/b2b_support_models.dart';
 import '../domain/b2b_trade_models.dart';
 import '../domain/conversation_models.dart';
 import '../domain/models.dart';
-import '../widgets/market_comparison.dart';
 import '../widgets/conversation_bell.dart';
 import '../widgets/bought_together_section.dart';
 import '../providers/b2b_support_providers.dart';
@@ -269,8 +268,6 @@ class _B2BTradePdpScreenState extends ConsumerState<B2BTradePdpScreen> {
               ],
             ],
           ),
-          const SizedBox(height: AgencySpacing.sm),
-          MarketComparison(sellingPrice: unitPrice),
 
           // ---- Variant (SKU) selection for a grouped product ----
           if (variants.isNotEmpty) ...[
@@ -285,7 +282,7 @@ class _B2BTradePdpScreenState extends ConsumerState<B2BTradePdpScreen> {
               Padding(
                 padding: const EdgeInsets.only(bottom: AgencySpacing.sm),
                 child: Text(
-                  'Stock shown is the explicit staging fixture (50 per SKU), '
+                  'Indicative stock, not live supplier stock. '
                   'not supplier stock.',
                   style:
                       TextStyle(fontSize: 11, color: colors.contentSecondary),

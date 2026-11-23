@@ -1,4 +1,4 @@
-import 'package:agency_flutter_ui/agency_flutter_ui.dart';
+﻿import 'package:agency_flutter_ui/agency_flutter_ui.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -54,7 +54,7 @@ void main() {
     expect(product.discountPercent, 10);
   });
 
-  test('seed with no list price gets a derived MRP and tags (review)', () {
+  test('seed with no list price gets no MRP and no tag', () {
     final product = Product.fromComposedJson(<String, dynamic>{
       'id': 'prod_review',
       'title': 'Review Product',
@@ -66,12 +66,11 @@ void main() {
       },
     });
     expect(product.price!.amount, 10000);
-    // Derived list price is strictly higher than the selling price, so the
-    // discount pill and the Flipkart/Amazon comparison have a real gap.
-    expect(product.mrp, isNotNull);
-    expect(product.mrp!.amount, greaterThan(product.price!.amount));
-    expect(product.discountPercent, isNotNull);
-    expect(product.badges, isNotEmpty);
+    // No compare-at price in the payload means no discount and no badge. The
+    // old review enrichment invented both; a live catalogue must not.
+    expect(product.mrp, isNull);
+    expect(product.discountPercent, isNull);
+    expect(product.badges, isEmpty);
   });
 
   testWidgets('product page actions are enabled when a price is composed',
@@ -105,8 +104,8 @@ void main() {
     expect(buyButton.onPressed, isNotNull);
   });
 
-  test('home modules expose Flash Deals / Best Sellers, and only real history '
-      'fills the split slot', () async {
+  test('home modules stay factual and only real history fills the split slot',
+      () async {
     SharedPreferences.setMockInitialValues(<String, Object>{});
     final prefs = await SharedPreferences.getInstance();
     final container = ProviderContainer(overrides: [
@@ -119,11 +118,12 @@ void main() {
     final modules = container.read(homeModulesProvider);
     expect(modules, isNotEmpty);
 
-    final flash = modules.firstWhere((m) => m.title == 'Flash Deals');
-    expect(flash.products, isNotEmpty);
-
-    final best = modules.firstWhere((m) => m.title == 'Best Sellers');
-    expect(best.products, isNotEmpty);
+    expect(modules.any((m) => m.title == 'Flash Deals'), isFalse);
+    expect(modules.any((m) => m.title == 'Best Sellers'), isFalse);
+    final catalogue =
+        modules.firstWhere((m) => m.title == 'Shop the catalogue');
+    expect(catalogue.products, isNotEmpty);
+    expect(catalogue.tag, isNull);
 
     final composition = modules.firstWhere(
         (m) => m.type == MerchandisingModuleType.productComposition);
@@ -159,8 +159,7 @@ void main() {
     var tapped = false;
     const module = MerchandisingModule(
       type: MerchandisingModuleType.productCarousel,
-      title: 'Flash Deals',
-      tag: 'Up to 60% OFF',
+      title: 'Shop the catalogue',
       products: <Product>[
         Product(
           id: 'p1',

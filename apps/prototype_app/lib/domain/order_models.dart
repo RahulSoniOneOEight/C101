@@ -1,4 +1,4 @@
-import 'models.dart';
+﻿import 'models.dart';
 
 /// Consumer order models for the B2C account ("My Orders").
 ///
@@ -389,7 +389,7 @@ class CustomerOrder {
           ? serverNumber
           : 'Order #BK-${json['order_id'] ?? ''}',
       dateLabel:
-          created == null ? 'Staging order' : 'Placed ${_dateLabel(created)}',
+          created == null ? 'Order' : 'Placed ${_dateLabel(created)}',
       stage: stage,
       lines: lines,
       addressLabel:

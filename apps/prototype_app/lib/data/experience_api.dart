@@ -99,43 +99,80 @@ class ExperienceApi {
       '/v1/auth/email/verify',
       data: {'challenge_id': challengeId, 'code': code},
     );
-    final token = res.data?['session_token'] as String?;
-    if (token != null && token.isNotEmpty) {
-      _dio.options.headers['Authorization'] = 'Bearer $token';
-      final expiresIn = (res.data?['expires_in_seconds'] as num?)?.toInt() ?? 0;
-      final expiry = DateTime.now().toUtc().add(Duration(seconds: expiresIn));
-      await _secureStorage.write(key: _sessionTokenKey, value: token);
-      await _secureStorage.write(
-        key: _sessionExpiryKey,
-        value: expiry.toIso8601String(),
-      );
-      final user = res.data?['user'];
-      final email =
-          user is Map<String, dynamic> ? user['email'] as String? : null;
-      final name =
-          user is Map<String, dynamic> ? user['name'] as String? : null;
-      final userId =
-          user is Map<String, dynamic> ? user['id'] as String? : null;
-      _sessionEmail = email;
-      _sessionName = name;
-      _sessionUserId = userId;
-      if (email != null && email.isNotEmpty) {
-        await _secureStorage.write(key: _sessionEmailKey, value: email);
-      } else {
-        await _secureStorage.delete(key: _sessionEmailKey);
-      }
-      if (name != null && name.isNotEmpty) {
-        await _secureStorage.write(key: _sessionNameKey, value: name);
-      } else {
-        await _secureStorage.delete(key: _sessionNameKey);
-      }
-      if (userId != null && userId.isNotEmpty) {
-        await _secureStorage.write(key: _sessionUserIdKey, value: userId);
-      } else {
-        await _secureStorage.delete(key: _sessionUserIdKey);
-      }
+    final data = res.data ?? const <String, dynamic>{};
+    await _applySession(data);
+    return data;
+  }
+
+  /// Stores the session token and identity for a successful sign-in.
+  Future<void> _applySession(Map<String, dynamic> data) async {
+    final token = data['session_token'] as String?;
+    if (token == null || token.isEmpty) return;
+    _dio.options.headers['Authorization'] = 'Bearer $token';
+    final expiresIn = (data['expires_in_seconds'] as num?)?.toInt() ?? 0;
+    final expiry = DateTime.now().toUtc().add(Duration(seconds: expiresIn));
+    await _secureStorage.write(key: _sessionTokenKey, value: token);
+    await _secureStorage.write(
+      key: _sessionExpiryKey,
+      value: expiry.toIso8601String(),
+    );
+    final user = data['user'];
+    final email =
+        user is Map<String, dynamic> ? user['email'] as String? : null;
+    final name =
+        user is Map<String, dynamic> ? user['name'] as String? : null;
+    final userId =
+        user is Map<String, dynamic> ? user['id'] as String? : null;
+    _sessionEmail = email;
+    _sessionName = name;
+    _sessionUserId = userId;
+    if (email != null && email.isNotEmpty) {
+      await _secureStorage.write(key: _sessionEmailKey, value: email);
+    } else {
+      await _secureStorage.delete(key: _sessionEmailKey);
     }
-    return res.data!;
+    if (name != null && name.isNotEmpty) {
+      await _secureStorage.write(key: _sessionNameKey, value: name);
+    } else {
+      await _secureStorage.delete(key: _sessionNameKey);
+    }
+    if (userId != null && userId.isNotEmpty) {
+      await _secureStorage.write(key: _sessionUserIdKey, value: userId);
+    } else {
+      await _secureStorage.delete(key: _sessionUserIdKey);
+    }
+  }
+
+  /// Requests a one-time sign-in link.
+  ///
+  /// [redirectBase] is allowlisted server-side. The Android app asks for the
+  /// app host so the link can open the app; the web store keeps its own host.
+  Future<Map<String, dynamic>> requestMagicLink(
+    String email, {
+    String? redirectBase,
+  }) async {
+    await _applyDeviceHeader();
+    final res = await _dio.post<Map<String, dynamic>>(
+      '/v1/auth/email/magic-link',
+      data: <String, dynamic>{
+        'email': email,
+        if (redirectBase != null && redirectBase.isNotEmpty)
+          'redirect_base': redirectBase,
+      },
+    );
+    return res.data ?? const <String, dynamic>{};
+  }
+
+  /// Consumes a magic-link token and stores the session like an OTP login.
+  Future<Map<String, dynamic>> verifyMagicLink(String token) async {
+    await _applyDeviceHeader();
+    final res = await _dio.post<Map<String, dynamic>>(
+      '/v1/auth/email/magic/verify',
+      data: <String, dynamic>{'token': token},
+    );
+    final data = res.data ?? const <String, dynamic>{};
+    await _applySession(data);
+    return data;
   }
 
   Future<void> logout({String? deviceId}) async {
@@ -184,6 +221,14 @@ class ExperienceApi {
     _sessionName = await _secureStorage.read(key: _sessionNameKey);
     _sessionUserId = await _secureStorage.read(key: _sessionUserIdKey);
     return true;
+  }
+
+  /// Erases the signed-in customer's account on the server.
+  ///
+  /// The backend anonymizes the identity and disables it, which also stops every
+  /// existing session. Order records are retained for statutory accounting.
+  Future<void> deleteAccount() async {
+    await _dio.delete<void>('/v1/me');
   }
 
   Future<void> clearSession() async {
@@ -692,13 +737,15 @@ class ExperienceApi {
     await _dio.delete<void>('/v1/me/notifications');
   }
 
-  Future<String> registerDevice(String token) async {
+  Future<String> registerDevice(String token,
+      {String firebaseProjectId = ''}) async {
     final res = await _dio.post<Map<String, dynamic>>(
       '/v1/me/devices',
       data: {
         'token': token,
         'platform': 'android',
-        'firebase_project_id': 'buildkart-staging',
+        if (firebaseProjectId.trim().isNotEmpty)
+          'firebase_project_id': firebaseProjectId.trim(),
       },
     );
     return res.data!['id'] as String;
@@ -1044,4 +1091,10 @@ final experienceApiProvider = Provider<ExperienceApi>((ref) {
 
 final secureStorageProvider = Provider<FlutterSecureStorage>((ref) {
   return const FlutterSecureStorage();
+});
+
+/// The signed-in email, read from the session store. Used by the account
+/// header so a real user never sees the demo profile identity.
+final sessionEmailProvider = FutureProvider<String?>((ref) async {
+  return ref.watch(experienceApiProvider).currentSessionEmail();
 });

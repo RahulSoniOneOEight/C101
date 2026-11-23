@@ -1,0 +1,12 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.gobazarbee.app",
+      "sha256_cert_fingerprints": [
+        "4F:87:27:D0:94:FC:53:AB:04:8F:4F:6C:B8:69:D4:3E:04:79:57:00:3A:F8:10:C8:7F:1A:EA:75:4C:AF:76:08"
+      ]
+    }
+  }
+]

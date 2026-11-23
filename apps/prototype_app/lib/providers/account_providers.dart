@@ -1,5 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../data/experience_api.dart';
 import '../data/local_store.dart';
 import '../domain/account_models.dart';
 
@@ -19,7 +20,24 @@ String _newId(String prefix) =>
 class ProfileNotifier extends Notifier<AccountProfile> {
   @override
   AccountProfile build() {
-    return _store(ref).readProfile() ??
+    final stored = _store(ref).readProfile();
+    final api = ref.read(experienceApiProvider);
+    final email = api.sessionEmail?.trim() ?? '';
+    if (email.isNotEmpty) {
+      final sameProfile = stored != null &&
+          stored.email.trim().toLowerCase() == email.toLowerCase();
+      final name = sameProfile && stored.name.trim().isNotEmpty
+          ? stored.name.trim()
+          : (api.sessionName?.trim().isNotEmpty == true
+              ? api.sessionName!.trim()
+              : _nameFromEmail(email));
+      return AccountProfile(
+        name: name,
+        email: email,
+        phone: sameProfile ? stored.phone : '',
+      );
+    }
+    return stored ??
         const AccountProfile(
           name: 'Rahul Sharma',
           email: 'rahul.sharma@example.com',
@@ -31,6 +49,16 @@ class ProfileNotifier extends Notifier<AccountProfile> {
     state = profile;
     await _store(ref).writeProfile(profile);
   }
+}
+
+String _nameFromEmail(String email) {
+  final local = email.split('@').first.trim();
+  if (local.isEmpty) return email;
+  return local
+      .split(RegExp(r'[._-]+'))
+      .where((part) => part.isNotEmpty)
+      .map((part) => '${part[0].toUpperCase()}${part.substring(1)}')
+      .join(' ');
 }
 
 final profileProvider =

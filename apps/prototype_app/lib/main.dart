@@ -3,6 +3,7 @@ import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_web_plugins/url_strategy.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'app.dart';
@@ -16,15 +17,24 @@ Future<void> _firebaseMessagingBackgroundHandler(RemoteMessage message) async {
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  if (kIsWeb) usePathUrlStrategy();
   AppConfig.validateForRelease();
   AppConfig.enableLiveCatalogue();
   if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
-    final firebase = await Firebase.initializeApp();
-    if (firebase.options.projectId != 'buildkart-staging') {
-      throw StateError(
-          'Only the buildkart-staging Firebase project is permitted.');
+    // Push is optional for a store build: without a google-services.json the
+    // Firebase app cannot initialise, and that must not stop the storefront
+    // from launching. A staging build still enforces its own project.
+    try {
+      final firebase = await Firebase.initializeApp();
+      if (AppConfig.environment == 'staging' &&
+          firebase.options.projectId != 'buildkart-staging') {
+        throw StateError(
+            'Only the buildkart-staging Firebase project is permitted in staging.');
+      }
+      FirebaseMessaging.onBackgroundMessage(_firebaseMessagingBackgroundHandler);
+    } catch (error) {
+      debugPrint('Push notifications unavailable: $error');
     }
-    FirebaseMessaging.onBackgroundMessage(_firebaseMessagingBackgroundHandler);
   }
   final prefs = await SharedPreferences.getInstance();
   runApp(

@@ -6,7 +6,6 @@
 library;
 
 import 'image_quality_scores.generated.dart';
-import 'review_catalogue.dart';
 
 /// A monetary amount expressed in a currency's minor unit (e.g. paise for INR,
 /// cents for USD).
@@ -202,6 +201,7 @@ class Product {
     this.variants = const <ProductVariant>[],
     this.categoryId,
     this.categoryLabel,
+    this.categoryPath = const <String>[],
     this.catalogueImport,
     this.imageQualityScore,
   });
@@ -324,19 +324,12 @@ class Product {
             .toList();
     final leafCategory = categories.isEmpty ? null : categories.first;
 
-    // Review-only enrichment derives a list price and tags for the demonstration
-    // catalogue. It must never touch an imported source SKU: the source price is
-    // the truth, and manufacturing a higher "MRP" would invent a discount.
-    final imported =
-        (metadata?['catalogue_import'] as String?)?.trim().isNotEmpty ?? false;
+    // Only a real compare-at price may produce an MRP. The catalogue used to
+    // derive a synthetic list price for the demo seed; on a live store that
+    // invents a discount the seller never offered, so the fallback is gone.
     final Money? mrp;
     if (hasDiscount) {
       mrp = Money(amount: listAmount.toInt(), currencyCode: currency);
-    } else if (bestAmount != null && !imported) {
-      final marked =
-          (bestAmount.toInt() * (100 + reviewDiscountPercent(id)) / 100)
-              .round();
-      mrp = Money(amount: marked, currencyCode: currency);
     } else {
       mrp = null;
     }
@@ -355,14 +348,19 @@ class Product {
       mrp: mrp,
       mrpIsReal: hasDiscount,
       brand: metadata?['brand'] as String?,
-      badges: jsonBadges.isNotEmpty
-          ? jsonBadges
-          : (imported ? const <String>[] : reviewTags(id)),
+      badges: jsonBadges,
       badgesAreReal: jsonBadges.isNotEmpty,
       variants: productVariants,
       categoryId: leafCategory?['id'] as String?,
       categoryLabel: metadata?['category_l1'] as String? ??
           leafCategory?['name'] as String?,
+      // Root-to-leaf aisle path ("Lighting & Electrical" -> "Wires"). A storefront
+      // chip matches any level, so a parent aisle is not empty just because the
+      // product is filed under a leaf.
+      categoryPath: (metadata?['category_path'] as List<dynamic>?)
+              ?.whereType<String>()
+              .toList(growable: false) ??
+          const <String>[],
       catalogueImport: metadata?['catalogue_import'] as String?,
       imageQualityScore: (json['image_quality_score'] as num?)?.toInt(),
     );
@@ -380,6 +378,7 @@ class Product {
     bool? mrpIsReal,
     bool? badgesAreReal,
     List<ProductVariant>? variants,
+    List<String>? categoryPath,
   }) =>
       Product(
         id: id,
@@ -400,6 +399,7 @@ class Product {
         variants: variants ?? this.variants,
         categoryId: categoryId,
         categoryLabel: categoryLabel,
+        categoryPath: categoryPath ?? this.categoryPath,
         catalogueImport: catalogueImport,
         imageQualityScore: imageQualityScore,
       );
@@ -432,6 +432,10 @@ class Product {
 
   /// Human L1 category label supplied by the catalogue import metadata.
   final String? categoryLabel;
+
+  /// Root-to-leaf aisle names, when the catalogue exposes the ancestry. Empty
+  /// for cached/demo products built before the category path existed.
+  final List<String> categoryPath;
 
   /// Staging import marker (`CHG-049` for the 500-SKU source catalogue).
   final String? catalogueImport;
@@ -568,6 +572,7 @@ class Product {
         'delivery_note': deliveryNote,
         'category_id': categoryId,
         'category_label': categoryLabel,
+        'category_path': categoryPath,
         'catalogue_import': catalogueImport,
         'image_quality_score': imageQualityScore,
         'variants': <Map<String, dynamic>>[
@@ -628,6 +633,10 @@ class Product {
         deliveryNote: json['delivery_note'] as String?,
         categoryId: json['category_id'] as String?,
         categoryLabel: json['category_label'] as String?,
+        categoryPath: (json['category_path'] as List<dynamic>?)
+                ?.whereType<String>()
+                .toList(growable: false) ??
+            const <String>[],
         catalogueImport: json['catalogue_import'] as String?,
         imageQualityScore: (json['image_quality_score'] as num?)?.toInt(),
         variants: (json['variants'] as List<dynamic>? ?? const <dynamic>[])

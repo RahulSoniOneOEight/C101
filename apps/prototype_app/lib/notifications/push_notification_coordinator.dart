@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -30,6 +31,9 @@ class PushNotificationCoordinator {
 
   Future<void> activate() async {
     if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return;
+    // A store build may ship without a Firebase project (no google-services
+    // file); push stays off instead of throwing during startup.
+    if (Firebase.apps.isEmpty) return;
     final messaging = FirebaseMessaging.instance;
     final settings = await messaging.requestPermission(
         alert: true, badge: true, sound: true);
@@ -69,7 +73,8 @@ class PushNotificationCoordinator {
   }
 
   Future<void> _register(String token) async {
-    final id = await _api.registerDevice(token);
+    final project = Firebase.app().options.projectId;
+    final id = await _api.registerDevice(token, firebaseProjectId: project);
     await _preferences.setString(_deviceIdKey, id);
     await _preferences.setString(_tokenKey, token);
   }

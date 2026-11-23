@@ -1,6 +1,8 @@
 import 'dart:async';
 
 import 'package:agency_flutter_ui/agency_flutter_ui.dart';
+import 'package:app_links/app_links.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -23,6 +25,7 @@ class PinCommerceApp extends ConsumerStatefulWidget {
 class _PinCommerceAppState extends ConsumerState<PinCommerceApp> {
   StreamSubscription<String>? _deepLinkSubscription;
   StreamSubscription<void>? _refreshSubscription;
+  StreamSubscription<Uri>? _appLinkSubscription;
 
   @override
   void initState() {
@@ -34,6 +37,7 @@ class _PinCommerceAppState extends ConsumerState<PinCommerceApp> {
     _refreshSubscription = push.inboxRefreshes.listen((_) {
       ref.read(notificationsProvider.notifier).refresh().catchError((_) {});
     });
+    _listenForMagicLinks();
     Future<void>.microtask(() async {
       try {
         final api = ref.read(experienceApiProvider);
@@ -59,10 +63,31 @@ class _PinCommerceAppState extends ConsumerState<PinCommerceApp> {
     });
   }
 
+  /// Android App Links hand the emailed https URL to the app. The token is
+  /// routed through the same /auth/email screen the web build uses.
+  void _listenForMagicLinks() {
+    if (kIsWeb) return;
+    final links = AppLinks();
+    _appLinkSubscription = links.uriLinkStream.listen(_openMagicLink);
+    links.getInitialLink().then((uri) {
+      if (uri != null) _openMagicLink(uri);
+    }).catchError((_) {});
+  }
+
+  void _openMagicLink(Uri uri) {
+    if (uri.path != '/auth/email') return;
+    final token = uri.queryParameters['token']?.trim() ?? '';
+    if (token.isEmpty) return;
+    ref
+        .read(appRouterProvider)
+        .go('/auth/email?token=${Uri.encodeComponent(token)}');
+  }
+
   @override
   void dispose() {
     _deepLinkSubscription?.cancel();
     _refreshSubscription?.cancel();
+    _appLinkSubscription?.cancel();
     super.dispose();
   }
 

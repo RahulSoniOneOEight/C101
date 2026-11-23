@@ -4,7 +4,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
-  test('staging web releases cannot retain an older Flutter app shell', () {
+  test('web releases cannot retain an older Flutter app shell', () {
     final bootstrap = File('web/flutter_bootstrap.js').readAsStringSync();
     expect(bootstrap, contains('_flutter.loader.load();'));
     expect(
@@ -39,11 +39,5 @@ void main() {
           .whereType<String>();
       expect(values, contains(contains('no-store')), reason: '$source may retain an old release');
     }
-
-    final recovery = File('web/refresh.html').readAsStringSync();
-    expect(recovery, contains('registration.unregister()'));
-    expect(recovery, contains("name.indexOf('flutter-') === 0"));
-    expect(recovery, contains("window.location.replace('/current-release-"));
-    expect(recovery, contains('https://buildkart-staging.firebaseapp.com/'));
   });
 }

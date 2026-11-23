@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../core/app_config.dart';
 import '../domain/account_models.dart';
 import '../domain/storefront_ux.dart';
 import '../providers/account_providers.dart';
@@ -43,7 +44,10 @@ class FulfilmentPromiseCard extends ConsumerWidget {
                         fontWeight: FontWeight.w700,
                         color: colors.contentPrimary)),
               ),
-              _tag(colors, 'STAGING'),
+              // The staging marker belongs on the staging build only. A live
+              // shopper must never see the storefront labelled as a test.
+              if (AppConfig.environment != 'production')
+                _tag(colors, 'STAGING'),
             ],
           ),
           const SizedBox(height: AgencySpacing.sm),
@@ -162,7 +166,7 @@ class FulfilmentPromiseCard extends ConsumerWidget {
                       ),
                       if (serviceable && eta != null && eta > 0)
                         Text(
-                            'Estimated in $eta days · simulated staging promise',
+                            'Estimated in $eta days',
                             style: TextStyle(
                                 fontSize: 11, color: colors.contentSecondary)),
                     ],

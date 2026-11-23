@@ -1,4 +1,4 @@
-import 'dart:async';
+﻿import 'dart:async';
 
 import 'package:agency_flutter_ui/agency_flutter_ui.dart';
 import 'package:dio/dio.dart';
@@ -756,7 +756,7 @@ class _ConversationDockPanelState extends ConsumerState<ConversationDockPanel> {
                       Text(
                         dock.tab == ConversationDockTab.assistant
                             ? 'Automated · read-only · human escalation available'
-                            : 'Staging · Discussion never changes your cart',
+                            : 'Discussion never changes your cart',
                         style: TextStyle(
                             fontSize: 10, color: colors.contentSecondary),
                       ),
@@ -1926,7 +1926,7 @@ class _ConversationDockPanelState extends ConsumerState<ConversationDockPanel> {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: <Widget>[
                             const Text(
-                              'Staging invitation code',
+                              'Invitation code',
                               style: TextStyle(
                                   fontSize: 11, fontWeight: FontWeight.w700),
                             ),

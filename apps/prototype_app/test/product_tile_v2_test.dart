@@ -1,4 +1,4 @@
-import 'package:agency_flutter_ui/agency_flutter_ui.dart';
+﻿import 'package:agency_flutter_ui/agency_flutter_ui.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:prototype_app/domain/models.dart';
@@ -42,13 +42,12 @@ void main() {
     expect(product.discountPercent, 15);
   });
 
-  test('synthetic MRP and tags are not trusted by the B2C tile', () {
+  test('no MRP or tag is invented when the payload has none', () {
     final product = Product.fromComposedJson(_payload());
 
-    // The shared model still carries the review-catalogue values (B2B is untouched).
-    expect(product.mrp, isNotNull);
-    expect(product.badges, isNotEmpty);
-    // The B2C tile can tell they are synthetic and hides them.
+    // No compare-at price and no badge in the payload means none is shown.
+    expect(product.mrp, isNull);
+    expect(product.badges, isEmpty);
     expect(product.mrpIsReal, isFalse);
     expect(product.badgesAreReal, isFalse);
     expect(product.b2cBadges, isEmpty);

@@ -1,4 +1,4 @@
-import 'package:agency_flutter_ui/agency_flutter_ui.dart';
+﻿import 'package:agency_flutter_ui/agency_flutter_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/app_config.dart';
@@ -9,7 +9,6 @@ import '../domain/image_quality_order.dart';
 import '../domain/models.dart';
 import '../domain/bought_together.dart';
 import '../domain/presentation.dart';
-import '../domain/review_catalogue.dart';
 
 /// Backend storefront presentation (hero/campaign banners and root category
 /// presentation). Never throws: on failure it resolves to the governed fallback
@@ -295,6 +294,12 @@ List<Product> filterProductsByHomeCategory(
           .where((word) => word.length > 2)
           .toList();
   return products.where((product) {
+    // Match any level of the aisle path: the chip names the L1 aisle while the
+    // product is filed under a leaf ("Lighting & Electrical" -> "Wires").
+    if (product.categoryPath.isNotEmpty) {
+      return product.categoryPath
+          .any((name) => name.trim().toLowerCase() == target);
+    }
     final category = product.categoryLabel?.trim().toLowerCase();
     if (category != null && category.isNotEmpty) return category == target;
     if (keywords.isEmpty) return false;
@@ -669,40 +674,13 @@ final homeModulesProvider =
   final recentlyViewedIds = ref.watch(recentlyViewedProvider);
   final splitSlot = _splitSlotFor(recentlyViewedIds, products);
   final layoutModules = <MerchandisingModule>[];
-  List<Product> fallbackFor(String placement) {
-    switch (placement) {
-      case 'flash_deals':
-        final pool = products.where((p) => inFlashDeals(p.id)).toList();
-        return (pool.isEmpty ? products : pool).take(16).toList();
-      case 'best_sellers':
-        final pool = products.where((p) => inBestSellers(p.id)).toList();
-        return (pool.isEmpty ? products.skip(2).toList() : pool)
-            .take(16)
-            .toList();
-      case 'recommended':
-        return products.take(8).toList();
-      default:
-        return const <Product>[];
-    }
-  }
 
   for (final section in sections) {
-    final seeded =
+    final sectionProducts =
         ref.watch(sectionProductsProvider(section)).value ?? const <Product>[];
-    // A published section must not disappear because its collection is empty or
-    // still resolving. Keep the operator's title/order and fill the rail from
-    // the governed staging collection, without duplicating server products.
-    final merged = <Product>[];
-    final seen = <String>{};
-    final limit = section.limit ?? 10;
-    for (final product in <Product>[
-      ...seeded,
-      ...fallbackFor(section.placement)
-    ]) {
-      if (seen.add(product.id)) merged.add(product);
-      if (merged.length >= limit) break;
-    }
-    final sectionProducts = merged;
+    // A section whose collection resolves empty is omitted. Filling it with
+    // unrelated catalogue items would present arbitrary stock under a
+    // merchandising claim ("Flash Deals", "Best Sellers") nobody made.
     if (sectionProducts.isEmpty) continue;
 
     // A section may carry a banner managed under Merchandising → Banners. It renders above the rail so
@@ -771,14 +749,11 @@ final homeModulesProvider =
   }
 
   // --- governed local defaults ---------------------------------------------------
-  // Flash Deals / Best Sellers are deterministic collections over the
-  // catalogue; badges come from the product itself (review enrichment) so the
-  // rails and the "See All" collection filters agree.
+  // No CMS layout is configured. The app has no data to support a promotional
+  // frame, so it does not invent one: no "Flash Deals", no "Best Sellers", no
+  // discount claim. The default home simply presents the catalogue, ordered so
+  // the operator's priority categories lead.
   //
-  // CHG-065: the first three categories the operator prioritised lead every
-  // home rail. Within a rail their products come first, then the remaining
-  // catalogue fills the rest, so the modules carry more of the assortment the
-  // brief called out without hiding the rest.
   // Balanced priority: each category takes a turn before any category can take
   // a second slot, so a large category cannot fill a rail. Tools are
   // power-tool-first inside their own bucket.
@@ -805,12 +780,14 @@ final homeModulesProvider =
     ].any(title.contains);
   }
 
+  bool inAisle(Product p, String label) => p.categoryPath.isNotEmpty
+      ? p.categoryPath.any((name) => name.trim().toLowerCase() == label)
+      : (p.categoryLabel ?? '').trim().toLowerCase() == label;
+
   List<Product> prioritised(List<Product> pool, int count) {
     final buckets = <String, List<Product>>{
       for (final label in priorityCategories)
-        label: pool
-            .where((p) => (p.categoryLabel ?? '').trim().toLowerCase() == label)
-            .toList(),
+        label: pool.where((p) => inAisle(p, label)).toList(),
     };
     buckets['tools & hardware']!
         .sort((a, b) => (isPowerTool(b) ? 1 : 0) - (isPowerTool(a) ? 1 : 0));
@@ -835,34 +812,34 @@ final homeModulesProvider =
     return picked;
   }
 
-  final flashPool = products.where((p) => inFlashDeals(p.id)).toList();
-  final bestPool = products.where((p) => inBestSellers(p.id)).toList();
-  final flashDeals =
-      prioritised(flashPool.isNotEmpty ? flashPool : products, 16);
-  final bestSellers = prioritised(
-      bestPool.isNotEmpty ? bestPool : products.skip(2).toList(), 16);
+  final firstRail = prioritised(products, 16);
+  final moreRail = prioritised(products.skip(firstRail.length).toList(), 8);
 
-  // Recommended + the special "Recently viewed" split slot.
-  final recommended = prioritised(products, 8);
+  // With a catalogue no larger than one rail, present it as a single
+  // composition so the "recently viewed" tile still has a home.
+  if (moreRail.isEmpty) {
+    return <MerchandisingModule>[
+      if (stripModule != null) stripModule,
+      MerchandisingModule(
+        type: MerchandisingModuleType.productComposition,
+        title: 'Shop the catalogue',
+        products: firstRail,
+        splitSlot: splitSlot,
+      ),
+    ];
+  }
 
   return <MerchandisingModule>[
     MerchandisingModule(
       type: MerchandisingModuleType.productCarousel,
-      title: 'Flash Deals',
-      tag: 'Up to 60% OFF',
-      products: flashDeals,
-    ),
-    MerchandisingModule(
-      type: MerchandisingModuleType.productCarousel,
-      title: 'Best Sellers',
-      tag: 'Most Loved',
-      products: bestSellers,
+      title: 'Shop the catalogue',
+      products: firstRail,
     ),
     if (stripModule != null) stripModule,
     MerchandisingModule(
       type: MerchandisingModuleType.productComposition,
-      title: 'Recommended for You',
-      products: recommended,
+      title: 'More products',
+      products: moreRail,
       splitSlot: splitSlot,
     ),
   ];

@@ -29,6 +29,12 @@ class LocalStore {
 
   final SharedPreferences _prefs;
 
+  /// Wipes every locally persisted value (cart, profile, addresses, payments,
+  /// wishlist, drafts). Used when the account is deleted.
+  Future<void> clearAll() async {
+    await _prefs.clear();
+  }
+
   static const String _cartKey = 'cart_v1';
   static const String _catalogKey = 'catalog_v1';
   static const String _recentlyViewedKey = 'recently_viewed_v1';

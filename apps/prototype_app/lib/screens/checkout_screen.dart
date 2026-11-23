@@ -1,4 +1,5 @@
-import 'package:agency_flutter_ui/agency_flutter_ui.dart';
+﻿import 'package:agency_flutter_ui/agency_flutter_ui.dart';
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -21,6 +22,22 @@ import '../widgets/promotion_panel.dart';
 /// default (or last used) saved address is prefilled so a repeat buyer can place
 /// an order without typing. Success is shown only after the Experience API
 /// returns a canonical order group.
+/// Buyer-facing checkout failure.
+///
+/// The API answers with an RFC 7807 body whose `detail` names the actual cause
+/// ("delivery is not available for this pincode"). Showing only the HTTP status
+/// hid every one of those.
+String checkoutFailureMessage(Object error) {
+  if (error is DioException) {
+    final data = error.response?.data;
+    if (data is Map && data['detail'] is String) {
+      final detail = (data['detail'] as String).trim();
+      if (detail.isNotEmpty) return 'Checkout failed. $detail';
+    }
+  }
+  return 'Checkout failed. ${error.toString().replaceFirst('Bad state: ', '')}';
+}
+
 class CheckoutScreen extends ConsumerStatefulWidget {
   const CheckoutScreen({super.key});
 
@@ -239,13 +256,24 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
     }
   }
 
+  /// The identity this checkout submits.
+  ///
+  /// The field is prefilled from the session, but a cold start can open checkout
+  /// before that read finishes. Falling back to the resolved session email keeps
+  /// a signed-in buyer from being silently rejected.
+  String get _checkoutEmail {
+    final typed = _emailController.text.trim();
+    if (typed.isNotEmpty) return typed;
+    return ref.read(experienceApiProvider).sessionEmail?.trim() ?? '';
+  }
+
   String? _validate() {
     if (ref.read(fulfilmentPreferenceProvider).mode == FulfilmentMode.pickup) {
       return 'Pickup ordering is not connected yet. Switch to delivery to place this order.';
     }
     final address = _resolveAddress(ref.read(addressesProvider));
     if (address == null) return 'Select a delivery address to continue.';
-    if (_emailController.text.trim().isEmpty) {
+    if (_checkoutEmail.isEmpty) {
       return 'Sign in again to place an order.';
     }
     final delivery = ref.read(cartProvider).value?.delivery;
@@ -332,6 +360,7 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
     }
     final address = _resolveAddress(ref.read(addressesProvider))!;
     final checkoutAddress = address.toCheckoutAddress();
+    final email = _checkoutEmail;
     final cart = ref.read(cartProvider).value;
     setState(() {
       _submitting = true;
@@ -344,7 +373,7 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
       final client = ref.read(experienceApiProvider);
       final updated = await client.updateCartCustomerDetails(
         cart.id,
-        email: _emailController.text.trim(),
+        email: email,
         shippingAddress: address.toCheckoutAddress(),
       );
       // customer-details resolves the per-seller fee from the bound pincode.
@@ -371,7 +400,7 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
                     'channel': 'b2c',
                   })
               .toList(),
-          email: _emailController.text.trim(),
+          email: email,
           firstName: checkoutAddress.firstName,
           lastName: checkoutAddress.lastName,
           address1: checkoutAddress.address1,
@@ -430,8 +459,7 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
     } catch (error) {
       if (!mounted) return;
       setState(() {
-        _inlineError =
-            'Checkout failed. ${error.toString().replaceFirst('Bad state: ', '')}';
+        _inlineError = checkoutFailureMessage(error);
       });
     } finally {
       if (mounted) setState(() => _submitting = false);
@@ -496,6 +524,37 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
             _addressCard(address),
             const SizedBox(height: AgencySpacing.md),
             _contactCard(address),
+            // A refused place-order used to change nothing on screen. Show the
+            // server/validation reason instead of leaving the buyer guessing.
+            if (_inlineError != null) ...<Widget>[
+              const SizedBox(height: AgencySpacing.md),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(AgencySpacing.sm),
+                decoration: BoxDecoration(
+                  color: Theme.of(context).colorScheme.errorContainer,
+                  borderRadius: BorderRadius.circular(AgencyRadius.md),
+                ),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Icon(Icons.error_outline,
+                        size: 18,
+                        color: Theme.of(context).colorScheme.onErrorContainer),
+                    const SizedBox(width: AgencySpacing.xs),
+                    Expanded(
+                      child: Text(
+                        _inlineError!,
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: Theme.of(context).colorScheme.onErrorContainer,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
             const SizedBox(height: AgencySpacing.lg),
             Text('Delivery', style: AgencyText.title),
             const SizedBox(height: AgencySpacing.sm),
@@ -682,7 +741,7 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
               style: TextStyle(fontSize: 12, color: colors.contentSecondary)),
           const SizedBox(height: AgencySpacing.sm),
           Text(
-            'Pickup is saved as your staging preference, but no canonical pickup shipping option exists yet. No order will be submitted as delivery on your behalf.',
+            'Pickup is saved as a preference. No pickup shipping option is available yet. No order will be submitted as delivery on your behalf.',
             style: TextStyle(
                 fontSize: 11, height: 1.4, color: colors.contentSecondary),
           ),

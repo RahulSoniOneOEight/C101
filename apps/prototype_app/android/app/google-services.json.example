@@ -9,7 +9,7 @@
       "client_info": {
         "mobilesdk_app_id": "<firebase-android-app-id>",
         "android_client_info": {
-          "package_name": "com.buildkart.prototype_app"
+          "package_name": "com.gobazarbee.app"
         }
       },
       "oauth_client": [],

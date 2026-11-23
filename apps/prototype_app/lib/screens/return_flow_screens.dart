@@ -1,4 +1,4 @@
-import 'package:agency_flutter_ui/agency_flutter_ui.dart';
+﻿import 'package:agency_flutter_ui/agency_flutter_ui.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -326,7 +326,7 @@ class ReturnRequestScreen extends ConsumerWidget {
                   contentPadding: EdgeInsets.zero,
                   title: Text(line.title),
                   subtitle: Text(
-                    'Delivered ${line.deliveredQty} � Returnable ${line.returnableQty}',
+                    'Delivered ${line.deliveredQty} - Returnable ${line.returnableQty}',
                   ),
                 ),
               const SizedBox(height: AgencySpacing.md),

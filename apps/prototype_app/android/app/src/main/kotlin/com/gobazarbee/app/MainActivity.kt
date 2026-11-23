@@ -1,4 +1,4 @@
-package com.buildkart.prototype_app
+package com.gobazarbee.app
 
 import io.flutter.embedding.android.FlutterActivity
 

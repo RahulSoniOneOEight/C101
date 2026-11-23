@@ -1,4 +1,4 @@
-import 'package:agency_flutter_ui/agency_flutter_ui.dart';
+﻿import 'package:agency_flutter_ui/agency_flutter_ui.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show Override;
@@ -324,7 +324,7 @@ void main() {
     await tester.pumpWidget(_host(prefs, const CheckoutScreen()));
     await tester.pumpAndSettle();
 
-    expect(find.text('BazarBee staging collection desk'), findsOneWidget);
+    expect(find.text('BazarBee collection desk'), findsOneWidget);
     expect(find.text('Switch to delivery to place order'), findsOneWidget);
     expect(find.textContaining('No order will be submitted as delivery'),
         findsOneWidget);

@@ -2,9 +2,14 @@ import java.util.Properties
 
 plugins {
     id("com.android.application")
-    id("com.google.gms.google-services")
+    // Applied conditionally below: a release build without google-services.json
+    // must still compile (push stays disabled until Firebase is configured).
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
     id("dev.flutter.flutter-gradle-plugin")
+}
+
+if (file("google-services.json").exists()) {
+    apply(plugin = "com.google.gms.google-services")
 }
 
 val releaseKeystoreProperties = Properties()
@@ -15,7 +20,7 @@ if (releaseSigningConfigured) {
 }
 
 android {
-    namespace = "com.buildkart.prototype_app"
+    namespace = "com.gobazarbee.app"
     compileSdk = flutter.compileSdkVersion
     ndkVersion = flutter.ndkVersion
 
@@ -26,7 +31,7 @@ android {
 
     defaultConfig {
         // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
-        applicationId = "com.buildkart.prototype_app"
+        applicationId = "com.gobazarbee.app"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = flutter.minSdkVersion

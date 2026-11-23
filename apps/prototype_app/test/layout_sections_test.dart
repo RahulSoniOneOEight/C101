@@ -1,4 +1,4 @@
-import 'package:flutter_riverpod/flutter_riverpod.dart';
+﻿import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:prototype_app/domain/merchandising.dart';
 import 'package:prototype_app/domain/models.dart';
@@ -225,7 +225,7 @@ void main() {
     );
   });
 
-  test('an empty published collection does not drop a configured rail',
+  test('an empty published collection drops its rail instead of inventing stock',
       () async {
     final sections = <StorefrontSection>[
       _section(
@@ -275,12 +275,14 @@ void main() {
         .toList();
     expect(
       modules.map((module) => module.title),
-      <String>['Flash Deals', 'Best Sellers', 'Recommended for You'],
-      reason:
-          'the operator order and labels survive an empty commerce collection',
+      isNot(contains('Flash Deals')),
+      reason: 'an empty collection must not be filled with unrelated stock',
+    );
+    expect(
+      modules.map((module) => module.title),
+      isNot(contains('Best Sellers')),
     );
     expect(modules.every((module) => module.products.isNotEmpty), isTrue);
-    expect(modules.first.products.length, lessThanOrEqualTo(8));
   });
 
   test('a layout-driven Recommended keeps the Recently viewed tile', () async {

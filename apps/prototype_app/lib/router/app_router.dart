@@ -21,6 +21,8 @@ import '../screens/collection_screen.dart';
 import '../screens/d2c_shell.dart';
 import '../screens/discovery_screen.dart';
 import '../screens/notifications_screen.dart';
+import '../screens/magic_link_screen.dart';
+import '../screens/delete_account_info_screen.dart';
 import '../screens/product_detail_screen.dart';
 import '../screens/product_list_screen.dart';
 import '../screens/quote_detail_screen.dart';
@@ -170,6 +172,16 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         builder: (context, state) => OtpScreen(
           isB2B: state.uri.queryParameters['mode'] == 'b2b',
         ),
+      ),
+      GoRoute(
+        path: '/auth/email',
+        builder: (context, state) => MagicLinkScreen(
+          token: state.uri.queryParameters['token'] ?? '',
+        ),
+      ),
+      GoRoute(
+        path: '/delete-account',
+        builder: (context, state) => const DeleteAccountInfoScreen(),
       ),
       GoRoute(
         path: '/signup',
