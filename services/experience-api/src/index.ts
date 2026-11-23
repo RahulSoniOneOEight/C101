@@ -2719,7 +2719,7 @@ async function prepareRazorpayCart(input: RazorpayCartInput): Promise<{
     session,
     orderId,
     keyId,
-    amountMinor: Math.round(Number(session.amount ?? 0)),
+    amountMinor: medusaToMinor(Number(session.amount ?? 0)) ?? 0,
     currency: String(session.data?.razorpay_currency ?? "INR").toUpperCase(),
   };
 }
@@ -4418,9 +4418,9 @@ async function handle(req: Request, url: URL, cid: string): Promise<Response> {
       deviceLimit: 5,
     });
     if (limited) return limited;
-    let body: { email?: string };
+    let body: { email?: string; redirect_base?: string };
     try {
-      body = (await req.json()) as { email?: string };
+      body = (await req.json()) as { email?: string; redirect_base?: string };
     } catch {
       return problem(400, "invalid-request-body", "Expected a JSON body.");
     }
@@ -4440,7 +4440,18 @@ async function handle(req: Request, url: URL, cid: string): Promise<Response> {
     }
     try {
       const issued = await emailAuth.issueMagicToken(user.id);
-      const link = `${config.emailAuthLinkBaseUrl}/auth/email?token=${encodeURIComponent(issued.token)}`;
+      // The app and the web store share the same landing route. Only known
+      // storefront origins may be used, so the token cannot be redirected to
+      // an attacker-controlled host.
+      const allowedMagicBases = new Set([
+        "https://gobazarbee.com",
+        "https://app.gobazarbee.com",
+      ]);
+      const requestedBase = (body.redirect_base ?? "").trim().replace(/\/+$/, "");
+      const magicLinkBase = allowedMagicBases.has(requestedBase)
+        ? requestedBase
+        : config.emailAuthLinkBaseUrl;
+      const link = `${magicLinkBase}/auth/email?token=${encodeURIComponent(issued.token)}`;
       const minutes = Math.max(1, Math.round(issued.expiresInSeconds / 60));
       const message: EmailMessage = {
         to: user.email,
@@ -8634,6 +8645,24 @@ async function handle(req: Request, url: URL, cid: string): Promise<Response> {
         }
         const brand = product.best_price?.seller_name;
         if (brand) brands.add(brand);
+      }
+
+      // Roll child counts into their parents, matching the category pages.
+      try {
+        const tree = await medusa.listProductCategories(300);
+        const parentOf = new Map(
+          tree.map((category) => [category.id, category.parent_category_id ?? null]),
+        );
+        const direct = { ...counts };
+        for (const [id, value] of Object.entries(direct)) {
+          let parent = parentOf.get(id) ?? null;
+          while (parent) {
+            counts[parent] = (counts[parent] ?? 0) + value;
+            parent = parentOf.get(parent) ?? null;
+          }
+        }
+      } catch {
+        // Counts still work without the rollup.
       }
       const payload = {
         total: all.length,
