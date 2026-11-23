@@ -211,18 +211,27 @@ export async function loadOfferPricing(
       typeof metadata.b2c_starts_at === "string" ? metadata.b2c_starts_at : null,
     b2c_ends_at:
       typeof metadata.b2c_ends_at === "string" ? metadata.b2c_ends_at : null,
-    prices: (offer.prices ?? []).map((price) => ({
-      id: price.id,
-      amount: majorToMinor(Number(price.amount)),
-      currency_code: price.currency_code,
-      min_quantity: price.min_quantity ?? null,
-      max_quantity: price.max_quantity ?? null,
-      rules: Object.fromEntries(
-        (price.price_rules ?? [])
-          .filter((rule) => rule.attribute !== "offer_id")
-          .map((rule) => [rule.attribute, rule.value]),
-      ),
-    })),
+    prices: (offer.prices ?? [])
+      // A failed offer create can leave a link whose price row was rolled
+      // back. Skip the hole instead of throwing while reading `id`.
+      .filter((price) => Boolean(price))
+      .map((price) => ({
+        id: price.id,
+        // Mirror the write boundary: only convert when Medusa stores major
+        // units. With MEDUSA_MONEY_UNITS=minor the row is already paise, and
+        // multiplying here made the admin show 100x the real price.
+        amount: storesMajorUnits
+          ? majorToMinor(Number(price.amount))
+          : Number(price.amount),
+        currency_code: price.currency_code,
+        min_quantity: price.min_quantity ?? null,
+        max_quantity: price.max_quantity ?? null,
+        rules: Object.fromEntries(
+          (price.price_rules ?? [])
+            .filter((rule) => rule.attribute !== "offer_id")
+            .map((rule) => [rule.attribute, rule.value]),
+        ),
+      })),
   };
 }
 
