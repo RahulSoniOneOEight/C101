@@ -1046,6 +1046,17 @@ a {
   grid-template-columns: repeat(auto-fill, minmax(255px, 1fr));
   gap: 18px;
 }
+.catalogue-pager {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  margin-top: 26px;
+}
+.catalogue-pager .muted {
+  font-size: 13px;
+}
 .product-card {
   display: flex;
   flex-direction: column;

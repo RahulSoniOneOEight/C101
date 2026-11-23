@@ -77,6 +77,7 @@ export default async function SearchPage({
     cat?: string;
     sort?: string;
     mode?: string;
+    page?: string | string[];
     brand?: string | string[];
     price?: string | string[];
     discount?: string | string[];
@@ -84,8 +85,7 @@ export default async function SearchPage({
   }>;
 }) {
   const params = await searchParams;
-  const { q = "", cat, sort, mode } = params;
-  const activeFilters: CatalogueFilterState = {
+  const { q = "", cat, sort, mode } = params;  const activeFilters: CatalogueFilterState = {
     brands: parseList(params.brand),
     prices: parseList(params.price),
     discounts: parseList(params.discount),
@@ -143,6 +143,34 @@ export default async function SearchPage({
     searched.filter((product) => matchesCatalogueFilters(product, activeFilters)),
     sort,
   );
+
+  // Render one page of cards. The full result set is still used for counts and
+  // filtering, but the HTML no longer carries every product in the catalogue.
+  const PAGE_SIZE = 24;
+  const requestedPage = Number(Array.isArray(params.page) ? params.page[0] : params.page);
+  const totalPages = Math.max(1, Math.ceil(results.length / PAGE_SIZE));
+  const currentPage = Math.min(
+    Math.max(1, Number.isFinite(requestedPage) ? requestedPage : 1),
+    totalPages,
+  );
+  const pageItems = results.slice(
+    (currentPage - 1) * PAGE_SIZE,
+    currentPage * PAGE_SIZE,
+  );
+  const pageHref = (target: number) => {
+    const next = new URLSearchParams();
+    if (displayQuery) next.set("q", displayQuery);
+    if (categorySlug) next.set("cat", categorySlug);
+    if (sort) next.set("sort", sort);
+    if (mode) next.set("mode", mode);
+    for (const value of activeFilters.brands) next.append("brand", value);
+    for (const value of activeFilters.prices) next.append("price", value);
+    for (const value of activeFilters.discounts) next.append("discount", value);
+    for (const value of activeFilters.flags) next.append("flag", value);
+    if (target > 1) next.set("page", String(target));
+    const query = next.toString();
+    return query ? `/search?${query}` : "/search";
+  };
   const heading = categoryLabel
     ? categoryLabel
     : effectiveQuery.trim()
@@ -338,11 +366,32 @@ export default async function SearchPage({
           Could not load products. {loadError}
         </div>
       ) : results.length > 0 ? (
-        <div className="product-grid">
-          {results.map((product) => (
-            <ProductCard key={product.id} product={product} />
-          ))}
-        </div>
+        <>
+          <div className="product-grid">
+            {pageItems.map((product) => (
+              <ProductCard key={product.id} product={product} />
+            ))}
+          </div>
+          {totalPages > 1 ? (
+            <nav className="catalogue-pager" aria-label="Catalogue pages">
+              {currentPage > 1 ? (
+                <Link className="button button-ghost" href={pageHref(currentPage - 1)}>
+                  Previous
+                </Link>
+              ) : null}
+              <span className="muted">
+                Page {currentPage} of {totalPages} ·{" "}
+                {(currentPage - 1) * PAGE_SIZE + 1}–
+                {Math.min(currentPage * PAGE_SIZE, results.length)} of {results.length}
+              </span>
+              {currentPage < totalPages ? (
+                <Link className="button button-ghost" href={pageHref(currentPage + 1)}>
+                  Next
+                </Link>
+              ) : null}
+            </nav>
+          ) : null}
+        </>
       ) : (
         <div className="empty-panel">
           <h2>No products matched</h2>

@@ -245,6 +245,7 @@ export async function getStorefrontPresentation(
 ): Promise<StorefrontPresentation> {
   return call<StorefrontPresentation>(
     `/v1/content/presentation?locale=${encodeURIComponent(locale)}&channel=${channel}`,
+    { revalidate: 60, tags: ["storefront-content"] },
   );
 }
 
@@ -254,6 +255,7 @@ export async function getStorefrontAppShell(
 ): Promise<StorefrontAppShell> {
   return call<StorefrontAppShell>(
     `/v1/content/app-shell?locale=${encodeURIComponent(locale)}&channel=${channel}`,
+    { revalidate: 60, tags: ["storefront-content"] },
   );
 }
 
@@ -298,14 +300,19 @@ export function experienceApiBase(): string {
 /** Formats a minor-unit amount using the currency code (server-composed prices are authoritative). */
 export { formatMoney } from "./money";
 
-async function call<T>(path: string, init?: RequestInit): Promise<T> {
+type CallInit = RequestInit & { revalidate?: number; tags?: string[] };
+
+async function call<T>(path: string, init?: CallInit): Promise<T> {
+  const { revalidate, tags, ...rest } = init ?? {};
   const res = await fetch(`${baseUrl}${path}`, {
-    cache: "no-store",
-    ...init,
+    ...(revalidate !== undefined
+      ? { next: { revalidate, ...(tags ? { tags } : {}) } }
+      : { cache: "no-store" as const }),
+    ...rest,
     headers: {
       accept: "application/json",
-      ...(typeof init?.body === "string" ? { "content-type": "application/json" } : {}),
-      ...init?.headers,
+      ...(typeof rest.body === "string" ? { "content-type": "application/json" } : {}),
+      ...rest.headers,
     },
   });
   const text = await res.text();
@@ -708,7 +715,10 @@ export async function uploadReturnEvidence(
 }
 
 export async function listProducts(limit = 24): Promise<ComposedProduct[]> {
-  const data = await call<{ products: ComposedProduct[] }>(`/v1/products?limit=${limit}`);
+  const data = await call<{ products: ComposedProduct[] }>(`/v1/products?limit=${limit}`, {
+    revalidate: 60,
+    tags: ["catalogue"],
+  });
   return data.products ?? [];
 }
 
@@ -723,6 +733,7 @@ export async function listAllProducts(): Promise<ComposedProduct[]> {
   for (let offset = 0; offset < 5000; offset += pageSize) {
     const data = await call<{ products: ComposedProduct[] }>(
       `/v1/products?limit=${pageSize}&offset=${offset}`,
+      { revalidate: 60, tags: ["catalogue"] },
     );
     const batch = data.products ?? [];
     for (const product of batch) {
