@@ -27,6 +27,17 @@ const routes = [
     bodyParser: { sizeLimit: "12mb" },
   },
   {
+    // A 100-row import is a few hundred KB of CSV-derived JSON.
+    method: ["POST"],
+    matcher: "/admin/buildkart/product-import",
+    bodyParser: { sizeLimit: "12mb" },
+  },
+  {
+    method: ["POST"],
+    matcher: "/admin/buildkart/product-image-update",
+    bodyParser: { sizeLimit: "12mb" },
+  },
+  {
     method: ["POST"],
     matcher: "/admin/buildkart/shipments/:id/status",
     middlewares: [validateAndTransformBody(ManualShipmentStatus)],
