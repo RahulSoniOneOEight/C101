@@ -124,6 +124,23 @@ async function b2bGroupId(scope: MedusaContainer): Promise<string> {
   return group.id;
 }
 
+/**
+ * Whether B2B pricing can be saved at all. Import preflights this before it
+ * creates anything: a missing customer group used to surface only after the
+ * product had been created and published, which left a live product behind a
+ * row reported as failed.
+ */
+export async function isB2bPricingConfigured(
+  scope: MedusaContainer,
+): Promise<boolean> {
+  try {
+    await b2bGroupId(scope);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 async function offerVariant(
   scope: MedusaContainer,
   offerId: string,

@@ -60,6 +60,14 @@ class RazorpayPaymentProviderService extends AbstractPaymentProvider {
     };
   }
 
+  /**
+   * Medusa amount -> paise for Razorpay.
+   *
+   * After the money-units cutover Medusa holds major units (rupees), so the
+   * provider scales by 100 exactly once. Writing paise into Medusa made this
+   * double-scale and Razorpay rejected the session with
+   * "Amount exceeds maximum amount allowed".
+   */
   private amountMinor(amount: unknown): number {
     return Math.round(Number(amount ?? 0) * 100);
   }

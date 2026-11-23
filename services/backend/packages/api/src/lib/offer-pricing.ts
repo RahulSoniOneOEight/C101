@@ -14,6 +14,16 @@ export interface OfferPriceInput {
 
 const MINOR_UNITS_PER_MAJOR = 100;
 
+/**
+ * Whether Medusa's money columns hold major units.
+ *
+ * The platform historically wrote paise into Medusa. The cutover flips this
+ * flag, migrates the data, and from then on writes must convert minor -> major
+ * at this boundary.
+ */
+const storesMajorUnits =
+  (process.env.MEDUSA_MONEY_UNITS ?? "minor").trim().toLowerCase() === "major";
+
 /** Medusa stores major units; this API speaks minor units at its boundary. */
 export function majorToMinor(amount: number): number {
   const minor = Math.round(Number(amount) * MINOR_UNITS_PER_MAJOR);
@@ -291,10 +301,12 @@ export async function updateOfferPricing(
           id: offerId,
           prices: prices.map((price) => ({
             ...(price.id ? { id: price.id } : {}),
-            // This deployment stores offer prices in minor units (paise): the
-            // storefront divides by 100 and legacy offers follow the same
-            // convention. Converting here made every new price 100x too low.
-            amount: price.amount,
+            // Medusa money contract. Before the cutover this deployment wrote
+            // paise straight into Medusa; afterwards the flag converts at this
+            // boundary so the admin and the storefront agree.
+            amount: storesMajorUnits
+              ? minorToMajor(Number(price.amount))
+              : Number(price.amount),
             currency_code: price.currency_code,
             min_quantity: price.min_quantity ?? null,
             max_quantity: price.max_quantity ?? null,

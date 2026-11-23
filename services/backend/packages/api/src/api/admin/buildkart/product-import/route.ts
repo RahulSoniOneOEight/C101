@@ -3,7 +3,10 @@ import type {
   MedusaResponse,
 } from "@medusajs/framework/http";
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils";
-import { updateInventoryLevelsWorkflow } from "@medusajs/core-flows";
+import {
+  deleteProductsWorkflow,
+  updateInventoryLevelsWorkflow,
+} from "@medusajs/core-flows";
 import {
   StudioError,
   saveStudioProduct,
@@ -11,7 +14,7 @@ import {
   type StudioSaveInput,
 } from "../../../../lib/product-studio";
 import { updateOfferPricing } from "../../../../lib/offer-pricing";
-import { saveB2bPricing } from "../../../../lib/b2b-pricing";
+import { isB2bPricingConfigured, saveB2bPricing } from "../../../../lib/b2b-pricing";
 import { parseImportB2bPricing } from "../../../../lib/product-import-b2b";
 import { hasPermission } from "../../../../lib/rbac";
 
@@ -151,6 +154,11 @@ export async function POST(
 
   const results: RowResult[] = [];
 
+  // Configuration preflight: a missing B2B group is a batch-level problem, so
+  // fail the rows that need it before anything is written. Otherwise the error
+  // surfaces only after the product has been created and published.
+  const b2bConfigured = await isB2bPricingConfigured(req.scope);
+
   for (const [index, row] of rows.entries()) {
     const rowNumber = index + 2; // header is line 1
     const sku = clean(row.variant_sku);
@@ -224,6 +232,11 @@ export async function POST(
     // throw after the product and B2C price were already created.
     const b2b = parseImportB2bPricing(row);
     errors.push(...b2b.errors);
+    if (b2b.pricing && !b2bConfigured) {
+      errors.push(
+        "B2B Trade Customers group is not configured. Create it under Settings -> Customer groups before importing B2B pricing.",
+      );
+    }
 
     if (sku) {
       const { data: existing } = await query.graph({
@@ -417,16 +430,33 @@ export async function POST(
       results.push({ row: rowNumber, sku, status: "created", product_id: productId, errors: [] });
     } catch (error) {
       const { body: failure } = studioErrorResponse(error);
+      // A row that reports "failed" must not leave a published product behind.
+      // Delete the partial product so the operator can correct the row and
+      // retry with the same SKU instead of hunting for an orphan in the studio.
+      let rollbackNote = "";
+      if (createdProductId) {
+        const createdId = createdProductId;
+        try {
+          await deleteProductsWorkflow(req.scope).run({
+            input: { ids: [createdId] },
+          } as never);
+          createdProductId = null;
+          rollbackNote =
+            " The partially created product was unpublished and removed from the storefront. Its variant, offer and inventory item remain, so the SKU is still reserved - use a new SKU to retry this row.";
+        } catch (rollbackError) {
+          console.warn(
+            "[product-import] rollback failed:",
+            (rollbackError as Error).message,
+          );
+          rollbackNote = ` The product ${createdId} was created before this step failed and could not be rolled back - review it in Product Studio.`;
+        }
+      }
       results.push({
         row: rowNumber,
         sku,
         status: "failed",
         ...(createdProductId ? { product_id: createdProductId } : {}),
-        errors: [
-          createdProductId
-            ? `${failure.message} The product ${createdProductId} was created before this step failed - review it in Product Studio.`
-            : failure.message,
-        ],
+        errors: [`${failure.message}${rollbackNote}`],
       });
     }
   }

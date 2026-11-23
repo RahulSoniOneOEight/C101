@@ -39,6 +39,8 @@ http {
 
   server {
     listen 8080 default_server;
+    # Redirects must stay relative: the edge terminates TLS and the container sees :8080.
+    absolute_redirect off;
     proxy_http_version 1.1;
     proxy_set_header Host $host;
     proxy_set_header X-Real-IP $http_x_real_ip;

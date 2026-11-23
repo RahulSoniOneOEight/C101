@@ -866,6 +866,19 @@ async function ensureSellerOffers(
       .map((offer: any) => offer.shipping_profile_id)
       .find(Boolean) ?? null;
   if (!shippingProfileId) {
+    // An offer must ship under the profile the store's delivery options use.
+    // Taking the first profile in the table selected "Default Shipping
+    // Profile", while every shipping option used "Marketplace Shipping"; Medusa
+    // then refused to complete those carts ("shipping profiles ... not
+    // satisfied"). Follow the shipping option instead.
+    const { data: options } = await q.graph({
+      entity: "shipping_option",
+      fields: ["shipping_profile_id"],
+      pagination: { take: 1, skip: 0 },
+    });
+    shippingProfileId = options?.[0]?.shipping_profile_id ?? null;
+  }
+  if (!shippingProfileId) {
     const { data: profiles } = await q.graph({
       entity: "shipping_profile",
       fields: ["id"],

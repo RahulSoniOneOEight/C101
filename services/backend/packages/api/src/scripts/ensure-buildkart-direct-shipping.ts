@@ -206,8 +206,8 @@ export default async function ensureBuildKartDirectShipping({
             code: "standard",
           },
           prices: [
-            { currency_code: "inr", amount: 9900 },
-            { region_id: region.id, amount: 9900 },
+            { currency_code: "inr", amount: 99 },
+            { region_id: region.id, amount: 99 },
           ],
           rules: [
             { attribute: "enabled_in_store", value: "true", operator: "eq" },
@@ -226,8 +226,8 @@ export default async function ensureBuildKartDirectShipping({
             code: "express",
           },
           prices: [
-            { currency_code: "inr", amount: 19900 },
-            { region_id: region.id, amount: 19900 },
+            { currency_code: "inr", amount: 199 },
+            { region_id: region.id, amount: 199 },
           ],
           rules: [
             { attribute: "enabled_in_store", value: "true", operator: "eq" },
