@@ -291,7 +291,10 @@ export async function updateOfferPricing(
           id: offerId,
           prices: prices.map((price) => ({
             ...(price.id ? { id: price.id } : {}),
-            amount: minorToMajor(price.amount),
+            // This deployment stores offer prices in minor units (paise): the
+            // storefront divides by 100 and legacy offers follow the same
+            // convention. Converting here made every new price 100x too low.
+            amount: price.amount,
             currency_code: price.currency_code,
             min_quantity: price.min_quantity ?? null,
             max_quantity: price.max_quantity ?? null,
