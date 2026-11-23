@@ -37,7 +37,7 @@ record the deviation.
 | CMS-driven web banners/sections | **Implemented (B2C + B2B)** | B2C hero, campaign, categories, Flash Deals, Recommended; B2B hero, category and trade-offer rail. B2B buy-again/quick-order rails remain out of this slice. |
 | Responsive banner variants + CTA mapping | **Implemented** | Desktop/tablet/mobile URL fields, focal point (`imageFocalPoint`), `ctaAppRoute`/`ctaWebPath`, delivery mapping, picture sources, branded assets and validation. Category, product and collection references are searchable; product/category/collection ids are prefix-validated on publish. |
 | Image focal point | **Implemented (`5639fe3`)** | Nine focal points in CMS/admin, delivered as `image_focal_point`; web applies `object-position` to hero, campaign, welcome and trade images. |
-| Welcome banners | **Implemented web + Flutter (`bd956e2`)** | `b2c.welcome.banner` / `b2b.welcome.banner` placements drive web sign-in, Flutter onboarding and Flutter login. Flutter web build verified; Firebase hosting release awaits authentication. |
+| Welcome / sign-in banners | **Implemented web + Flutter** | `b2c.welcome.banner` / `b2b.welcome.banner` drive the web sign-in strip. Flutter onboarding and login use dedicated `b2c.auth.banner` / `b2b.auth.banner` placements (1.9:1, logo-free) with the built-in hexagon creative as fallback. |
 | Web copy overrides + attribution | **Implemented** | `webTitle` / `webSubtitle` / `webCtaLabel` override app copy on web; internal campaign links carry `utm_source=web`, `utm_medium=banner`, `utm_campaign=<content key>`. |
 | hi-IN locale + content | **Implemented (`d451153`)** | Header `EN / हिं` switch stores `bazarbee_locale`; layout, home, search, sign-in and trade pages pass the locale to CMS. Hindi copy is authored and published through Banner Studio for 24 banners and 22 category records; both B2C/B2B APIs return Hindi. |
 | CMS localized authoring | **Implemented (`ea16cf2`)** | Non-default locale banner/category drafts and publishes use a CMS-internal Knex path; Banner Studio no longer mutates the en-IN draft when saving hi-IN. |
@@ -172,14 +172,15 @@ Current welcome screen:
 |---|---|---|
 | `b2c.welcome.banner` | B2C | Optional single banner above the headline; if absent, the current icon/headline layout remains |
 | `b2b.welcome.banner` | B2B | Optional trade-specific banner on the B2B welcome/login mode; if absent, current B2B copy remains |
+| `b2c.auth.banner` / `b2b.auth.banner` | B2C / B2B | Implemented. Optional 1.9:1, logo-free creative for the Flutter auth card; the app falls back to its built-in banner when absent. |
 
 Properties to manage: internal name, content key, channel, locale, title, subtitle, image, alt text,
 CTA label, CTA target, schedule, priority, segments, publish status. A welcome banner must not replace
 the value-proposition benefits; it is additive.
 
-> These two placements do **not** exist in the current placement registry. Adding them requires updating
-> the admin `SUPPORTED_PLACEMENTS`, the Experience API `placement-registry`, and
-> `tooling/validate_banner_types.py`, then teaching the welcome screens to consume them.
+> All four placements are registered in the admin `SUPPORTED_PLACEMENTS`, the Experience API
+> `placement-registry` and `tooling/validate_banner_types.py`. The web sign-in keeps the welcome
+> placement; the Flutter auth card reads the auth placement.
 
 ### 2.2 B2C home (`/`)
 
