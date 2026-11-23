@@ -71,6 +71,25 @@ final b2bWelcomeBannerProvider = FutureProvider<StorefrontBanner?>((ref) async {
   }
 });
 
+/// Dedicated sign-in banner. Separate from `welcome.banner` so the web sign-in
+/// strip and the app auth card can carry different artwork and crops.
+final b2cAuthBannerProvider = Provider<StorefrontBanner?>((ref) {
+  final banners = ref.watch(presentationProvider).bannersFor('auth.banner');
+  return banners.isEmpty ? null : banners.first;
+});
+
+final FutureProvider<StorefrontBanner?> b2bAuthBannerProvider =
+    FutureProvider<StorefrontBanner?>((ref) async {
+  try {
+    final presentation =
+        await ref.watch(experienceApiProvider).getPresentation(channel: 'b2b');
+    final banners = presentation.bannersFor('auth.banner');
+    return banners.isEmpty ? null : banners.first;
+  } catch (_) {
+    return null;
+  }
+});
+
 /// Offline demo catalog used when the Medusa backend is unreachable and there
 /// is no cached catalog. Mirrors the reference BuildKart profile so the
 /// storefront is testable without a running backend.

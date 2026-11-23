@@ -110,6 +110,7 @@ class BrandedBanner extends StatelessWidget {
     this.titleAccent,
     this.subtitle,
     this.showWordmark = false,
+    this.borderRadius = 24,
     super.key,
   });
 
@@ -118,10 +119,14 @@ class BrandedBanner extends StatelessWidget {
   final String? subtitle;
   final bool showWordmark;
 
+  /// Corner radius. Set to zero when exporting the artwork as a full-bleed
+  /// CMS asset; the consuming banner applies its own clip.
+  final double borderRadius;
+
   @override
   Widget build(BuildContext context) {
     return ClipRRect(
-      borderRadius: BorderRadius.circular(24),
+      borderRadius: BorderRadius.circular(borderRadius),
       child: AspectRatio(
         aspectRatio: showWordmark ? 1.85 : 1.9,
         child: Stack(

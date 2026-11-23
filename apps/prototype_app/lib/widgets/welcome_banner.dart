@@ -7,10 +7,19 @@ import '../domain/presentation.dart';
 /// fails) the caller can pass a branded `fallback`, so the auth card always
 /// carries a creative instead of collapsing to empty space.
 class WelcomeBanner extends StatelessWidget {
-  const WelcomeBanner({this.banner, this.fallback, super.key});
+  const WelcomeBanner({
+    this.banner,
+    this.fallback,
+    this.aspectRatio,
+    super.key,
+  });
 
   final StorefrontBanner? banner;
   final Widget? fallback;
+
+  /// Fixed creative ratio. Auth uses a taller card ratio (~1.9); other
+  /// surfaces keep the wide 16:7 / mobile 16:9 defaults.
+  final double? aspectRatio;
 
   String? _url(bool wide) {
     final value = banner;
@@ -33,33 +42,23 @@ class WelcomeBanner extends StatelessWidget {
         final wide = constraints.maxWidth >= 700;
         final url = _url(wide);
         if (url == null || url.trim().isEmpty) {
-          return _withSpacing(fallback);
+          return fallback ?? const SizedBox.shrink();
         }
-        return Padding(
-          padding: const EdgeInsets.only(bottom: AgencySpacing.lg),
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(AgencyRadius.lg),
-            child: AspectRatio(
-              aspectRatio: wide ? 16 / 7 : 16 / 9,
-              child: Image.network(
-                url,
-                fit: BoxFit.cover,
-                semanticLabel: banner?.imageAlt,
-                errorBuilder: (context, error, stackTrace) =>
-                    _withSpacing(fallback, compact: true),
-              ),
+        // Spacing belongs to the caller: auth cards add their own gap.
+        return ClipRRect(
+          borderRadius: BorderRadius.circular(AgencyRadius.lg),
+          child: AspectRatio(
+            aspectRatio: aspectRatio ?? (wide ? 16 / 7 : 16 / 9),
+            child: Image.network(
+              url,
+              fit: BoxFit.cover,
+              semanticLabel: banner?.imageAlt,
+              errorBuilder: (context, error, stackTrace) =>
+                  fallback ?? const SizedBox.shrink(),
             ),
           ),
         );
       },
-    );
-  }
-
-  Widget _withSpacing(Widget? child, {bool compact = false}) {
-    if (child == null) return const SizedBox.shrink();
-    return Padding(
-      padding: EdgeInsets.only(bottom: compact ? 0 : AgencySpacing.lg),
-      child: child,
     );
   }
 }

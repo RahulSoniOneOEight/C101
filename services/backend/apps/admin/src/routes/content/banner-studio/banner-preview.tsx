@@ -34,11 +34,13 @@ const FOCAL_POSITIONS: Record<string, string> = {
   "bottom-right": "right bottom",
 };
 
-type Surface = "home" | "category" | "welcome";
+type Surface = "home" | "category" | "welcome" | "auth";
 
 function surfaceOf(placement?: string): Surface {
   const value = placement?.split(".")[1];
-  return value === "category" || value === "welcome" ? value : "home";
+  return value === "category" || value === "welcome" || value === "auth"
+    ? value
+    : "home";
 }
 
 function copyProvenance(copy: EffectiveCategoryCopy): string {
@@ -81,8 +83,12 @@ function PageChrome({
   children: ReactNode;
 }) {
   const url = channel === "b2b"
-    ? surface === "welcome" ? "app-staging…/sign-in?next=/trade" : "app-staging…/trade"
-    : surface === "welcome" ? "app-staging…/sign-in" : surface === "category" ? "app-staging…/search?cat=…" : "app-staging…/";
+    ? surface === "welcome" || surface === "auth"
+      ? "app-staging…/login"
+      : "app-staging…/trade"
+    : surface === "welcome" || surface === "auth"
+      ? "app-staging…/login"
+      : surface === "category" ? "app-staging…/search?cat=…" : "app-staging…/";
 
   return (
     <div className="overflow-hidden rounded-lg border border-ui-border-base bg-ui-bg-subtle">
@@ -261,7 +267,7 @@ export function BannerPreview({
       </div>
 
       <PageChrome device={device} surface={surface} channel={channel}>
-        {surface === "welcome" ? (
+        {surface === "welcome" || surface === "auth" ? (
           <div className="grid gap-3">
             {banner}
             <div className="mx-auto w-full max-w-xs rounded border border-ui-border-base p-3">

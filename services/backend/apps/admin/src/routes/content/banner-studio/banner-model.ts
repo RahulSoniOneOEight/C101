@@ -38,7 +38,7 @@ export interface PlacementOption {
   value: string;
   label: string;
   channel: "b2c" | "b2b";
-  surface: "home" | "category" | "welcome";
+  surface: "home" | "category" | "welcome" | "auth";
   /** A category banner must reference a Medusa category. */
   requiresCategory: boolean;
   /** False while the consuming surface does not read the CMS yet. */
@@ -86,6 +86,14 @@ export const SUPPORTED_PLACEMENTS: ReadonlyArray<PlacementOption> = [
     rendered: true,
   },
   {
+    value: "b2c.auth.banner",
+    label: "B2C · Sign-in banner",
+    channel: "b2c",
+    surface: "auth",
+    requiresCategory: false,
+    rendered: true,
+  },
+  {
     value: "b2b.home.hero",
     label: "B2B · Home",
     channel: "b2b",
@@ -106,6 +114,14 @@ export const SUPPORTED_PLACEMENTS: ReadonlyArray<PlacementOption> = [
     label: "B2B · Welcome banner",
     channel: "b2b",
     surface: "welcome",
+    requiresCategory: false,
+    rendered: true,
+  },
+  {
+    value: "b2b.auth.banner",
+    label: "B2B · Sign-in banner",
+    channel: "b2b",
+    surface: "auth",
     requiresCategory: false,
     rendered: true,
   },

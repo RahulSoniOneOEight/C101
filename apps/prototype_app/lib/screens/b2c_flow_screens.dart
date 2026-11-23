@@ -17,6 +17,7 @@ import '../providers/account_providers.dart';
 import '../providers/pilot_providers.dart';
 import '../widgets/status_views.dart';
 import '../widgets/auth_creatives.dart';
+import '../widgets/welcome_banner.dart';
 import '../widgets/conversation_bell.dart';
 import '../widgets/order_progress_timeline.dart';
 import 'return_flow_screens.dart';
@@ -53,16 +54,21 @@ class OnboardingScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final colors = _c(context);
+    final banner = ref.watch(b2cAuthBannerProvider);
     return AuthScaffold(
       headline: 'Better prices for\nhome & business',
       subtitle: 'Retail deals · Trade pricing · GST invoices',
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
-          // The auth mocks use the built-in brand creative. The CMS
-          // `welcome.banner` is a tall logo image for other surfaces and would
-          // replace this artwork (and duplicate the logo pill on sign-in).
-          const BrandedBanner(showWordmark: true),
+          // The auth card has its own CMS placement so marketing can swap the
+          // creative without touching the web sign-in strip. The built-in
+          // banner keeps the mock when the placement is empty or unreachable.
+          WelcomeBanner(
+            banner: banner,
+            aspectRatio: 1.9,
+            fallback: const BrandedBanner(showWordmark: true),
+          ),
           const SizedBox(height: AgencySpacing.md),
           Text(
             'Everything you need, delivered',
@@ -184,14 +190,21 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   @override
   Widget build(BuildContext context) {
     final colors = _c(context);
+    final banner = _isB2B
+        ? ref.watch(b2bAuthBannerProvider).value
+        : ref.watch(b2cAuthBannerProvider);
     return AuthScaffold(
       headline: 'Sign in with just\nyour email',
       subtitle: 'No passwords. Shop as a consumer or business',
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
-          const BrandedBanner(
-            subtitle: 'Lighting · Décor · Paint · Tools',
+          WelcomeBanner(
+            banner: banner,
+            aspectRatio: 1.9,
+            fallback: const BrandedBanner(
+              subtitle: 'Lighting · Décor · Paint · Tools',
+            ),
           ),
           const SizedBox(height: AgencySpacing.md),
           Center(

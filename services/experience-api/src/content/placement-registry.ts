@@ -11,7 +11,7 @@
  * state the same values, and `tooling/validate_banner_types.py` fails the build if they diverge.
  */
 
-export type StorefrontSurface = "home" | "category" | "welcome";
+export type StorefrontSurface = "home" | "category" | "welcome" | "auth";
 
 export interface BannerType {
   /** Placement value stored on the banner. */
@@ -53,6 +53,13 @@ export const BANNER_TYPES: ReadonlyArray<BannerType> = [
     label: "B2C · Welcome banner",
   },
   {
+    placement: "b2c.auth.banner",
+    channel: "b2c",
+    surface: "auth",
+    requiresCategory: false,
+    label: "B2C · Sign-in banner",
+  },
+  {
     placement: "b2b.home.hero",
     channel: "b2b",
     surface: "home",
@@ -72,6 +79,13 @@ export const BANNER_TYPES: ReadonlyArray<BannerType> = [
     surface: "welcome",
     requiresCategory: false,
     label: "B2B · Welcome banner",
+  },
+  {
+    placement: "b2b.auth.banner",
+    channel: "b2b",
+    surface: "auth",
+    requiresCategory: false,
+    label: "B2B · Sign-in banner",
   },
 ];
 
