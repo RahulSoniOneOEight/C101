@@ -167,8 +167,17 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
   const environment = readEnvironment(env.BUILDKART_ENVIRONMENT);
   const paymentAdapterMode = readAdapterMode(env.PAYMENT_ADAPTER_MODE);
   const boughtTogetherEnabled = booleanFlag(env.BUILDKART_BOUGHT_TOGETHER_ENABLED);
-  if (boughtTogetherEnabled && environment === "production") {
-    throw new Error("Bought Together merchandising is staging-only.");
+  // Authorised in production only with an explicit override, so enabling it is a
+  // recorded decision rather than an accidental flag flip.
+  if (
+    boughtTogetherEnabled &&
+    environment === "production" &&
+    env.BUILDKART_ALLOW_BOUGHT_TOGETHER_PRODUCTION !== "true"
+  ) {
+    throw new Error(
+      "Bought Together merchandising is staging-only. " +
+        "Set BUILDKART_ALLOW_BOUGHT_TOGETHER_PRODUCTION=true to authorise production.",
+    );
   }
 
   // Fail closed: simulated payment must never run in production.

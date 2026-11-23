@@ -171,6 +171,28 @@ export class CustomerIdentityStore {
     return row ? toIdentity(row) : null;
   }
 
+  /**
+   * Erases the personal data on an account and disables it.
+   *
+   * The row is kept (orders and statutory records reference the customer id)
+   * but the email, name and phone are replaced, the status becomes disabled so
+   * every existing session stops resolving, and business links are dropped.
+   */
+  async anonymize(id: string): Promise<void> {
+    await this.ready;
+    await this.pool.query(
+      `UPDATE customer_identity
+          SET status = 'disabled',
+              email = 'deleted-' || id || '@deleted.invalid',
+              name = 'Deleted account',
+              phone = NULL,
+              metadata = '{}'::jsonb,
+              business_account_id = NULL
+        WHERE id = $1`,
+      [id],
+    );
+  }
+
   async close(): Promise<void> {
     await this.pool.end();
   }

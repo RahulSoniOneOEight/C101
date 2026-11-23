@@ -69,14 +69,17 @@ export class EmailAuthStore {
     return true;
   }
 
-  async issueCode(userId: string): Promise<{
+  async issueCode(userId: string, fixedCode?: string): Promise<{
     challengeId: string;
     code: string;
     expiresInSeconds: number;
   }> {
     await this.ready;
     const challengeId = randomUUID();
-    const code = String(randomInt(100000, 1000000));
+    const code =
+      fixedCode && /^\d{6}$/.test(fixedCode)
+        ? fixedCode
+        : String(randomInt(100000, 1000000));
     const challenge: CodeChallenge = {
       userId,
       codeHash: digest(`${challengeId}:${code}`),

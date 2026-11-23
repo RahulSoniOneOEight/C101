@@ -355,6 +355,73 @@ const collections = new CollectionResolver(medusa);
 /** Short-lived shared cache for the homepage category-count projection. */
 let catalogueCountsCache: { at: number; payload: unknown } | null = null;
 
+/**
+ * Category identity, cached for a minute.
+ *
+ * A storefront aisle is a parent category ("Lighting & Electrical") while every
+ * product is filed under a leaf ("Wires"). Filtering by the parent id alone
+ * therefore returned an empty aisle, and the app's category chips — which match
+ * the composed product's category — could not see the ancestry either. Both
+ * need the tree, so it is read once and shared.
+ */
+type CategoryTree = {
+  at: number;
+  parentOf: Map<string, string | null>;
+  nameOf: Map<string, string>;
+};
+let categoryTreeCache: CategoryTree | null = null;
+
+async function loadCategoryTree(): Promise<CategoryTree> {
+  const now = Date.now();
+  if (categoryTreeCache && now - categoryTreeCache.at < 60_000) {
+    return categoryTreeCache;
+  }
+  const tree = await medusa.listProductCategories(300);
+  const next: CategoryTree = {
+    at: now,
+    parentOf: new Map(tree.map((c) => [c.id, c.parent_category_id ?? null])),
+    nameOf: new Map(tree.map((c) => [c.id, c.name])),
+  };
+  categoryTreeCache = next;
+  return next;
+}
+
+/** Root-to-leaf category names for one category id. */
+function categoryPathFor(tree: CategoryTree, categoryId: string | undefined): string[] {
+  if (!categoryId) return [];
+  const path: string[] = [];
+  let cursor: string | null | undefined = categoryId;
+  const seen = new Set<string>();
+  while (cursor && !seen.has(cursor)) {
+    seen.add(cursor);
+    const name = tree.nameOf.get(cursor);
+    if (name) path.unshift(name);
+    cursor = tree.parentOf.get(cursor) ?? null;
+  }
+  return path;
+}
+
+/** A parent category id expands to itself plus every descendant. */
+function withDescendants(tree: CategoryTree, ids: string[]): string[] {
+  if (ids.length === 0) return ids;
+  const children = new Map<string, string[]>();
+  for (const [id, parent] of tree.parentOf) {
+    if (!parent) continue;
+    const list = children.get(parent) ?? [];
+    list.push(id);
+    children.set(parent, list);
+  }
+  const out = new Set<string>();
+  const stack = [...ids];
+  while (stack.length > 0) {
+    const id = stack.pop();
+    if (!id || out.has(id)) continue;
+    out.add(id);
+    for (const child of children.get(id) ?? []) stack.push(child);
+  }
+  return [...out];
+}
+
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), {
     status,
@@ -2495,6 +2562,15 @@ async function applyDeliveryForCart(cartId: string): Promise<StoreCart> {
     bySeller.set(option.seller_id, list);
   }
 
+  // Medusa adds a method per call; it does not replace one for the same option.
+  // Re-resolving delivery on every checkout open therefore stacked identical
+  // fees ("Shipping ₹99" five times). Keep the method already applied.
+  const appliedOptions = new Map(
+    (current.shipping_methods ?? [])
+      .filter((method) => Boolean(method.shipping_option_id))
+      .map((method) => [method.shipping_option_id as string, method]),
+  );
+
   const lines: DeliveryLine[] = [];
   const sellerNames = await medusa.listSellerNames();
   let cart = current;
@@ -2514,13 +2590,18 @@ async function applyDeliveryForCart(cartId: string): Promise<StoreCart> {
       });
       continue;
     }
-    cart = await medusa.addShippingMethod(cartId, option.id);
+    const alreadyApplied = appliedOptions.get(option.id);
+    if (!alreadyApplied) {
+      cart = await medusa.addShippingMethod(cartId, option.id);
+    }
     lines.push({
       seller_id: sellerId,
       seller_name: sellerNames[sellerId] ?? null,
       option_id: option.id,
       name: option.name,
-      amount: medusaToMinorOr(option.amount),
+      // The applied method is authoritative once it exists: a price change
+      // mid-cart must not silently restate what the buyer was charged.
+      amount: medusaToMinorOr(alreadyApplied?.amount ?? option.amount),
       status: "applied",
     });
   }
@@ -4351,7 +4432,18 @@ async function handle(req: Request, url: URL, cid: string): Promise<Response> {
       return problem(429, "email-cooldown", "Wait a minute before requesting another code.");
     }
     try {
-      const issued = await emailAuth.issueCode(user.id);
+      // App-store review account: a fixed code avoids requiring inbox access.
+      // Only active while both PLAY_REVIEW_* variables are set.
+      const reviewEmail = (process.env.PLAY_REVIEW_EMAIL ?? "")
+        .trim()
+        .toLowerCase();
+      const reviewCode = (process.env.PLAY_REVIEW_CODE ?? "").trim();
+      const fixedCode =
+        reviewEmail && reviewCode && email === reviewEmail ? reviewCode : undefined;
+      const issued = await emailAuth.issueCode(user.id, fixedCode);
+      // The review account uses a fixed code and no inbox, so do not send to a
+      // mailbox that may not exist (bounces hurt the sending domain).
+      const skipDelivery = Boolean(fixedCode);
       const minutes = Math.max(1, Math.round(issued.expiresInSeconds / 60));
       const message: EmailMessage = {
         to: user.email,
@@ -4359,7 +4451,7 @@ async function handle(req: Request, url: URL, cid: string): Promise<Response> {
         text: `Your BazarBee sign-in code is ${issued.code}. It expires in ${minutes} minutes. If you did not request it, ignore this email.`,
         html: `<div style="font-family:Inter,Arial,sans-serif;background:#F6F7FE;padding:32px;color:#1C2260"><div style="max-width:520px;margin:auto;background:#fff;border-radius:16px;padding:32px"><h1 style="font-size:22px;margin:0 0 12px">BazarBee</h1><p>Use this code to sign in:</p><div style="font-size:32px;letter-spacing:8px;font-weight:800;color:#5B6EE1;margin:20px 0">${issued.code}</div><p style="color:#5B6478">It expires in ${minutes} minutes. If you did not request it, ignore this email.</p></div></div>`,
       };
-      if (emailSender) await emailSender.send(message);
+      if (emailSender && !skipDelivery) await emailSender.send(message);
       return json({
         challenge_id: issued.challengeId,
         expires_in_seconds: issued.expiresInSeconds,
@@ -7714,6 +7806,7 @@ async function handle(req: Request, url: URL, cid: string): Promise<Response> {
       if ((error as { code?: string }).code === "cod-not-eligible") {
         return problem(400, "cod-not-eligible", (error as Error).message);
       }
+      console.error("[cod-checkout]", error);
       return problem(502, "cod-checkout-failed", (error as Error).message);
     }
   }
@@ -8156,6 +8249,7 @@ async function handle(req: Request, url: URL, cid: string): Promise<Response> {
         correlation_id: cid,
       });
     } catch (error) {
+      console.error("[cart-customer-details]", error);
       return problem(502, "upstream-error", (error as Error).message);
     }
   }
@@ -8696,6 +8790,24 @@ async function handle(req: Request, url: URL, cid: string): Promise<Response> {
     try {
       const t0 = performance.now();
       const channelId = salesChannelIdFor(channel);
+      // A storefront aisle is a parent category. Medusa filters exact ids, so a
+      // parent-only filter returned an empty aisle; resolve the subtree first.
+      let requestedCategoryIds = categoryIds;
+      if (categoryIds.length > 0) {
+        try {
+          requestedCategoryIds = withDescendants(await loadCategoryTree(), categoryIds);
+        } catch {
+          requestedCategoryIds = categoryIds;
+        }
+      }
+      // Composed products carry their aisle path so clients can filter a parent
+      // aisle without guessing from titles.
+      let tree: CategoryTree | null = null;
+      try {
+        tree = await loadCategoryTree();
+      } catch {
+        tree = null;
+      }
       let candidates: Awaited<ReturnType<typeof medusa.listProducts>> = [];
       if (collectionId) {
         candidates = await medusa.listProductsByCollection(
@@ -8713,7 +8825,7 @@ async function handle(req: Request, url: URL, cid: string): Promise<Response> {
             CATALOGUE_SCAN_PAGE_SIZE,
             start,
             channelId,
-            categoryIds.length > 0 ? categoryIds : undefined,
+            requestedCategoryIds.length > 0 ? requestedCategoryIds : undefined,
           );
           candidates.push(...page);
           if (page.length < CATALOGUE_SCAN_PAGE_SIZE) break;
@@ -8751,13 +8863,18 @@ async function handle(req: Request, url: URL, cid: string): Promise<Response> {
         const offers = offersByProduct.get(p.id) ?? [];
         const readiness = productCommercialReadiness(p, offers, channel);
         if (!readiness.visible) return [];
+        const categoryPath = tree
+          ? categoryPathFor(tree, p.categories?.[0]?.id)
+          : [];
         return [{
           id: p.id,
           title: p.title,
           thumbnail: p.thumbnail,
           description: p.description,
           handle: p.handle,
-          metadata: p.metadata ?? null,
+          metadata: categoryPath.length > 0
+            ? { ...(p.metadata ?? {}), category_path: categoryPath }
+            : p.metadata ?? null,
           categories: p.categories ?? [],
           // Merchandising tags are the storefront's tile badges (Best Deal / Seasonal / Flash Deal).
           badges: (p.tags ?? []).map((tag) => tag.value),
@@ -10484,7 +10601,53 @@ async function handle(req: Request, url: URL, cid: string): Promise<Response> {
     });
   }
 
-  // GET /v1/me/orders — API-backed customer order history.
+  // DELETE /v1/me - erase the signed-in customer's account.
+  //
+  // Personal data is replaced and the identity disabled, which also stops every
+  // existing session from resolving. Order records are retained for statutory
+  // accounting; the customer id stays as a pseudonymous reference.
+  if (url.pathname === "/v1/me" && req.method === "DELETE") {
+    const authenticated = await authenticate(req);
+    if ("response" in authenticated) return authenticated.response;
+    if (
+      !hasAnyRole(authenticated.authorization, [
+        "customer",
+        "b2b_buyer",
+        "b2b_account_admin",
+        "b2b_approver",
+      ])
+    ) {
+      return problem(403, "account-forbidden", "This account cannot be deleted.");
+    }
+    if (config.identityMode !== "directory" || !customerIdentity) {
+      return problem(
+        503,
+        "account-delete-unavailable",
+        "Account deletion is not available.",
+      );
+    }
+    const userId = authenticated.user.id;
+    try {
+      await notifications.deactivateAllDevices(userId);
+      await customerIdentity.anonymize(userId);
+    } catch (error) {
+      console.warn(
+        "[experience-api] account delete failed:",
+        (error as Error).message,
+      );
+      return problem(
+        502,
+        "account-delete-failed",
+        "The account could not be deleted. Try again or contact support.",
+      );
+    }
+    return json({
+      deleted: true,
+      retained: ["order records required by law"],
+    });
+  }
+
+  // GET /v1/me/orders - API-backed customer order history.
   if (url.pathname === "/v1/me/orders" && req.method === "GET") {
     const authenticated = await authenticate(req);
     if ("response" in authenticated) return authenticated.response;

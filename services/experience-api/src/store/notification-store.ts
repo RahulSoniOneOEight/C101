@@ -272,6 +272,17 @@ export class NotificationStore {
     );
   }
 
+  /// Turns off every push token for an account (used when it is deleted).
+  async deactivateAllDevices(userId: string): Promise<void> {
+    await this.ready;
+    await this.pool.query(
+      `UPDATE pilot_device_registration
+          SET active = false, updated_at = now()
+        WHERE user_id = $1 AND active = true`,
+      [userId],
+    );
+  }
+
   async removeDevice(userId: string, deviceId: string): Promise<boolean> {
     await this.ready;
     const result = await this.pool.query(
