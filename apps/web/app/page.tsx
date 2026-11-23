@@ -4,7 +4,8 @@ import {
   formatMoney,
   getStorefrontAppShell,
   getStorefrontPresentation,
-  listAllProducts,
+  getCatalogueCounts,
+  listProducts,
   type ComposedProduct,
   type StorefrontBanner,
   type StorefrontPresentation,
@@ -17,7 +18,6 @@ import {
   bannerCtaLabel,
   bannerHref,
   bannerTitle,
-  categoryCount,
   categoryTone,
   firstBanner,
   imageObjectPosition,
@@ -198,11 +198,13 @@ export default async function HomePage() {
   let layoutSections: Awaited<ReturnType<typeof getStorefrontAppShell>>["layout"] | undefined;
   let loadError = "";
 
-  const [productsResult, presentationResult, shellResult] = await Promise.allSettled([
-    listAllProducts(),
-    getStorefrontPresentation("b2c", locale),
-    getStorefrontAppShell("b2c", locale),
-  ]);
+  const [productsResult, presentationResult, countsResult, shellResult] =
+    await Promise.allSettled([
+      listProducts(60),
+      getStorefrontPresentation("b2c", locale),
+      getCatalogueCounts(),
+      getStorefrontAppShell("b2c", locale),
+    ]);
   if (productsResult.status === "fulfilled") products = productsResult.value;
   if (presentationResult.status === "fulfilled") presentation = presentationResult.value;
   if (shellResult.status === "fulfilled") layoutSections = shellResult.value.layout;
@@ -214,14 +216,16 @@ export default async function HomePage() {
   const heroBanners = sortedBanners(banners, "b2c.home.hero");
   const campaign = firstBanner(banners, "b2c.home.campaign-strip");
   const cmsCategories = presentation?.categories ?? [];
-  const counts = categoryCount(products, cmsCategories);
+  const catalogueCounts =
+    countsResult.status === "fulfilled" ? countsResult.value : null;
+  const counts = new Map(Object.entries(catalogueCounts?.categories ?? {}));
   const visibleCmsCategories = [
     ...cmsCategories.filter((category) => (counts.get(category.category_id) ?? 0) > 0),
     ...cmsCategories.filter((category) => (counts.get(category.category_id) ?? 0) === 0),
   ];
-  const brandCount = new Set(
-    products.map((product) => product.best_price?.seller_name).filter(Boolean),
-  ).size;
+  const brandCount =
+    catalogueCounts?.brand_count ??
+    new Set(products.map((product) => product.best_price?.seller_name).filter(Boolean)).size;
   const productsById = new Map(products.map((product) => [product.id, product]));
   const sections = (layoutSections?.sections ?? [])
     .filter((section) => section.visible !== false)

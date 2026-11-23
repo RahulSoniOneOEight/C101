@@ -714,8 +714,7 @@ export async function uploadReturnEvidence(
   return result.evidence;
 }
 
-export async function listProducts(limit = 24): Promise<ComposedProduct[]> {
-  const data = await call<{ products: ComposedProduct[] }>(`/v1/products?limit=${limit}`, {
+export async function listProducts(limit = 24): Promise<ComposedProduct[]> {  const data = await call<{ products: ComposedProduct[] }>(`/v1/products?limit=${limit}`, {
     revalidate: 60,
     tags: ["catalogue"],
   });
@@ -733,6 +732,56 @@ export async function listAllProducts(): Promise<ComposedProduct[]> {
   for (let offset = 0; offset < 5000; offset += pageSize) {
     const data = await call<{ products: ComposedProduct[] }>(
       `/v1/products?limit=${pageSize}&offset=${offset}`,
+      { revalidate: 60, tags: ["catalogue"] },
+    );
+    const batch = data.products ?? [];
+    for (const product of batch) {
+      if (product?.id) seen.set(product.id, product);
+    }
+    if (batch.length < pageSize) break;
+  }
+  return [...seen.values()];
+}
+
+export interface CatalogueCounts {
+  total: number;
+  brand_count: number;
+  categories: Record<string, number>;
+}
+
+/** Shared category/brand counts, so the homepage need not fetch the catalogue. */
+export async function getCatalogueCounts(): Promise<CatalogueCounts> {
+  return call<CatalogueCounts>("/v1/catalogue/counts", {
+    revalidate: 60,
+    tags: ["catalogue"],
+  });
+}
+
+export interface CatalogueCategory {
+  id: string;
+  name: string;
+  handle: string;
+  parent_id: string | null;
+}
+
+/** Live category tree, used to resolve URL slugs (including subcategories). */
+export async function listCategories(): Promise<CatalogueCategory[]> {
+  const data = await call<{ categories: CatalogueCategory[] }>("/v1/categories", {
+    revalidate: 300,
+    tags: ["catalogue"],
+  });
+  return data.categories ?? [];
+}
+
+/** Products in one category only, paged at the API ceiling. */
+export async function listCategoryProducts(
+  categoryId: string,
+): Promise<ComposedProduct[]> {
+  const pageSize = 250;
+  const seen = new Map<string, ComposedProduct>();
+  for (let offset = 0; offset < 5000; offset += pageSize) {
+    const data = await call<{ products: ComposedProduct[] }>(
+      `/v1/products?limit=${pageSize}&offset=${offset}&category_id=${encodeURIComponent(categoryId)}`,
       { revalidate: 60, tags: ["catalogue"] },
     );
     const batch = data.products ?? [];

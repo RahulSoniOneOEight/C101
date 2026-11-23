@@ -8,6 +8,16 @@ const nextConfig = {
   reactStrictMode: true,
   // Emit a self-contained server bundle so the hosted image only needs node + .next/standalone.
   output: "standalone",
+  images: {
+    // Catalogue photos are served from the R2 media host; legacy rows still use
+    // Pexels and the seeded GitHub assets. next/image resizes and caches them.
+    remotePatterns: [
+      { protocol: "https", hostname: "media.gobazarbee.com" },
+      { protocol: "https", hostname: "images.pexels.com" },
+      { protocol: "https", hostname: "raw.githubusercontent.com" },
+    ],
+    formats: ["image/avif", "image/webp"],
+  },
   // Pin the file-tracing root to this app so an unrelated lockfile in a parent directory is ignored.
   outputFileTracingRoot: projectRoot,
   // This deployment is the staging preview: keep it out of search indexes.

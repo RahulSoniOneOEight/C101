@@ -352,6 +352,9 @@ async function getOffersCached(
 }
 const collections = new CollectionResolver(medusa);
 
+/** Short-lived shared cache for the homepage category-count projection. */
+let catalogueCountsCache: { at: number; payload: unknown } | null = null;
+
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), {
     status,
@@ -2003,6 +2006,15 @@ function orderMoneySummary(ref: {
 }
 
 /** Minimal read-only operator console (staging) served as a static HTML page. */
+function opsPageForEnvironment(): string {
+  const html = opsPage();
+  const env = (process.env.BUILDKART_ENVIRONMENT ?? "").trim();
+  if (env !== "production") return html;
+  return html
+    .replace(/<title>[^<]*<\/title>/, "<title>BazarBee Ops — Production</title>")
+    .replace(/(<span class="badge">)[^<]*(<\/span>)/, "$1production$2");
+}
+
 function opsPage(): string {
   return `<!doctype html>
 <html lang="en">
@@ -2707,7 +2719,7 @@ async function prepareRazorpayCart(input: RazorpayCartInput): Promise<{
     session,
     orderId,
     keyId,
-    amountMinor: Math.round(Number(session.amount ?? 0) * 100),
+    amountMinor: Math.round(Number(session.amount ?? 0)),
     currency: String(session.data?.razorpay_currency ?? "INR").toUpperCase(),
   };
 }
@@ -3203,6 +3215,65 @@ async function handle(req: Request, url: URL, cid: string): Promise<Response> {
     });
   }
 
+  // Razorpay webhook receiver for prepaid reconciliation. Signature-verified against
+  // RAZORPAY_WEBHOOK_SECRET. It acknowledges signed events only; it never marks an order
+  // paid — capture still goes through the provider's verified confirm path.
+  if (url.pathname === "/v1/payments/razorpay/webhook" && req.method === "POST") {
+    if (!config.razorpayWebhookSecret) {
+      return problem(
+        503,
+        "razorpay-webhook-not-configured",
+        "Razorpay webhook secret is not configured.",
+      );
+    }
+    const rawBody = await req.text();
+    if (rawBody.length > 262144) return problem(413, "payload-too-large");
+    const supplied = (req.headers.get("x-razorpay-signature") ?? "").trim().toLowerCase();
+    // Unsigned mode is opt-in and loud. It exists only because the owner chose not to
+    // configure a webhook secret. The handler acknowledges events; it never changes
+    // payment state, so an unsigned event cannot mark anything paid. Revert this the
+    // moment reconciliation is implemented.
+    const allowUnsigned = process.env.RAZORPAY_WEBHOOK_ALLOW_UNSIGNED === "true";
+    if (!supplied && allowUnsigned) {
+      console.warn(
+        JSON.stringify({
+          level: "warn",
+          message: "razorpay webhook accepted WITHOUT signature (RAZORPAY_WEBHOOK_ALLOW_UNSIGNED=true)",
+          correlation_id: cid,
+        }),
+      );
+    } else {
+      const expected = createHmac("sha256", config.razorpayWebhookSecret)
+        .update(rawBody)
+        .digest("hex");
+      const suppliedBytes = Buffer.from(supplied, "hex");
+      const expectedBytes = Buffer.from(expected, "hex");
+      if (
+        !/^[a-f0-9]{64}$/.test(supplied) ||
+        suppliedBytes.length !== expectedBytes.length ||
+        !timingSafeEqual(suppliedBytes, expectedBytes)
+      ) {
+        return problem(401, "invalid-signature", "Webhook signature verification failed.");
+      }
+    }
+    let event: string | null = null;
+    try {
+      const parsed = JSON.parse(rawBody) as { event?: unknown };
+      event = typeof parsed.event === "string" ? parsed.event : null;
+    } catch {
+      return problem(400, "invalid-json", "Webhook body is not valid JSON.");
+    }
+    console.log(
+      JSON.stringify({
+        level: "info",
+        message: "razorpay webhook accepted",
+        event,
+        correlation_id: cid,
+      }),
+    );
+    return json({ received: true, event, correlation_id: cid, test_data: false });
+  }
+
   // Private-network-only Strapi publish/unpublish receiver. Authentication is the timestamped
   // HMAC signature; nginx blocks /v1/internal at both public hostnames.
   if (url.pathname === "/v1/internal/cms/webhooks" && req.method === "POST") {
@@ -3300,8 +3371,11 @@ async function handle(req: Request, url: URL, cid: string): Promise<Response> {
   }
 
   if (url.pathname === "/ops" || url.pathname === "/ops/") {
-    return new Response(opsPage(), {
-      headers: { "content-type": "text/html; charset=utf-8" },
+    // The read-only summary is superseded by the governed staff console, which handles
+    // Cloudflare assertion -> login -> TOTP enrolment -> staff/audit pages itself.
+    return new Response(null, {
+      status: 302,
+      headers: { location: "/v1/ops/staff", "cache-control": "no-store" },
     });
   }
 
@@ -8511,6 +8585,68 @@ async function handle(req: Request, url: URL, cid: string): Promise<Response> {
     });
   }
 
+  // GET /v1/categories — category tree for slug resolution and counts.
+  if (url.pathname === "/v1/categories" && req.method === "GET") {
+    try {
+      const categories = await medusa.listProductCategories(300);
+      return json({
+        categories: categories.map((category) => ({
+          id: category.id,
+          name: category.name,
+          handle: category.handle,
+          parent_id: category.parent_category_id ?? null,
+        })),
+      });
+    } catch {
+      return json({ detail: "Categories are temporarily unavailable." }, 502);
+    }
+  }
+
+  // GET /v1/catalogue/counts — per-category product counts and brand count.
+  // Composed once per minute and shared, so the homepage does not pull the
+  // whole catalogue on every render.
+  if (url.pathname === "/v1/catalogue/counts" && req.method === "GET") {
+    const now = Date.now();
+    if (catalogueCountsCache && now - catalogueCountsCache.at < 60_000) {
+      return json(catalogueCountsCache.payload);
+    }
+    try {
+      const origin = `http://127.0.0.1:${process.env.PORT ?? "9020"}`;
+      const all: Array<{
+        categories?: Array<{ id: string }>;
+        best_price?: { seller_name?: string } | null;
+      }> = [];
+      for (let offset = 0; offset < 5000; offset += 250) {
+        const response = await fetch(
+          `${origin}/v1/products?limit=250&offset=${offset}`,
+        );
+        if (!response.ok) break;
+        const data = (await response.json()) as { products?: typeof all };
+        const batch = data.products ?? [];
+        all.push(...batch);
+        if (batch.length < 250) break;
+      }
+      const counts: Record<string, number> = {};
+      const brands = new Set<string>();
+      for (const product of all) {
+        for (const category of product.categories ?? []) {
+          counts[category.id] = (counts[category.id] ?? 0) + 1;
+        }
+        const brand = product.best_price?.seller_name;
+        if (brand) brands.add(brand);
+      }
+      const payload = {
+        total: all.length,
+        brand_count: brands.size,
+        categories: counts,
+      };
+      catalogueCountsCache = { at: now, payload };
+      return json(payload);
+    } catch {
+      return json({ detail: "Counts are temporarily unavailable." }, 502);
+    }
+  }
+
   // GET /v1/products — composed commercially-ready products.
   // `catalogue_import` is retained only as an explicit diagnostic filter for old links.
   if (url.pathname === "/v1/products" && req.method === "GET") {
@@ -8520,6 +8656,7 @@ async function handle(req: Request, url: URL, cid: string): Promise<Response> {
     // the reference; this resolves it here so the storefront keeps one composed-product path, with the
     // same price and offer composition it already uses.
     const collectionId = (url.searchParams.get("collection_id") ?? "").trim();
+    const categoryId = (url.searchParams.get("category_id") ?? "").trim();
     const catalogueImport = (url.searchParams.get("catalogue_import") ?? "").trim();
     const authorization = await optionalAuthorization(req);
     const regionId = regionFor(authorization);
@@ -8544,6 +8681,7 @@ async function handle(req: Request, url: URL, cid: string): Promise<Response> {
             CATALOGUE_SCAN_PAGE_SIZE,
             start,
             channelId,
+            categoryId || undefined,
           );
           candidates.push(...page);
           if (page.length < CATALOGUE_SCAN_PAGE_SIZE) break;

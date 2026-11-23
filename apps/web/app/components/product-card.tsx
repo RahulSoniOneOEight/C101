@@ -38,7 +38,7 @@ export function ProductCard({ product }: { product: ComposedProduct }) {
       <article className="product-card">
         <Link className="product-card-main" href={href}>
           <div className="product-media">
-            <ProductImage src={product.thumbnail} alt={product.title} />
+            <ProductImage src={product.thumbnail} alt={product.title} optimized />
             {discount > 0 ? <span className="deal-badge">{discount}% off</span> : null}
             {offer?.stock_badge === "low_stock" ? (
               <span className="stock-flag">Low stock</span>

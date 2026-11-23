@@ -2,6 +2,9 @@ import Link from "next/link";
 import {
   getStorefrontPresentation,
   listAllProducts,
+  listCategories,
+  listCategoryProducts,
+  type CatalogueCategory,
   type ComposedProduct,
   type StorefrontCategory,
 } from "@/lib/experience-api";
@@ -85,19 +88,40 @@ export default async function SearchPage({
   }>;
 }) {
   const params = await searchParams;
-  const { q = "", cat, sort, mode } = params;  const activeFilters: CatalogueFilterState = {
+  const { q = "", cat, sort, mode } = params;
+  const activeFilters: CatalogueFilterState = {
     brands: parseList(params.brand),
     prices: parseList(params.price),
     discounts: parseList(params.discount),
     flags: parseList(params.flag),
   };
   const locale = await getStorefrontLocale();
+
+  // Guided search maps a household task to the closest stocked aisle. It is deterministic and
+  // never claims to be a generative answer; the banner says exactly what was matched.
+  const guided = mode === "guided" || mode === "ai" ? resolveGuidedPrompt(q) : null;
+  const requestedCat = cat ?? guided?.categorySlug;
+
+  // Resolve the URL slug against the full category tree, so subcategories work too.
+  let catalogueCategory: CatalogueCategory | null = null;
+  if (requestedCat) {
+    try {
+      const categories = await listCategories();
+      catalogueCategory =
+        categories.find((candidate) => candidate.handle === requestedCat) ?? null;
+    } catch {
+      catalogueCategory = null;
+    }
+  }
+
   let products: ComposedProduct[] = [];
   let cmsCategories: StorefrontCategory[] = [];
   let loadError = "";
 
   const [productsResult, presentationResult] = await Promise.allSettled([
-    listAllProducts(),
+    catalogueCategory
+      ? listCategoryProducts(catalogueCategory.id)
+      : listAllProducts(),
     getStorefrontPresentation("b2c", locale),
   ]);
   if (productsResult.status === "fulfilled") products = productsResult.value;
@@ -106,19 +130,21 @@ export default async function SearchPage({
   }
   if (productsResult.status === "rejected") loadError = (productsResult.reason as Error).message;
 
-  // Guided search maps a household task to the closest stocked aisle. It is deterministic and
-  // never claims to be a generative answer; the banner says exactly what was matched.
-  const guided = mode === "guided" || mode === "ai" ? resolveGuidedPrompt(q) : null;
-  const requestedCat = cat ?? guided?.categorySlug;
   const cmsCategory = cmsCategories.find((candidate) => candidate.slug === requestedCat);
-  const legacyCategory = cmsCategory ? undefined : categoryBySlug(requestedCat);
-  const categoryLabel = cmsCategory?.label ?? legacyCategory?.name;
-  const categorySlug = cmsCategory?.slug ?? legacyCategory?.slug;
+  const legacyCategory =
+    cmsCategory || catalogueCategory ? undefined : categoryBySlug(requestedCat);
+  const categoryLabel =
+    cmsCategory?.label ?? legacyCategory?.name ?? catalogueCategory?.name;
+  const categorySlug =
+    cmsCategory?.slug ?? legacyCategory?.slug ?? catalogueCategory?.handle;
   const effectiveQuery = guided?.query ?? q;
   const displayQuery = guided ? "" : q;
 
   let scope = products;
-  if (cmsCategory) {
+  if (catalogueCategory) {
+    // The API already returned only this category.
+    scope = products;
+  } else if (cmsCategory) {
     scope = productsInStorefrontCategory(products, cmsCategory);
   } else if (legacyCategory) {
     scope = products.filter((product) => searchProducts([product], "", legacyCategory).length > 0);
