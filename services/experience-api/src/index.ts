@@ -8656,7 +8656,10 @@ async function handle(req: Request, url: URL, cid: string): Promise<Response> {
     // the reference; this resolves it here so the storefront keeps one composed-product path, with the
     // same price and offer composition it already uses.
     const collectionId = (url.searchParams.get("collection_id") ?? "").trim();
-    const categoryId = (url.searchParams.get("category_id") ?? "").trim();
+    const categoryIds = url.searchParams
+      .getAll("category_id")
+      .map((value) => value.trim())
+      .filter(Boolean);
     const catalogueImport = (url.searchParams.get("catalogue_import") ?? "").trim();
     const authorization = await optionalAuthorization(req);
     const regionId = regionFor(authorization);
@@ -8681,7 +8684,7 @@ async function handle(req: Request, url: URL, cid: string): Promise<Response> {
             CATALOGUE_SCAN_PAGE_SIZE,
             start,
             channelId,
-            categoryId || undefined,
+            categoryIds.length > 0 ? categoryIds : undefined,
           );
           candidates.push(...page);
           if (page.length < CATALOGUE_SCAN_PAGE_SIZE) break;

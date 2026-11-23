@@ -213,14 +213,16 @@ export class MedusaStoreClient {
     limit = 50,
     offset = 0,
     salesChannelId?: string,
-    categoryId?: string,
+    categoryIds?: string[],
   ): Promise<StoreProduct[]> {
     const params = new URLSearchParams({
       limit: String(limit),
       offset: String(offset),
       fields: PRODUCT_FIELDS,
     });
-    if (categoryId) params.append("category_id[]", categoryId);
+    for (const categoryId of categoryIds ?? []) {
+      if (categoryId) params.append("category_id[]", categoryId);
+    }
     const data = await this.getJson<{ products: StoreProduct[] }>(
       `/store/products?${params.toString()}`,
       salesChannelId,

@@ -773,15 +773,20 @@ export async function listCategories(): Promise<CatalogueCategory[]> {
   return data.categories ?? [];
 }
 
-/** Products in one category only, paged at the API ceiling. */
+/** Products in one category (or a parent and its children), paged at the API ceiling. */
 export async function listCategoryProducts(
-  categoryId: string,
+  categoryIds: string[],
 ): Promise<ComposedProduct[]> {
   const pageSize = 250;
   const seen = new Map<string, ComposedProduct>();
   for (let offset = 0; offset < 5000; offset += pageSize) {
+    const params = new URLSearchParams({
+      limit: String(pageSize),
+      offset: String(offset),
+    });
+    for (const id of categoryIds) params.append("category_id", id);
     const data = await call<{ products: ComposedProduct[] }>(
-      `/v1/products?limit=${pageSize}&offset=${offset}&category_id=${encodeURIComponent(categoryId)}`,
+      `/v1/products?${params.toString()}`,
       { revalidate: 60, tags: ["catalogue"] },
     );
     const batch = data.products ?? [];

@@ -104,11 +104,21 @@ export default async function SearchPage({
 
   // Resolve the URL slug against the full category tree, so subcategories work too.
   let catalogueCategory: CatalogueCategory | null = null;
+  let categoryFilterIds: string[] = [];
   if (requestedCat) {
     try {
       const categories = await listCategories();
       catalogueCategory =
         categories.find((candidate) => candidate.handle === requestedCat) ?? null;
+      if (catalogueCategory) {
+        // A parent page includes its children, matching the rollup counts.
+        categoryFilterIds = [
+          catalogueCategory.id,
+          ...categories
+            .filter((candidate) => candidate.parent_id === catalogueCategory?.id)
+            .map((candidate) => candidate.id),
+        ];
+      }
     } catch {
       catalogueCategory = null;
     }
@@ -119,8 +129,8 @@ export default async function SearchPage({
   let loadError = "";
 
   const [productsResult, presentationResult] = await Promise.allSettled([
-    catalogueCategory
-      ? listCategoryProducts(catalogueCategory.id)
+    categoryFilterIds.length > 0
+      ? listCategoryProducts(categoryFilterIds)
       : listAllProducts(),
     getStorefrontPresentation("b2c", locale),
   ]);
