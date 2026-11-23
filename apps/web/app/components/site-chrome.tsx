@@ -60,7 +60,9 @@ export function SiteHeader({
         <span aria-hidden="true">·</span>
         <span>GST invoices for business buyers</span>
         <span aria-hidden="true">·</span>
-        <span className="staging-label">Staging preview</span>
+        {process.env.NEXT_PUBLIC_STAGING_BADGES === "true" && (
+          <span className="staging-label">Staging preview</span>
+        )}
       </div>
       <header className="site-header">
         <div className="header-inner">
@@ -185,9 +187,13 @@ export function SiteFooter() {
           <h4>BazarBee</h4>
           <Link href="/trade">BazarBee Trade</Link>
           <Link href="/search">Search</Link>
-          <span>Staging preview</span>
-          <span>Synthetic data</span>
-          <span>No production effect</span>
+          {process.env.NEXT_PUBLIC_STAGING_BADGES === "true" && (
+            <>
+              <span>Staging preview</span>
+              <span>Synthetic data</span>
+              <span>No production effect</span>
+            </>
+          )}
         </div>
         <div className="footer-col footer-policies">
           <h4>Policies</h4>
@@ -195,6 +201,7 @@ export function SiteFooter() {
           <Link href="/refunds">Refunds &amp; cancellations</Link>
           <Link href="/shipping">Shipping &amp; delivery</Link>
           <Link href="/privacy">Privacy</Link>
+          <Link href="/delete-account">Delete account</Link>
           <Link href="/contact">Contact &amp; grievance</Link>
           <Link href="/about">About us</Link>
           <Link className="footer-all-policies" href="/policies">

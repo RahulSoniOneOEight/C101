@@ -122,9 +122,10 @@ We delete or anonymise data when it is no longer needed for these purposes.
 
 You can ask us to delete your BazarBee account at any time:
 
+- use the dedicated page at **gobazarbee.com/delete-account**;
 - email **support@gobazarbee.com** from your registered email address with the subject
   **"Delete my account"**; or
-- use the contact details in section 12.
+- use the contact details in section 13.
 
 We verify the request, then delete or anonymise your account profile, saved addresses,
 notification tokens and marketing preferences within **30 days**. We may keep order,
