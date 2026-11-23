@@ -67,6 +67,7 @@ class OnboardingScreen extends ConsumerWidget {
           WelcomeBanner(
             banner: banner,
             aspectRatio: 1.9,
+            borderRadius: 24,
             fallback: const BrandedBanner(showWordmark: true),
           ),
           const SizedBox(height: AgencySpacing.md),
@@ -202,6 +203,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
           WelcomeBanner(
             banner: banner,
             aspectRatio: 1.9,
+            borderRadius: 24,
             fallback: const BrandedBanner(
               subtitle: 'Lighting · Décor · Paint · Tools',
             ),

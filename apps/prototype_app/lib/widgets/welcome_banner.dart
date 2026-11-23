@@ -11,6 +11,7 @@ class WelcomeBanner extends StatelessWidget {
     this.banner,
     this.fallback,
     this.aspectRatio,
+    this.borderRadius = AgencyRadius.lg,
     super.key,
   });
 
@@ -20,6 +21,10 @@ class WelcomeBanner extends StatelessWidget {
   /// Fixed creative ratio. Auth uses a taller card ratio (~1.9); other
   /// surfaces keep the wide 16:7 / mobile 16:9 defaults.
   final double? aspectRatio;
+
+  /// Corner radius applied to the CMS creative. The built-in banner owns its
+  /// own radius, so pass the same value on both paths for a consistent card.
+  final double borderRadius;
 
   String? _url(bool wide) {
     final value = banner;
@@ -46,7 +51,7 @@ class WelcomeBanner extends StatelessWidget {
         }
         // Spacing belongs to the caller: auth cards add their own gap.
         return ClipRRect(
-          borderRadius: BorderRadius.circular(AgencyRadius.lg),
+          borderRadius: BorderRadius.circular(borderRadius),
           child: AspectRatio(
             aspectRatio: aspectRatio ?? (wide ? 16 / 7 : 16 / 9),
             child: Image.network(
