@@ -1895,7 +1895,7 @@ function composeCartView(cart: StoreCart) {
   // non-automatic. The cart view carries the store-applied marker from cart metadata, which is
   // what lets the app offer an honest remove action.
   const autoCode = automaticOfferCode(cart);
-  const promotions = (cart.promotions ?? []).map((promotion) => ({
+  const promotions = cartPromotions(cart).map((promotion) => ({
     code: promotion.code,
     label: promotionLabel(promotion.code),
     is_automatic:
@@ -1949,12 +1949,27 @@ function automaticOfferCode(cart: StoreCart): string | null {
   return typeof value === "string" && value ? value : null;
 }
 
+type CartPromotion = NonNullable<StoreCart["promotions"]>[number];
+
+/**
+ * Applied promotions, dropping entries Medusa can no longer resolve.
+ *
+ * Deleting a promotion leaves its id on open carts; the store API then returns
+ * `promotions: [null]`. Mapping that crashed the cart view with a 502, so every
+ * reader filters the holes first.
+ */
+function cartPromotions(cart: StoreCart): CartPromotion[] {
+  return (cart.promotions ?? []).filter(
+    (promotion): promotion is CartPromotion => Boolean(promotion),
+  );
+}
+
 function appliedPromotionCodes(cart: StoreCart): string[] {
-  return [...new Set((cart.promotions ?? []).map((promotion) => promotion.code))];
+  return [...new Set(cartPromotions(cart).map((promotion) => promotion.code))];
 }
 
 function hasPromotionCode(cart: StoreCart, code: string): boolean {
-  return (cart.promotions ?? []).some(
+  return cartPromotions(cart).some(
     (promotion) => promotion.code.toLowerCase() === code.toLowerCase(),
   );
 }
@@ -1981,7 +1996,7 @@ function offerMetadata(
  */
 async function applyAutomaticOffer(cartId: string, cart: StoreCart): Promise<StoreCart> {
   if ((cart.items ?? []).length === 0) return cart;
-  if ((cart.promotions ?? []).length > 0) return cart;
+  if (cartPromotions(cart).length > 0) return cart;
   if (cart.metadata?.[AUTOMATIC_OFFER_OPT_OUT_KEY] === true) return cart;
   try {
     const applied = await medusa.addPromotion(cartId, AUTOMATIC_OFFER_CODE);
@@ -7122,7 +7137,19 @@ async function handle(req: Request, url: URL, cid: string): Promise<Response> {
     const authenticated = await authorizeCheckoutOwner(req, cartId);
     if ("response" in authenticated) return authenticated.response;
     try {
-      const cart = await medusa.getCart(cartId);
+      let cart = await medusa.getCart(cartId);
+      // Deleting a promotion leaves a null entry on carts that applied it, and
+      // Medusa keeps the old discount until the cart is recalculated. Repair on
+      // read so a phantom discount is never shown or checked out.
+      if ((cart.promotions ?? []).some((promotion) => !promotion)) {
+        try {
+          cart = await medusa.updateCartMetadata(cartId, {
+            ...(cart.metadata ?? {}),
+          });
+        } catch {
+          // Keep the readable cart even if the repair cannot run.
+        }
+      }
       return json({
         ...composeCartView(cart),
         environment: config.environment,
