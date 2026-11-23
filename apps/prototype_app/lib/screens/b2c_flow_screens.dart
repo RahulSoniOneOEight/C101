@@ -17,7 +17,6 @@ import '../providers/account_providers.dart';
 import '../providers/pilot_providers.dart';
 import '../widgets/status_views.dart';
 import '../widgets/auth_creatives.dart';
-import '../widgets/welcome_banner.dart';
 import '../widgets/conversation_bell.dart';
 import '../widgets/order_progress_timeline.dart';
 import 'return_flow_screens.dart';
@@ -54,28 +53,21 @@ class OnboardingScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final colors = _c(context);
-    final banner = ref.watch(b2cWelcomeBannerProvider);
-    final title = banner?.title.trim().isNotEmpty == true
-        ? banner!.title
-        : 'Everything you need, delivered';
-    final subtitle = banner?.body?.trim().isNotEmpty == true
-        ? banner!.body!
-        : 'Lighting, décor, paint, tools and more';
     return AuthScaffold(
       headline: 'Better prices for\nhome & business',
       subtitle: 'Retail deals · Trade pricing · GST invoices',
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
-          WelcomeBanner(
-            banner: banner,
-            fallback: const BrandedBanner(showWordmark: true),
-          ),
+          // The auth mocks use the built-in brand creative. The CMS
+          // `welcome.banner` is a tall logo image for other surfaces and would
+          // replace this artwork (and duplicate the logo pill on sign-in).
+          const BrandedBanner(showWordmark: true),
           const SizedBox(height: AgencySpacing.md),
           Text(
-            title,
+            'Everything you need, delivered',
             style: TextStyle(
-              fontSize: 24,
+              fontSize: 22,
               height: 1.2,
               fontWeight: FontWeight.w800,
               color: colors.contentPrimary,
@@ -83,7 +75,7 @@ class OnboardingScreen extends ConsumerWidget {
           ),
           const SizedBox(height: AgencySpacing.xs),
           Text(
-            subtitle,
+            'Lighting, décor, paint, tools and more',
             style: TextStyle(
               fontSize: 14,
               height: 1.4,
@@ -192,27 +184,29 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   @override
   Widget build(BuildContext context) {
     final colors = _c(context);
-    final banner = _isB2B
-        ? ref.watch(b2bWelcomeBannerProvider).value
-        : ref.watch(b2cWelcomeBannerProvider);
     return AuthScaffold(
       headline: 'Sign in with just\nyour email',
       subtitle: 'No passwords. Shop as a consumer or business',
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
-          WelcomeBanner(
-            banner: banner,
-            fallback: const BrandedBanner(
-              subtitle: 'Lighting · Décor · Paint · Tools',
-            ),
+          const BrandedBanner(
+            subtitle: 'Lighting · Décor · Paint · Tools',
           ),
+          const SizedBox(height: AgencySpacing.md),
           Center(
             child: Container(
               padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
               decoration: BoxDecoration(
                 color: Colors.white,
                 borderRadius: BorderRadius.circular(AgencyRadius.md),
+                boxShadow: <BoxShadow>[
+                  BoxShadow(
+                    color: const Color(0xFF1C2260).withValues(alpha: 0.08),
+                    blurRadius: 12,
+                    offset: const Offset(0, 4),
+                  ),
+                ],
               ),
               child: Image.asset(
                 'assets/branding/bazarbee-logo-light.png',
@@ -221,7 +215,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
               ),
             ),
           ),
-          const SizedBox(height: AgencySpacing.xl),
+          const SizedBox(height: AgencySpacing.lg),
           SegmentedButton<bool>(
             segments: const <ButtonSegment<bool>>[
               ButtonSegment(value: false, label: Text('Consumer D2C')),

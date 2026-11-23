@@ -26,8 +26,9 @@ class AuthScaffold extends StatelessWidget {
     return Scaffold(
       backgroundColor: _pageNavy,
       body: Stack(
+        fit: StackFit.expand,
         children: <Widget>[
-          const Positioned.fill(child: HexagonBackdrop()),
+          const HexagonBackdrop(radius: 28),
           SafeArea(
             child: SingleChildScrollView(
               padding: const EdgeInsets.symmetric(
@@ -68,11 +69,21 @@ class AuthScaffold extends StatelessWidget {
                         decoration: BoxDecoration(
                           color: Colors.white,
                           borderRadius: BorderRadius.circular(28),
+                          border: Border.all(
+                            color: const Color(0xFFC9CEF5),
+                            width: 1.5,
+                          ),
                           boxShadow: <BoxShadow>[
                             BoxShadow(
                               color: Colors.black.withValues(alpha: 0.18),
                               blurRadius: 30,
                               offset: const Offset(0, 14),
+                            ),
+                            BoxShadow(
+                              color: const Color(0xFF5B6EE1)
+                                  .withValues(alpha: 0.22),
+                              blurRadius: 22,
+                              spreadRadius: 2,
                             ),
                           ],
                         ),
@@ -110,13 +121,13 @@ class BrandedBanner extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return ClipRRect(
-      borderRadius: BorderRadius.circular(20),
+      borderRadius: BorderRadius.circular(24),
       child: AspectRatio(
-        aspectRatio: showWordmark ? 1.85 : 2.15,
+        aspectRatio: showWordmark ? 1.85 : 1.9,
         child: Stack(
           fit: StackFit.expand,
           children: <Widget>[
-            const HexagonBackdrop(radius: 17, showAccents: true),
+            const HexagonBackdrop(radius: 22, showAccents: true),
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 24),
               child: Center(

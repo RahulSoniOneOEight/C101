@@ -49,6 +49,17 @@ void main() {
         ),
       ),
     );
+    // Decode the brand images so the golden shows the real card, not a gap.
+    await tester.runAsync(() async {
+      final context = tester.element(find.byType(MaterialApp));
+      for (final asset in const <String>[
+        'assets/branding/bazarbee-app-icon.png',
+        'assets/branding/bazarbee-logo-light.png',
+      ]) {
+        await precacheImage(AssetImage(asset), context);
+      }
+    });
+    await tester.pump(const Duration(milliseconds: 400));
     await tester.pump(const Duration(milliseconds: 400));
   }
 
