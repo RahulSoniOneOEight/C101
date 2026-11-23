@@ -42,7 +42,8 @@ export const metadata = {
 };
 
 function sorted(products: ComposedProduct[], sort: string | undefined): ComposedProduct[] {
-  const copy = [...products];
+  // Deterministic base order so pagination slices are stable across requests.
+  const copy = [...products].sort((a, b) => a.id.localeCompare(b.id));
   if (sort === "price-asc") {
     copy.sort((a, b) => (a.best_price?.unit_amount_minor ?? Infinity) - (b.best_price?.unit_amount_minor ?? Infinity));
   } else if (sort === "price-desc") {
