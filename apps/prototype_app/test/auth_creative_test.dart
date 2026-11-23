@@ -1,0 +1,92 @@
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:prototype_app/screens/b2c_flow_screens.dart';
+import 'package:prototype_app/widgets/auth_creatives.dart';
+
+const String _fontDir =
+    'C:/Users/LENOVO/Documents/flutter_windows_3.47.4-stable/flutter/bin/cache/artifacts/material_fonts';
+
+Future<void> _loadFont(String family, List<String> files) async {
+  final loader = FontLoader(family);
+  var loaded = false;
+  for (final file in files) {
+    final path = '$_fontDir/$file';
+    if (!File(path).existsSync()) continue;
+    final bytes = File(path).readAsBytesSync();
+    loader.addFont(
+      Future<ByteData>.value(ByteData.view(bytes.buffer)),
+    );
+    loaded = true;
+  }
+  if (loaded) await loader.load();
+}
+
+void main() {
+  setUpAll(() async {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    await _loadFont('Roboto', <String>[
+      'roboto-regular.ttf',
+      'roboto-medium.ttf',
+      'roboto-bold.ttf',
+      'roboto-black.ttf',
+    ]);
+    await _loadFont('MaterialIcons', <String>['materialicons-regular.otf']);
+  });
+
+  Future<void> pumpScreen(WidgetTester tester, Widget screen) async {
+    await tester.binding.setSurfaceSize(const Size(430, 932));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(
+      ProviderScope(
+        child: MaterialApp(
+          debugShowCheckedModeBanner: false,
+          theme: ThemeData(fontFamily: 'Roboto', useMaterial3: true),
+          home: screen,
+        ),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 400));
+  }
+
+  testWidgets('onboarding creative', (tester) async {
+    await pumpScreen(tester, const OnboardingScreen());
+    await expectLater(
+      find.byType(MaterialApp),
+      matchesGoldenFile('goldens/onboarding.png'),
+    );
+  });
+
+  testWidgets('sign-in creative', (tester) async {
+    await pumpScreen(tester, const LoginScreen());
+    await expectLater(
+      find.byType(MaterialApp),
+      matchesGoldenFile('goldens/login.png'),
+    );
+  });
+
+  testWidgets('branded banner renders without CMS content', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(400, 240));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: Scaffold(
+          body: Padding(
+            padding: EdgeInsets.all(16),
+            child: BrandedBanner(
+              titleTop: 'One app for',
+              titleAccent: 'home & trade',
+              subtitle: 'Lighting · Décor · Paint · Tools',
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(find.text('One app for'), findsOneWidget);
+    expect(find.text('home & trade'), findsOneWidget);
+  });
+}

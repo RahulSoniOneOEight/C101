@@ -1,8 +1,10 @@
 import 'package:agency_flutter_ui/agency_flutter_ui.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../data/experience_api.dart';
 import '../domain/models.dart';
 import '../domain/order_models.dart';
 import '../domain/storefront_ux.dart';
@@ -14,6 +16,7 @@ import '../providers/orders_providers.dart';
 import '../providers/account_providers.dart';
 import '../providers/pilot_providers.dart';
 import '../widgets/status_views.dart';
+import '../widgets/auth_creatives.dart';
 import '../widgets/welcome_banner.dart';
 import '../widgets/conversation_bell.dart';
 import '../widgets/order_progress_timeline.dart';
@@ -52,116 +55,57 @@ class OnboardingScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final colors = _c(context);
     final banner = ref.watch(b2cWelcomeBannerProvider);
-    final title =
-        banner?.title.trim().isNotEmpty == true ? banner!.title : 'Everything you need, delivered to your site.';
+    final title = banner?.title.trim().isNotEmpty == true
+        ? banner!.title
+        : 'Everything you need, delivered';
     final subtitle = banner?.body?.trim().isNotEmpty == true
         ? banner!.body!
-        : 'Shop for your home or business—from everyday essentials to bulk building supplies.';
-    return Scaffold(
-      body: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.all(AgencySpacing.xl),
-          child: Column(
-            children: <Widget>[
-              Expanded(
-                child: SingleChildScrollView(
-                  child: Column(
-                    children: <Widget>[
-                      const SizedBox(height: AgencySpacing.lg),
-                      if (banner != null) WelcomeBanner(banner: banner),
-                      if (banner?.hasCreative != true)
-                        Image.asset(
-                          'assets/branding/bazarbee-app-icon.png',
-                          height: 72,
-                          width: 72,
-                          fit: BoxFit.contain,
-                        ),
-                      const SizedBox(height: AgencySpacing.lg),
-                      Text(title,
-                          textAlign: TextAlign.center,
-                          style: TextStyle(
-                              fontSize: 24,
-                              height: 1.25,
-                              fontWeight: FontWeight.w700,
-                              color: colors.contentPrimary)),
-                      const SizedBox(height: AgencySpacing.sm),
-                      Text(
-                          subtitle,
-                          textAlign: TextAlign.center,
-                          style: TextStyle(
-                              fontSize: 14,
-                              height: 1.4,
-                              color: colors.contentSecondary)),
-                      const SizedBox(height: AgencySpacing.lg),
-                      for (final b in _benefits)
-                        _Benefit(icon: b.$1, title: b.$2, subtitle: b.$3),
-                    ],
-                  ),
-                ),
-              ),
-              const SizedBox(height: AgencySpacing.md),
-              SizedBox(
-                width: double.infinity,
-                child: FilledButton(
-                  onPressed: () => context.go('/login'),
-                  style: FilledButton.styleFrom(
-                    backgroundColor: colors.actionPrimary,
-                    minimumSize: const Size.fromHeight(52),
-                  ),
-                  child: const Text('Get Started'),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// A single onboarding value proposition: icon + title + supporting line.
-class _Benefit extends StatelessWidget {
-  const _Benefit(
-      {required this.icon, required this.title, required this.subtitle});
-
-  final IconData icon;
-  final String title;
-  final String subtitle;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = _c(context);
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: AgencySpacing.sm),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        : 'Lighting, décor, paint, tools and more';
+    return AuthScaffold(
+      headline: 'Better prices for\nhome & business',
+      subtitle: 'Retail deals · Trade pricing · GST invoices',
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
-          Container(
-            width: 40,
-            height: 40,
-            decoration: BoxDecoration(
-              color: colors.surfaceInteractive,
-              borderRadius: BorderRadius.circular(AgencyRadius.md),
-            ),
-            child: Icon(icon, size: 20, color: colors.actionPrimary),
+          WelcomeBanner(
+            banner: banner,
+            fallback: const BrandedBanner(showWordmark: true),
           ),
-          const SizedBox(width: AgencySpacing.md),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: <Widget>[
-                Text(title,
-                    style: TextStyle(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w600,
-                        color: colors.contentPrimary)),
-                const SizedBox(height: 2),
-                Text(subtitle,
-                    style: TextStyle(
-                        fontSize: 12,
-                        height: 1.35,
-                        color: colors.contentSecondary)),
-              ],
+          const SizedBox(height: AgencySpacing.md),
+          Text(
+            title,
+            style: TextStyle(
+              fontSize: 24,
+              height: 1.2,
+              fontWeight: FontWeight.w800,
+              color: colors.contentPrimary,
+            ),
+          ),
+          const SizedBox(height: AgencySpacing.xs),
+          Text(
+            subtitle,
+            style: TextStyle(
+              fontSize: 14,
+              height: 1.4,
+              color: colors.contentSecondary,
+            ),
+          ),
+          const SizedBox(height: AgencySpacing.md),
+          for (final b in _benefits)
+            AuthBenefit(icon: b.$1, title: b.$2, subtitle: b.$3),
+          const SizedBox(height: AgencySpacing.lg),
+          SizedBox(
+            width: double.infinity,
+            child: FilledButton(
+              onPressed: () => context.go('/login'),
+              style: FilledButton.styleFrom(
+                backgroundColor: colors.actionPrimary,
+                minimumSize: const Size.fromHeight(52),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(26),
+                ),
+              ),
+              child: const Text('Get Started'),
             ),
           ),
         ],
@@ -201,6 +145,33 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     return text.toLowerCase();
   }
 
+  Future<void> _requestMagicLink() async {
+    final identifier = _identifier();
+    setState(() => _busy = true);
+    try {
+      final base = kIsWeb ? Uri.base.origin : 'https://app.gobazarbee.com';
+      await ref
+          .read(experienceApiProvider)
+          .requestMagicLink(identifier, redirectBase: base);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+                'Check your email for a one-time sign-in link. It opens the app.'),
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Could not send the link: $e')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   Future<void> _requestOtp() async {
     final identifier = _identifier();
     setState(() => _busy = true);
@@ -224,102 +195,106 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     final banner = _isB2B
         ? ref.watch(b2bWelcomeBannerProvider).value
         : ref.watch(b2cWelcomeBannerProvider);
-    return Scaffold(
-      body: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.all(AgencySpacing.xl),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: <Widget>[
-              const SizedBox(height: AgencySpacing.lg),
-              if (banner != null) WelcomeBanner(banner: banner),
-              Center(
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                      horizontal: 18, vertical: 10),
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.circular(AgencyRadius.md),
-                  ),
-                  child: Image.asset(
-                    'assets/branding/bazarbee-logo-light.png',
-                    height: 42,
-                    fit: BoxFit.contain,
-                  ),
-                ),
-              ),
-              const SizedBox(height: AgencySpacing.xl),
-              SegmentedButton<bool>(
-                segments: const <ButtonSegment<bool>>[
-                  ButtonSegment(value: false, label: Text('Consumer D2C')),
-                  ButtonSegment(value: true, label: Text('B2B Trade')),
-                ],
-                selected: <bool>{_isB2B},
-                onSelectionChanged: (s) => setState(() => _isB2B = s.first),
-              ),
-              const SizedBox(height: AgencySpacing.lg),
-              Text(_isB2B ? 'B2B Trade Portal Sign-In' : 'Welcome back',
-                  style: TextStyle(
-                      fontSize: 20,
-                      fontWeight: FontWeight.w600,
-                      color: colors.contentPrimary)),
-              if (_isB2B) ...<Widget>[
-                const SizedBox(height: AgencySpacing.sm),
-                Text('Enter your business email to access wholesale pricing.',
-                    style: TextStyle(
-                        fontSize: 13, color: colors.contentSecondary)),
-              ],
-              const SizedBox(height: AgencySpacing.lg),
-              TextField(
-                controller: _identifierController,
-                decoration: InputDecoration(
-                  hintText: 'Email address',
-                  filled: true,
-                  fillColor: colors.surfaceInteractive,
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(AgencyRadius.md),
-                    borderSide: BorderSide(color: colors.borderDefault),
-                  ),
-                  enabledBorder: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(AgencyRadius.md),
-                    borderSide: BorderSide(color: colors.borderDefault),
-                  ),
-                  focusedBorder: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(AgencyRadius.md),
-                    borderSide: BorderSide(color: colors.actionPrimary),
-                  ),
-                ),
-                keyboardType: TextInputType.emailAddress,
-              ),
-              const SizedBox(height: AgencySpacing.lg),
-              SizedBox(
-                width: double.infinity,
-                child: FilledButton(
-                  onPressed: _busy ? null : _requestOtp,
-                  style: FilledButton.styleFrom(
-                    backgroundColor: colors.actionPrimary,
-                    minimumSize: const Size.fromHeight(48),
-                  ),
-                  child: Text(_busy ? 'Sending…' : 'Email me a code'),
-                ),
-              ),
-              if (_isB2B) ...<Widget>[
-                const SizedBox(height: AgencySpacing.md),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: <Widget>[
-                    Icon(Icons.lock_outline, size: 14, color: colors.trust),
-                    const SizedBox(width: AgencySpacing.xs),
-                    Text(
-                        'No lengthy forms or extra details collected during login.',
-                        style: TextStyle(
-                            fontSize: 11, color: colors.contentSecondary)),
-                  ],
-                ),
-              ],
-            ],
+    return AuthScaffold(
+      headline: 'Sign in with just\nyour email',
+      subtitle: 'No passwords. Shop as a consumer or business',
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          WelcomeBanner(
+            banner: banner,
+            fallback: const BrandedBanner(
+              subtitle: 'Lighting · Décor · Paint · Tools',
+            ),
           ),
-        ),
+          Center(
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(AgencyRadius.md),
+              ),
+              child: Image.asset(
+                'assets/branding/bazarbee-logo-light.png',
+                height: 42,
+                fit: BoxFit.contain,
+              ),
+            ),
+          ),
+          const SizedBox(height: AgencySpacing.xl),
+          SegmentedButton<bool>(
+            segments: const <ButtonSegment<bool>>[
+              ButtonSegment(value: false, label: Text('Consumer D2C')),
+              ButtonSegment(value: true, label: Text('B2B Trade')),
+            ],
+            selected: <bool>{_isB2B},
+            onSelectionChanged: (s) => setState(() => _isB2B = s.first),
+          ),
+          const SizedBox(height: AgencySpacing.lg),
+          Text(_isB2B ? 'B2B Trade Portal Sign-In' : 'Welcome back',
+              style: TextStyle(
+                  fontSize: 20,
+                  fontWeight: FontWeight.w600,
+                  color: colors.contentPrimary)),
+          if (_isB2B) ...<Widget>[
+            const SizedBox(height: AgencySpacing.sm),
+            Text('Enter your business email to access wholesale pricing.',
+                style: TextStyle(fontSize: 13, color: colors.contentSecondary)),
+          ],
+          const SizedBox(height: AgencySpacing.lg),
+          TextField(
+            controller: _identifierController,
+            decoration: InputDecoration(
+              hintText: 'Email address',
+              filled: true,
+              fillColor: colors.surfaceInteractive,
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(AgencyRadius.md),
+                borderSide: BorderSide(color: colors.borderDefault),
+              ),
+              enabledBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(AgencyRadius.md),
+                borderSide: BorderSide(color: colors.borderDefault),
+              ),
+              focusedBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(AgencyRadius.md),
+                borderSide: BorderSide(color: colors.actionPrimary),
+              ),
+            ),
+            keyboardType: TextInputType.emailAddress,
+          ),
+          const SizedBox(height: AgencySpacing.lg),
+          SizedBox(
+            width: double.infinity,
+            child: FilledButton(
+              onPressed: _busy ? null : _requestOtp,
+              style: FilledButton.styleFrom(
+                backgroundColor: colors.actionPrimary,
+                minimumSize: const Size.fromHeight(48),
+              ),
+              child: Text(_busy ? 'Sending…' : 'Email me a code'),
+            ),
+          ),
+          const SizedBox(height: AgencySpacing.sm),
+          TextButton(
+            onPressed: _busy ? null : _requestMagicLink,
+            child: const Text('Email me a sign-in link instead'),
+          ),
+          if (_isB2B) ...<Widget>[
+            const SizedBox(height: AgencySpacing.md),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: <Widget>[
+                Icon(Icons.lock_outline, size: 14, color: colors.trust),
+                const SizedBox(width: AgencySpacing.xs),
+                Text(
+                    'No lengthy forms or extra details collected during login.',
+                    style: TextStyle(
+                        fontSize: 11, color: colors.contentSecondary)),
+              ],
+            ),
+          ],
+        ],
       ),
     );
   }
@@ -626,7 +601,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
             const SizedBox(width: AgencySpacing.sm),
             Expanded(
               child: Text(
-                'Staging demo · Uses reviewed local rules, not external AI. Confirm product suitability before buying.',
+                'Demo mode - uses reviewed local rules, not external AI. Confirm product suitability before buying.',
                 style: TextStyle(
                     fontSize: 10, height: 1.35, color: colors.contentSecondary),
               ),
@@ -1205,7 +1180,7 @@ class TrackPackageScreen extends ConsumerWidget {
       title: const Text('WhatsApp order updates',
           style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
       subtitle: const Text(
-        'Staging preference only · no WhatsApp message will be sent',
+        'Not connected yet - no WhatsApp message will be sent',
         style: TextStyle(fontSize: 10),
       ),
     );
