@@ -9,8 +9,10 @@ const nextConfig = {
   // Emit a self-contained server bundle so the hosted image only needs node + .next/standalone.
   output: "standalone",
   images: {
-    // Catalogue photos are served from the R2 media host; legacy rows still use
-    // Pexels and the seeded GitHub assets. next/image resizes and caches them.
+    // The web container sits on the private network only (no internet egress),
+    // so the server-side optimizer cannot fetch remote images. Serve the
+    // originals directly — R2 already stores 1200px versions behind Cloudflare.
+    unoptimized: true,
     remotePatterns: [
       { protocol: "https", hostname: "media.gobazarbee.com" },
       { protocol: "https", hostname: "images.pexels.com" },
