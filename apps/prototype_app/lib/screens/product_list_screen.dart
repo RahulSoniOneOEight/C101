@@ -330,10 +330,7 @@ class _ProductListScreenState extends ConsumerState<ProductListScreen> {
                       isWishlisted: _isWishlisted,
                     ),
                   ),
-                Padding(
-                  padding: const EdgeInsets.all(_gutter),
-                  child: _catalogSection(filtered),
-                ),
+                _catalogSection(filtered),
               ],
             ),
           ),
@@ -454,6 +451,12 @@ class _ProductListScreenState extends ConsumerState<ProductListScreen> {
     return MerchandisingUnitCard(
       title: 'Browse Categories',
       onSeeAll: () => context.push('/browse'),
+      // One gutter only: the old outer 12dp pad plus the card's 16dp margin
+      // and 16dp padding nested three insets. The card now starts on the page
+      // gutter and its tiles/rail run edge to edge inside it.
+      margin: const EdgeInsets.fromLTRB(_gutter, 8, _gutter, 8),
+      padding: EdgeInsets.zero,
+      decoration: const BoxDecoration(),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[

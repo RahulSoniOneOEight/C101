@@ -764,6 +764,10 @@ class MerchandisingUnitCard extends StatelessWidget {
     this.tag,
     this.seeAllLabel = 'See All',
     this.onSeeAll,
+    this.margin = const EdgeInsets.symmetric(
+        horizontal: AgencySpacing.md, vertical: AgencySpacing.sm),
+    this.padding = const EdgeInsets.all(AgencySpacing.md),
+    this.decoration,
     super.key,
   });
 
@@ -773,18 +777,28 @@ class MerchandisingUnitCard extends StatelessWidget {
   final String seeAllLabel;
   final VoidCallback? onSeeAll;
 
+  /// Outer spacing. The home catalogue section overrides this to line its
+  /// content up with the 12dp page gutter instead of nesting another inset.
+  final EdgeInsetsGeometry margin;
+
+  /// Inner spacing. Set to zero when the caller owns the gutter.
+  final EdgeInsetsGeometry padding;
+
+  /// Optional surface. Null keeps the card's default interactive surface.
+  final BoxDecoration? decoration;
+
   @override
   Widget build(BuildContext context) {
     final colors = _colors(context);
     return Container(
-      margin: const EdgeInsets.symmetric(
-          horizontal: AgencySpacing.md, vertical: AgencySpacing.sm),
-      padding: const EdgeInsets.all(AgencySpacing.md),
-      decoration: BoxDecoration(
-        color: colors.surfaceInteractive,
-        borderRadius: BorderRadius.circular(AgencyRadius.lg),
-        border: Border.all(color: colors.borderDefault),
-      ),
+      margin: margin,
+      padding: padding,
+      decoration: decoration ??
+          BoxDecoration(
+            color: colors.surfaceInteractive,
+            borderRadius: BorderRadius.circular(AgencyRadius.lg),
+            border: Border.all(color: colors.borderDefault),
+          ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[

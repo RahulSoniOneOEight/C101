@@ -1,8 +1,8 @@
-# Update 1 — Android launcher icon and payment profile cleanup
+# Update 1 — launcher icon, payment profile and home layout
 
 - **Date:** 2026-11-23
 - **App:** BazarBee (`com.gobazarbee.app`)
-- **Version:** 0.5.1 (versionCode 18)
+- **Version:** 0.5.2 (versionCode 19)
 - **Branch:** `feat/product-media-upload`
 
 ## 1. Android launcher icon
@@ -60,6 +60,52 @@ isDefault: true
 
 Code: `apps/prototype_app/lib/providers/account_providers.dart`
 
+## 3. Home layout and header logo
+
+### One gutter for “Browse Categories”
+
+The section was inset three times: the home list's 12dp `Padding`, the
+`MerchandisingUnitCard` margin (16dp) and its inner padding (16dp). The product
+tiles therefore sat ~44dp from the screen edge.
+
+- `MerchandisingUnitCard` now accepts `margin`, `padding` and `decoration`
+  overrides (defaults unchanged for every other caller).
+- The home catalogue section removes the outer 12dp wrapper and passes a single
+  12dp margin with zero padding and no card surface.
+- Result: the section header, banner, category rail and product grid share one
+  12dp side margin; the 2-column tiles fill the remaining width with an even
+  12dp gutter.
+
+Code: `apps/prototype_app/lib/screens/product_list_screen.dart`,
+`packages/agency_flutter_ui/lib/b2b_v5.dart`
+
+### Header logo
+
+The old header used the stacked 470×440 `bazarbee-logo-dark-transparent.png` at
+28dp, which squeezed the wordmark into an unreadable mark. Two horizontal
+lockups were added:
+
+| Asset | Used on |
+|---|---|
+| `assets/branding/bazarbee-logo-horizontal-light.png` | dark/translucent bar over the hero (white “Bazar”, orange “Bee”) |
+| `assets/branding/bazarbee-logo-horizontal-dark.png` | light settled bar (navy “Bazar”, periwinkle “Bee”) |
+
+`HomePinnedBar` swaps the asset at the existing `lightThreshold = 0.5` and
+renders it at 32dp height. The logo rebuilds on its own value listener, so the
+rest of the title row is untouched.
+
+### Verification on device
+
+The physical phone was not connected to this machine (`flutter devices` showed
+only Windows/Chrome/Edge), so the release APK was checked on the Android
+emulator at 720×1280:
+
+- top of Home: horizontal white/orange logo readable over the navy hero
+- after scrolling: horizontal navy logo readable on the light bar
+- “Browse Categories”: banner, category rail and product cards all start at the
+  same 12dp gutter; the two-column cards reach the 12dp edge on both sides
+- `u011` home-grid golden regenerated for the new 12dp layout
+
 ## Build
 
 ```powershell
@@ -72,17 +118,25 @@ flutter build appbundle --release --no-pub `
 | | |
 |---|---|
 | Artifact | `apps/prototype_app/build/app/outputs/bundle/release/app-release.aab` |
-| Size | 57.8 MB |
-| SHA-256 | `229920456A09C1ADCAA7B106F630282FCD6050591DFB27F5FB3E60684DC09D6D` |
+| Size | 57.84 MB |
+| SHA-256 | `0DBDC3483822349B7A2AC75DFEEEE527337DA6AEF8F78CC2DC9EAF40A56E2719` |
 | Signing | upload key, `jar verified` |
 | Certificate | `4F:87:27:D0:94:FC:53:AB:04:8F:4F:6C:B8:69:D4:3E:04:79:57:00:3A:F8:10:C8:7F:1A:EA:75:4C:AF:76:08` |
+
+### Build history
+
+| Version | Code | Item | AAB SHA-256 |
+|---|---|---|---|
+| 0.5.1 | 18 | icons + payment card | `229920456A09C1ADCAA7B106F630282FCD6050591DFB27F5FB3E60684DC09D6D` |
+| 0.5.2 | 19 | + home layout / header logo | `0DBDC3483822349B7A2AC75DFEEEE527337DA6AEF8F78CC2DC9EAF40A56E2719` |
 
 ## Verification
 
 - `flutter analyze` — no issues
-- `flutter test` — 317 passing
-- Merged release manifest: `versionCode 18`, `versionName 0.5.1`,
+- `flutter test` — 317 passing (home-grid golden regenerated)
+- Merged release manifest: `versionCode 19`, `versionName 0.5.2`,
   `android:icon` + `android:roundIcon`
 - AAB contains both `mipmap-anydpi-v26` adaptive icons, no legacy
   `drawable/ic_launcher.xml`
+- AAB contains both horizontal logo assets
 - AAB signature valid

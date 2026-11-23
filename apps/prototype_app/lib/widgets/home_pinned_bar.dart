@@ -48,6 +48,7 @@ class HomePinnedBar extends StatelessWidget {
     return ValueListenableBuilder<double>(
       valueListenable: progress,
       child: _TitleRow(
+        progress: progress,
         cartCount: cartCount,
         onCart: onCart,
         onTrade: onTrade,
@@ -122,11 +123,13 @@ class HomePinnedBar extends StatelessWidget {
 
 class _TitleRow extends StatelessWidget {
   const _TitleRow({
+    required this.progress,
     required this.cartCount,
     required this.onCart,
     required this.onTrade,
   });
 
+  final ValueListenable<double> progress;
   final int cartCount;
   final VoidCallback onCart;
   final VoidCallback onTrade;
@@ -144,10 +147,18 @@ class _TitleRow extends StatelessWidget {
             Expanded(
               child: Align(
                 alignment: Alignment.centerLeft,
-                child: Image.asset(
-                  'assets/branding/bazarbee-logo-dark-transparent.png',
-                  height: 28,
-                  fit: BoxFit.contain,
+                child: ValueListenableBuilder<double>(
+                  valueListenable: progress,
+                  builder: (context, t, _) {
+                    final lightBar = t >= HomePinnedBar.lightThreshold;
+                    return Image.asset(
+                      lightBar
+                          ? 'assets/branding/bazarbee-logo-horizontal-dark.png'
+                          : 'assets/branding/bazarbee-logo-horizontal-light.png',
+                      height: 32,
+                      fit: BoxFit.contain,
+                    );
+                  },
                 ),
               ),
             ),
