@@ -1,8 +1,8 @@
 import Link from "next/link";
 import {
   POLICIES,
-  POLICY_DRAFT,
   normalizePolicyMarkdown,
+  policyIsDraft,
   type PolicyDefinition,
 } from "@/lib/policies";
 import { renderPolicyMarkdown } from "@/lib/policy-markdown";
@@ -14,6 +14,8 @@ export function PolicyPage({
 }) {
   const html = renderPolicyMarkdown(normalizePolicyMarkdown(policy.markdown));
   const related = POLICIES.filter((candidate) => candidate.slug !== policy.slug);
+  const draft = policyIsDraft(policy);
+  const updated = policy.updated ?? "19 November 2026";
 
   return (
     <article className="policy-page">
@@ -30,13 +32,13 @@ export function PolicyPage({
         <h1>{policy.title}</h1>
         <p className="policy-description">{policy.description}</p>
         <p className="policy-updated">
-          {POLICY_DRAFT
+          {draft
             ? "Last updated: Pending legal review · Effective from: Pending legal review"
-            : "Last updated: 19 November 2026 · Effective from: 19 November 2026"}
+            : `Last updated: ${updated} · Effective from: ${updated}`}
         </p>
       </header>
 
-      {POLICY_DRAFT ? (
+      {draft ? (
         <div className="notice policy-draft" role="note">
           <strong>Draft for review — not yet effective.</strong> This page is a preview of the policy
           pack. Legal review, the effective date and GSTIN verification are pending. The GSTIN is

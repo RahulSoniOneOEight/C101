@@ -14,6 +14,10 @@ export interface PolicyDefinition {
   file: string;
   title: string;
   description: string;
+  /** False once a policy is reviewed and effective; defaults to the pack-wide draft flag. */
+  draft?: boolean;
+  /** Effective / last-updated date shown on the page. */
+  updated?: string;
 }
 
 export const POLICIES: PolicyDefinition[] = [
@@ -44,6 +48,8 @@ export const POLICIES: PolicyDefinition[] = [
     file: "privacy-policy.md",
     title: "Privacy Policy",
     description: "How BazarBee collects, uses, shares and retains personal data.",
+    draft: false,
+    updated: "23 November 2026",
   },
   {
     slug: "contact",
@@ -78,13 +84,17 @@ export function getPolicy(slug: PolicySlug): PolicyDefinition & { markdown: stri
   return { ...definition, markdown };
 }
 
+export function policyIsDraft(policy: PolicyDefinition): boolean {
+  return policy.draft ?? POLICY_DRAFT;
+}
+
 export function policyMetadata(slug: PolicySlug): Metadata {
   const definition = POLICIES.find((policy) => policy.slug === slug);
   if (!definition) throw new Error(`Unknown policy: ${slug}`);
   return {
     title: definition.title,
     description: definition.description,
-    robots: POLICY_DRAFT ? { index: false, follow: false } : undefined,
+    robots: policyIsDraft(definition) ? { index: false, follow: false } : { index: true, follow: true },
   };
 }
 

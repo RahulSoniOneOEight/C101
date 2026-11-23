@@ -26,15 +26,15 @@ export default function PoliciesPage() {
           marketplace works.
         </p>
         <p className="policy-updated">
-          {POLICY_DRAFT ? "Status: draft — pending legal review" : "Effective 19 November 2026"}
+          Privacy Policy effective 23 November 2026 · other policies in review
         </p>
       </header>
 
       {POLICY_DRAFT ? (
         <div className="notice policy-draft" role="note">
-          <strong>Draft for review — not yet effective.</strong> These pages preview the policy pack.
-          Legal review, the effective date and GSTIN verification are pending; the GSTIN is withheld
-          and refund timelines are marked proposed.
+          <strong>Some policies are still in review.</strong> The Privacy Policy is effective
+          from 23 November 2026. The remaining pages are previews: legal review, effective dates
+          and GSTIN verification are still pending there.
         </div>
       ) : null}
 
