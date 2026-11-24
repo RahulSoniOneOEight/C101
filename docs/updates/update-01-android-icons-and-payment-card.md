@@ -2,7 +2,7 @@
 
 - **Date:** 2026-11-23
 - **App:** BazarBee (`com.gobazarbee.app`)
-- **Version:** 0.5.5 (versionCode 22)
+- **Version:** 0.5.6 (versionCode 23)
 - **Branch:** `feat/product-media-upload`
 
 ## 1. Android launcher icon
@@ -191,7 +191,7 @@ flutter build appbundle --release --no-pub `
 |---|---|
 | Artifact | `apps/prototype_app/build/app/outputs/bundle/release/app-release.aab` |
 | Size | 57.85 MB |
-| SHA-256 | `759331A8D58616B7264D6C42A29CACE292EA22260E9905F61CE5BD2D8DE3119A` |
+| SHA-256 | `DB71C7E4350365C00F54AD58E50CA266E2E4410E35CB980F3F13402BC19126AB` |
 | Signing | upload key, `jar verified` |
 | Certificate | `4F:87:27:D0:94:FC:53:AB:04:8F:4F:6C:B8:69:D4:3E:04:79:57:00:3A:F8:10:C8:7F:1A:EA:75:4C:AF:76:08` |
 
@@ -212,6 +212,7 @@ cache.
 | 0.5.3 | 20 | + cart per-SKU related deals fix | `1B7390DDD1E873360526DD61AB72F2EBC1329F93BE173BB56E4274F8A5198F60` |
 | 0.5.4 | 21 | + mail flow UX and email templates | `2CE81E9E50A4E481C22151930CAE6F1625ACAE885D6BE0CBC8E72ED3FE2B104E` |
 | 0.5.5 | 22 | + Sol review polish (inline errors, OTP affordance, email contrast) | `759331A8D58616B7264D6C42A29CACE292EA22260E9905F61CE5BD2D8DE3119A` |
+| 0.5.6 | 23 | **Play upload build** (no code change; fresh versionCode) | `DB71C7E4350365C00F54AD58E50CA266E2E4410E35CB980F3F13402BC19126AB` |
 
 ## Verification
 
@@ -221,9 +222,17 @@ cache.
 - Email templates re-rendered with the production logo URL and new footer
 - Production web re-captured after the cache-bust: inline validation, bordered
   OTP field, `01:00` countdown, stable resend row, resend confirmed
-- Merged release manifest: `versionCode 22`, `versionName 0.5.5`,
+- Merged release manifest: `versionCode 23`, `versionName 0.5.6`,
   `bazarbee://open/auth/email` fallback present,
   `android:icon` + `android:roundIcon`
+- Upload build smoke on Android: release APK (23) installed, Home rendered,
+  custom-scheme link `bazarbee://open/auth/email?token=…` opened the app’s
+  “Link not valid” screen
+- AAB: `com.gobazarbee.app`, minSdk 24 / target 36, ABIs
+  arm64-v8a + armeabi-v7a + x86_64, production API baked in, no staging URL,
+  `debuggable` absent
+
+See `docs/qc/android-upload-build-0.5.6-23.md` for the full QC.
 - AAB contains both `mipmap-anydpi-v26` adaptive icons, no legacy
   `drawable/ic_launcher.xml`
 - AAB contains both horizontal logo assets
