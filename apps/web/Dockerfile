@@ -9,6 +9,10 @@ RUN npm ci --no-audit --no-fund
 FROM node:22-alpine AS builder
 WORKDIR /app
 ENV NEXT_TELEMETRY_DISABLED=1
+# The sitemap is generated during the build. Use the public API here: the
+# compose service name is only resolvable at runtime, not inside `docker build`.
+ARG EXPERIENCE_API_BASE_URL=https://api.gobazarbee.com
+ENV EXPERIENCE_API_BASE_URL=$EXPERIENCE_API_BASE_URL
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .
 RUN npm run build

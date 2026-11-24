@@ -22,7 +22,8 @@ const nextConfig = {
   },
   // Pin the file-tracing root to this app so an unrelated lockfile in a parent directory is ignored.
   outputFileTracingRoot: projectRoot,
-  // This deployment is the staging preview: keep it out of search indexes.
+  // This deployment is the production storefront: search engines may index it.
+  // Private routes are excluded in app/robots.ts, not with a blanket header.
   async headers() {
     return [
       {
@@ -32,10 +33,6 @@ const nextConfig = {
           { key: "Cross-Origin-Resource-Policy", value: "cross-origin" },
           { key: "Cache-Control", value: "public, max-age=3600" },
         ],
-      },
-      {
-        source: "/:path*",
-        headers: [{ key: "X-Robots-Tag", value: "noindex, nofollow" }],
       },
     ];
   },

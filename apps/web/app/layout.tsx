@@ -28,17 +28,87 @@ const outfit = localFont({
   weight: "100 900",
 });
 
+const SITE_URL = "https://gobazarbee.com";
+const SITE_NAME = "BazarBee";
+const SITE_DESCRIPTION =
+  "BazarBee is the storefront for home and business buyers — building materials, paint, tools and more, delivered to your doorstep.";
+
 export const metadata: Metadata = {
+  metadataBase: new URL(SITE_URL),
   title: {
-    default: "BazarBee · Everything you need, delivered",
-    template: "%s · BazarBee",
+    default: `${SITE_NAME} · Everything you need, delivered`,
+    template: `%s · ${SITE_NAME}`,
   },
-  description:
-    "BazarBee is the storefront for home and business buyers — building materials, paint, tools and more, delivered to your doorstep.",
+  description: SITE_DESCRIPTION,
+  applicationName: SITE_NAME,
+  category: "shopping",
+  alternates: { canonical: "/" },
+  robots: {
+    index: true,
+    follow: true,
+    googleBot: {
+      index: true,
+      follow: true,
+      "max-image-preview": "large",
+      "max-snippet": -1,
+      "max-video-preview": -1,
+    },
+  },
+  openGraph: {
+    type: "website",
+    locale: "en_IN",
+    url: "/",
+    siteName: SITE_NAME,
+    title: `${SITE_NAME} · Everything you need, delivered`,
+    description: SITE_DESCRIPTION,
+    images: [
+      {
+        url: "/branding/banners/bazarbee-og.webp",
+        width: 1200,
+        height: 632,
+        alt: "BazarBee — one app for home and trade",
+      },
+    ],
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: `${SITE_NAME} · Everything you need, delivered`,
+    description: SITE_DESCRIPTION,
+    images: ["/branding/banners/bazarbee-og.webp"],
+  },
   icons: {
     icon: "/branding/bazarbee-icon-32.png",
     apple: "/branding/bazarbee-icon-192.png",
   },
+};
+
+const siteJsonLd = {
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "Organization",
+      "@id": `${SITE_URL}/#organization`,
+      name: SITE_NAME,
+      url: SITE_URL,
+      logo: `${SITE_URL}/branding/bazarbee-icon-512.png`,
+    },
+    {
+      "@type": "WebSite",
+      "@id": `${SITE_URL}/#website`,
+      url: SITE_URL,
+      name: SITE_NAME,
+      description: SITE_DESCRIPTION,
+      publisher: { "@id": `${SITE_URL}/#organization` },
+      potentialAction: {
+        "@type": "SearchAction",
+        target: {
+          "@type": "EntryPoint",
+          urlTemplate: `${SITE_URL}/search?q={search_term_string}`,
+        },
+        "query-input": "required name=search_term_string",
+      },
+    },
+  ],
 };
 
 export default async function RootLayout({ children }: { children: ReactNode }) {
@@ -78,6 +148,10 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
         <ChatDrawer signedIn={signedIn} />
         <CartConflictToast />
         <SiteFooter />
+        <script
+          type="application/ld+json"
+          dangerouslySetInnerHTML={{ __html: JSON.stringify(siteJsonLd) }}
+        />
       </body>
     </html>
   );

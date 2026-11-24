@@ -28,9 +28,31 @@ export async function generateMetadata({
   try {
     const { id } = await params;
     const product = await getProduct(id);
+    const url = `/products/${encodeURIComponent(product.id)}`;
+    const description =
+      product.description?.trim() ||
+      `Buy ${product.title} on BazarBee. Compare seller offers, GST invoices and doorstep delivery.`;
+    const image =
+      product.thumbnail && product.thumbnail.trim()
+        ? product.thumbnail
+        : "/branding/banners/bazarbee-og.webp";
     return {
       title: product.title,
-      description: product.description ?? "Shop on BazarBee.",
+      description,
+      alternates: { canonical: url },
+      openGraph: {
+        type: "website",
+        title: product.title,
+        description,
+        url,
+        images: [{ url: image, alt: product.title }],
+      },
+      twitter: {
+        card: "summary_large_image",
+        title: product.title,
+        description,
+        images: [image],
+      },
     };
   } catch {
     return { title: "Product" };
@@ -70,9 +92,81 @@ function ProductView({
     product.offer_count ??
     (variants.filter((candidate) => Boolean(candidate.best_price?.id)).length || (offer ? 1 : 0));
 
+  const productUrl = `https://gobazarbee.com/products/${encodeURIComponent(product.id)}`;
+  const imageUrl = product.thumbnail
+    ? product.thumbnail.startsWith("http")
+      ? product.thumbnail
+      : `https://gobazarbee.com${product.thumbnail}`
+    : undefined;
+  const productJsonLd = {
+    "@context": "https://schema.org",
+    "@type": "Product",
+    name: product.title,
+    ...(product.description ? { description: product.description } : {}),
+    ...(imageUrl ? { image: [imageUrl] } : {}),
+    sku: variant?.sku ?? product.id,
+    ...(brand ? { brand: { "@type": "Brand", name: brand } } : {}),
+    ...(offer
+      ? {
+          offers: {
+            "@type": "Offer",
+            url: productUrl,
+            priceCurrency: offer.currency_code.toUpperCase(),
+            price: (offer.unit_amount_minor / 100).toFixed(2),
+            availability:
+              offer.in_stock === false
+                ? "https://schema.org/OutOfStock"
+                : "https://schema.org/InStock",
+            itemCondition: "https://schema.org/NewCondition",
+            ...(offer.seller_name
+              ? {
+                  seller: {
+                    "@type": "Organization",
+                    name: offer.seller_name,
+                  },
+                }
+              : {}),
+          },
+        }
+      : {}),
+  };
+  const breadcrumbItems: Array<Record<string, unknown>> = [
+    {
+      "@type": "ListItem",
+      position: 1,
+      name: "Home",
+      item: "https://gobazarbee.com/",
+    },
+  ];
+  if (category) {
+    breadcrumbItems.push({
+      "@type": "ListItem",
+      position: 2,
+      name: category.name,
+      item: `https://gobazarbee.com/search?cat=${encodeURIComponent(category.slug)}`,
+    });
+  }
+  breadcrumbItems.push({
+    "@type": "ListItem",
+    position: breadcrumbItems.length + 1,
+    name: product.title,
+    item: productUrl,
+  });
+  const breadcrumbJsonLd = {
+    "@context": "https://schema.org",
+    "@type": "BreadcrumbList",
+    itemListElement: breadcrumbItems,
+  };
+
   return (
     <section className="product-page">
       <RecordProductView productId={product.id} />
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{
+          __html: JSON.stringify([productJsonLd, breadcrumbJsonLd]),
+        }}
+      />
       <nav className="breadcrumb" aria-label="Breadcrumb">
         <Link href="/">Home</Link>
         <span aria-hidden="true">/</span>
@@ -337,15 +431,17 @@ function ProductView({
 
       <RecentlyViewedRail excludeId={product.id} />
 
-      <div className="markers product-markers">
-        <span className="marker">environment: {product.environment ?? "—"}</span>
-        <span className="marker">test_data: {String(product.test_data ?? false)}</span>
-        {(product.freshness ?? []).map((freshness) => (
-          <span className="marker" key={freshness.source}>
-            {freshness.source}: {freshness.stale ? "stale" : "fresh"}
-          </span>
-        ))}
-      </div>
+      {process.env.NODE_ENV !== "production" ? (
+        <div className="markers product-markers">
+          <span className="marker">environment: {product.environment ?? "—"}</span>
+          <span className="marker">test_data: {String(product.test_data ?? false)}</span>
+          {(product.freshness ?? []).map((freshness) => (
+            <span className="marker" key={freshness.source}>
+              {freshness.source}: {freshness.stale ? "stale" : "fresh"}
+            </span>
+          ))}
+        </div>
+      ) : null}
     </section>
   );
 }

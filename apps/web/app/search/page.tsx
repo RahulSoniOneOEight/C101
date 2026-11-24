@@ -1,4 +1,5 @@
 import Link from "next/link";
+import type { Metadata } from "next";
 import {
   getStorefrontPresentation,
   listAllProducts,
@@ -37,9 +38,50 @@ import { ProductCard } from "../components/product-card";
 
 export const dynamic = "force-dynamic";
 
-export const metadata = {
-  title: "Shop",
-};
+export async function generateMetadata({
+  searchParams,
+}: {
+  searchParams: Promise<{ q?: string; cat?: string }>;
+}): Promise<Metadata> {
+  const { q, cat } = await searchParams;
+  const query = q?.trim();
+  if (query) {
+    return {
+      title: `Search: ${query}`,
+      description: `Search results for “${query}” on BazarBee.`,
+      robots: { index: false, follow: true },
+      alternates: { canonical: `/search?q=${encodeURIComponent(query)}` },
+    };
+  }
+
+  const categorySlug = cat?.trim();
+  if (categorySlug) {
+    let categoryName: string | null = null;
+    try {
+      categoryName =
+        (await listCategories()).find((item) => item.handle === categorySlug)
+          ?.name ?? null;
+    } catch {
+      // Fall back to the generic shop metadata.
+    }
+    if (categoryName) {
+      return {
+        title: `${categoryName} products`,
+        description: `Shop ${categoryName.toLowerCase()} on BazarBee — seller offers, GST invoices and doorstep delivery.`,
+        alternates: {
+          canonical: `/search?cat=${encodeURIComponent(categorySlug)}`,
+        },
+      };
+    }
+  }
+
+  return {
+    title: "Shop building materials, paint and tools",
+    description:
+      "Browse the BazarBee catalogue for building materials, paint, tools, lighting, bathroom fittings and more. Compare seller offers and get doorstep delivery.",
+    alternates: { canonical: "/search" },
+  };
+}
 
 function sorted(products: ComposedProduct[], sort: string | undefined): ComposedProduct[] {
   // Deterministic base order so pagination slices are stable across requests.
