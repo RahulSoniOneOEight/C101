@@ -36,6 +36,17 @@
                       android:host="app.gobazarbee.com"
                       android:pathPrefix="/auth/email"/>
             </intent-filter>
+            <!-- Fallback for installs where App Links verification is not yet
+                 active (for example a Play-signed build before its certificate
+                 is published in assetlinks.json). -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <category android:name="android.intent.category.BROWSABLE"/>
+                <data android:scheme="bazarbee"
+                      android:host="open"
+                      android:pathPrefix="/auth/email"/>
+            </intent-filter>
         </activity>
         <!-- Don't delete the meta-data below.
              This is used by the Flutter tool to generate GeneratedPluginRegistrant.java -->

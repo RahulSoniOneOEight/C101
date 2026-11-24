@@ -2,7 +2,7 @@
 
 - **Date:** 2026-11-23
 - **App:** BazarBee (`com.gobazarbee.app`)
-- **Version:** 0.5.3 (versionCode 20)
+- **Version:** 0.5.4 (versionCode 21)
 - **Branch:** `feat/product-media-upload`
 
 ## 1. Android launcher icon
@@ -126,6 +126,43 @@ Fix in `relatedDealsForCartLine()`:
 
 A unit test (`d2c_cart_browse_test.dart`) pins both rules.
 
+## 5. Mail flows (email code + magic link)
+
+### App
+
+- The login button validates the address first. Empty or malformed input now
+  shows **“Enter a valid email address.”** instead of throwing before the
+  `try` block and doing nothing.
+- API failures are mapped to customer copy: **429** → “Please wait a minute
+  before requesting another code/link.”, **502/503** → “We could not send the
+  email right now. Please try again.” The raw `DioException` text is never
+  shown. OTP verification has the same mapping (“That code is invalid or has
+  expired. Request a new one.”).
+- The OTP screen now names the inbox, adds a “Check your spam folder” hint,
+  a real 60-second countdown, a **Resend code** action that issues a fresh
+  challenge, **Change email**, and a digits-only 6-character input.
+- The magic-link confirmation is web-specific on the web build (no “It opens
+  the app” promise in a browser).
+- Android registers `bazarbee://open/auth/email` as a fallback, so the emailed
+  link can open the app even before Play App Links verification is active.
+
+### Emails
+
+- Both emails share one full HTML document: horizontal logo (served from the
+  web app), hidden preheader, support footer, and the `BazarBee ·
+  support@gobazarbee.com` line.
+- The magic-link CTA is `display:inline-block` with `mso-padding-alt:0` so
+  Outlook keeps its padding.
+- The link email adds **“Button not opening the app? Open it in the BazarBee
+  app”** using the custom scheme.
+- Plain-text alternatives carry the support address and the app fallback.
+
+### Remaining release step
+
+The https App Link still needs the **Play App Signing** SHA-256 in
+`assetlinks.json` after the first upload. Until then, Play-signed installs use
+the custom-scheme fallback line in the email.
+
 ## Build
 
 ```powershell
@@ -139,7 +176,7 @@ flutter build appbundle --release --no-pub `
 |---|---|
 | Artifact | `apps/prototype_app/build/app/outputs/bundle/release/app-release.aab` |
 | Size | 57.85 MB |
-| SHA-256 | `1B7390DDD1E873360526DD61AB72F2EBC1329F93BE173BB56E4274F8A5198F60` |
+| SHA-256 | `2CE81E9E50A4E481C22151930CAE6F1625ACAE885D6BE0CBC8E72ED3FE2B104E` |
 | Signing | upload key, `jar verified` |
 | Certificate | `4F:87:27:D0:94:FC:53:AB:04:8F:4F:6C:B8:69:D4:3E:04:79:57:00:3A:F8:10:C8:7F:1A:EA:75:4C:AF:76:08` |
 
@@ -150,12 +187,16 @@ flutter build appbundle --release --no-pub `
 | 0.5.1 | 18 | icons + payment card | `229920456A09C1ADCAA7B106F630282FCD6050591DFB27F5FB3E60684DC09D6D` |
 | 0.5.2 | 19 | + home layout / header logo | `0DBDC3483822349B7A2AC75DFEEEE527337DA6AEF8F78CC2DC9EAF40A56E2719` |
 | 0.5.3 | 20 | + cart per-SKU related deals fix | `1B7390DDD1E873360526DD61AB72F2EBC1329F93BE173BB56E4274F8A5198F60` |
+| 0.5.4 | 21 | + mail flow UX and email templates | `2CE81E9E50A4E481C22151930CAE6F1625ACAE885D6BE0CBC8E72ED3FE2B104E` |
 
 ## Verification
 
 - `flutter analyze` — no issues
 - `flutter test` — 318 passing (added the related-deals test; home-grid golden regenerated)
-- Merged release manifest: `versionCode 20`, `versionName 0.5.3`,
+- Web auth flow re-captured: validation, OTP inbox/resend, friendly 429, web-specific link confirmation
+- Email templates re-rendered with the production logo URL and new footer
+- Merged release manifest: `versionCode 21`, `versionName 0.5.4`,
+  `bazarbee://open/auth/email` fallback present,
   `android:icon` + `android:roundIcon`
 - AAB contains both `mipmap-anydpi-v26` adaptive icons, no legacy
   `drawable/ic_launcher.xml`

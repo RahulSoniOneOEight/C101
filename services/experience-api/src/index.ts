@@ -4419,6 +4419,44 @@ async function handle(req: Request, url: URL, cid: string): Promise<Response> {
     });
   }
 
+  /**
+   * Shared shell for the two sign-in emails.
+   *
+   * Inbox previews get a hidden preheader; the card carries the horizontal
+   * logo and a support footer. The magic-link CTA uses inline-block so Outlook
+   * keeps the padding.
+   */
+  function authEmailDocument(input: {
+    preheader: string;
+    body: string;
+    footer: string;
+  }): string {
+    return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light only">
+<title>BazarBee</title>
+</head>
+<body style="margin:0;padding:0;background:#F6F7FE;">
+<div style="display:none;max-height:0;overflow:hidden;opacity:0;color:transparent;mso-hide:all;">${input.preheader}</div>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:#F6F7FE;">
+<tr><td align="center" style="padding:32px 16px;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:520px;background:#ffffff;border-radius:16px;">
+<tr><td style="padding:32px;font-family:Inter,Arial,sans-serif;color:#1C2260;">
+<a href="https://app.gobazarbee.com" style="text-decoration:none;"><img src="https://app.gobazarbee.com/assets/assets/branding/bazarbee-logo-horizontal-dark.png" width="150" alt="BazarBee" style="display:block;height:auto;border:0;outline:none;text-decoration:none;margin:0 0 24px;"></a>
+${input.body}
+<p style="margin:28px 0 0;padding-top:16px;border-top:1px solid #E6E8F5;font-size:12px;line-height:1.6;color:#5B6478;">${input.footer}</p>
+</td></tr>
+</table>
+<p style="max-width:520px;margin:16px auto 0;font-family:Inter,Arial,sans-serif;font-size:11px;line-height:1.5;color:#8A90A8;text-align:center;">BazarBee · support@gobazarbee.com</p>
+</td></tr>
+</table>
+</body>
+</html>`;
+  }
+
   // POST /v1/auth/email/code — email a six-digit sign-in code.
   if (url.pathname === "/v1/auth/email/code" && req.method === "POST") {
     const limited = await enforceAuthRateLimit(req, "email-code", {
@@ -4463,8 +4501,15 @@ async function handle(req: Request, url: URL, cid: string): Promise<Response> {
       const message: EmailMessage = {
         to: user.email,
         subject: "Your BazarBee sign-in code",
-        text: `Your BazarBee sign-in code is ${issued.code}. It expires in ${minutes} minutes. If you did not request it, ignore this email.`,
-        html: `<div style="font-family:Inter,Arial,sans-serif;background:#F6F7FE;padding:32px;color:#1C2260"><div style="max-width:520px;margin:auto;background:#fff;border-radius:16px;padding:32px"><h1 style="font-size:22px;margin:0 0 12px">BazarBee</h1><p>Use this code to sign in:</p><div style="font-size:32px;letter-spacing:8px;font-weight:800;color:#5B6EE1;margin:20px 0">${issued.code}</div><p style="color:#5B6478">It expires in ${minutes} minutes. If you did not request it, ignore this email.</p></div></div>`,
+        text: `Your BazarBee sign-in code is ${issued.code}. It expires in ${minutes} minutes. If you did not request it, ignore this email.\n\nNeed help? support@gobazarbee.com`,
+        html: authEmailDocument({
+          preheader: `Your BazarBee sign-in code expires in ${minutes} minutes.`,
+          body: `<p style="margin:0 0 8px;font-size:15px;line-height:1.5;">Use this code to sign in:</p>
+<div style="font-size:34px;letter-spacing:8px;font-weight:800;color:#5B6EE1;margin:16px 0 8px;">${issued.code}</div>
+<p style="margin:0;font-size:13px;line-height:1.6;color:#5B6478;">It expires in ${minutes} minutes. If you didn’t request it, ignore this email.</p>`,
+          footer:
+            "You received this because someone requested a sign-in code for this address. If it wasn’t you, no action is needed.",
+        }),
       };
       if (emailSender && !skipDelivery) await emailSender.send(message);
       return json({
@@ -4560,11 +4605,20 @@ async function handle(req: Request, url: URL, cid: string): Promise<Response> {
         : config.emailAuthLinkBaseUrl;
       const link = `${magicLinkBase}/auth/email?token=${encodeURIComponent(issued.token)}`;
       const minutes = Math.max(1, Math.round(issued.expiresInSeconds / 60));
+      const appFallback = `bazarbee://open/auth/email?token=${encodeURIComponent(issued.token)}`;
       const message: EmailMessage = {
         to: user.email,
         subject: "Your BazarBee sign-in link",
-        text: `Sign in to BazarBee: ${link}\nThis link expires in ${minutes} minutes and can be used once. If you did not request it, ignore this email.`,
-        html: `<div style="font-family:Inter,Arial,sans-serif;background:#F6F7FE;padding:32px;color:#1C2260"><div style="max-width:520px;margin:auto;background:#fff;border-radius:16px;padding:32px"><h1 style="font-size:22px;margin:0 0 12px">BazarBee</h1><p>Use the button below to sign in. This link can be used once.</p><p style="margin:24px 0"><a href="${link}" style="background:#5B6EE1;color:#fff;text-decoration:none;padding:12px 20px;border-radius:10px;font-weight:700">Sign in to BazarBee</a></p><p style="color:#5B6478">The link expires in ${minutes} minutes. If you did not request it, ignore this email.</p></div></div>`,
+        text: `Sign in to BazarBee: ${link}\nThis link expires in ${minutes} minutes and can be used once. If you did not request it, ignore this email.\n\nIf the link does not open the app: ${appFallback}\nNeed help? support@gobazarbee.com`,
+        html: authEmailDocument({
+          preheader: `Your one-time BazarBee sign-in link expires in ${minutes} minutes.`,
+          body: `<p style="margin:0 0 20px;font-size:15px;line-height:1.5;">Use the button below to sign in. This link can be used once.</p>
+<p style="margin:0;"><a href="${link}" role="button" style="display:inline-block;background:#5B6EE1;color:#ffffff;text-decoration:none;padding:13px 22px;border-radius:10px;font-weight:700;font-family:Inter,Arial,sans-serif;mso-padding-alt:0;">Sign in to BazarBee</a></p>
+<p style="margin:24px 0 0;font-size:13px;line-height:1.6;color:#5B6478;">The link expires in ${minutes} minutes. If you didn’t request it, ignore this email.</p>
+<p style="margin:16px 0 0;font-size:12px;line-height:1.6;color:#8A90A8;">Button not opening the app? <a href="${appFallback}" style="color:#5B6EE1;text-decoration:underline;">Open it in the BazarBee app</a>.</p>`,
+          footer:
+            "You received this because someone requested a sign-in link for this address. If it wasn’t you, no action is needed.",
+        }),
       };
       if (emailSender) await emailSender.send(message);
       return json({

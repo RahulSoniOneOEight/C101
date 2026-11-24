@@ -44,8 +44,10 @@ class PilotOtpNotifier extends Notifier<Map<String, dynamic>?> {
   Future<Map<String, dynamic>> requestChallenge(String identifier) async {
     final api = ref.read(experienceApiProvider);
     final challenge = await api.requestOtp(identifier);
-    state = challenge;
-    return challenge;
+    // Keep the address with the challenge so the OTP screen can name the inbox
+    // and resend without asking the shopper to retype it.
+    state = <String, dynamic>{...challenge, 'identifier': identifier};
+    return state!;
   }
 
   Future<Map<String, dynamic>> verify(String code) async {

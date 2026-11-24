@@ -1,6 +1,10 @@
+import 'dart:async';
+
 import 'package:agency_flutter_ui/agency_flutter_ui.dart';
+import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
@@ -24,6 +28,37 @@ import 'return_flow_screens.dart';
 
 AgencyColors _c(BuildContext c) =>
     Theme.of(c).extension<AgencyColors>() ?? AgencyColors.light;
+
+/// Customer-facing copy for a failed sign-in email request.
+///
+/// The API answers 429 for the one-minute cooldown and 502 when the mail
+/// provider refuses a message. Never show the DioException body itself.
+String authRequestFailure(Object error, {required bool link}) {
+  if (error is DioException) {
+    final status = error.response?.statusCode;
+    if (status == 429) {
+      return 'Please wait a minute before requesting another '
+          '${link ? 'link' : 'code'}.';
+    }
+    if (status == 502 || status == 503) {
+      return 'We could not send the email right now. Please try again.';
+    }
+  }
+  return 'Could not send the sign-in ${link ? 'link' : 'code'}. '
+      'Please try again.';
+}
+
+/// Customer-facing copy for a rejected OTP code.
+String otpFailure(Object error) {
+  if (error is DioException) {
+    final status = error.response?.statusCode;
+    if (status == 429) return 'Please wait a minute before trying again.';
+    if (status == 400 || status == 401) {
+      return 'That code is invalid or has expired. Request a new one.';
+    }
+  }
+  return 'Could not verify the code. Please try again.';
+}
 
 // ---------------------------------------------------------------------------
 // Onboarding
@@ -136,16 +171,27 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   }
 
   /// Email-only sign-in. Phone OTP is retired in favour of email code and magic link.
-  String _identifier() {
+  ///
+  /// Returns null (and shows inline feedback) instead of throwing, so tapping
+  /// the button with an empty or malformed address never fails silently.
+  String? _validatedIdentifier() {
     final text = _identifierController.text.trim();
-    if (!text.contains('@')) {
-      throw StateError('Enter a valid email address.');
+    if (!text.contains('@') || !text.contains('.')) {
+      _show('Enter a valid email address.');
+      return null;
     }
     return text.toLowerCase();
   }
 
+  void _show(String message) {
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
+  }
+
   Future<void> _requestMagicLink() async {
-    final identifier = _identifier();
+    final identifier = _validatedIdentifier();
+    if (identifier == null) return;
     setState(() => _busy = true);
     try {
       final base = kIsWeb ? Uri.base.origin : 'https://app.gobazarbee.com';
@@ -153,36 +199,26 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
           .read(experienceApiProvider)
           .requestMagicLink(identifier, redirectBase: base);
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text(
-                'Check your email for a one-time sign-in link. It opens the app.'),
-          ),
-        );
+        _show(kIsWeb
+            ? 'Check your email for a one-time sign-in link.'
+            : 'Check your email for a one-time sign-in link. It opens the app.');
       }
     } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Could not send the link: $e')),
-        );
-      }
+      if (mounted) _show(authRequestFailure(e, link: true));
     } finally {
       if (mounted) setState(() => _busy = false);
     }
   }
 
   Future<void> _requestOtp() async {
-    final identifier = _identifier();
+    final identifier = _validatedIdentifier();
+    if (identifier == null) return;
     setState(() => _busy = true);
     try {
       await ref.read(pilotOtpProvider.notifier).requestChallenge(identifier);
       if (mounted) context.go('/otp?mode=${_isB2B ? 'b2b' : 'b2c'}');
     } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Login failed: $e')),
-        );
-      }
+      if (mounted) _show(authRequestFailure(e, link: false));
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -325,26 +361,76 @@ class OtpScreen extends ConsumerStatefulWidget {
 class _OtpScreenState extends ConsumerState<OtpScreen> {
   final TextEditingController _codeController = TextEditingController();
   bool _busy = false;
+  Timer? _timer;
+  int _secondsLeft = 60;
+
+  @override
+  void initState() {
+    super.initState();
+    _beginCountdown();
+  }
 
   @override
   void dispose() {
+    _timer?.cancel();
     _codeController.dispose();
     super.dispose();
   }
 
+  void _beginCountdown() {
+    _timer?.cancel();
+    _secondsLeft = 60;
+    _timer = Timer.periodic(const Duration(seconds: 1), (timer) {
+      if (!mounted) {
+        timer.cancel();
+        return;
+      }
+      if (_secondsLeft <= 1) {
+        timer.cancel();
+        setState(() => _secondsLeft = 0);
+      } else {
+        setState(() => _secondsLeft -= 1);
+      }
+    });
+  }
+
+  void _show(String message) {
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
+  }
+
   Future<void> _verify() async {
+    final code = _codeController.text.trim();
+    if (code.length != 6) {
+      _show('Enter the 6-digit code.');
+      return;
+    }
     setState(() => _busy = true);
     try {
-      await ref
-          .read(pilotOtpProvider.notifier)
-          .verify(_codeController.text.trim());
+      await ref.read(pilotOtpProvider.notifier).verify(code);
       if (mounted) context.go(widget.isB2B ? '/b2b' : '/');
     } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Verification failed: $e')),
-        );
-      }
+      if (mounted) _show(otpFailure(e));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _resend() async {
+    final email = ref.read(pilotOtpProvider)?['identifier'] as String?;
+    if (email == null || email.trim().isEmpty) {
+      _show('Go back and enter your email again.');
+      return;
+    }
+    setState(() => _busy = true);
+    try {
+      await ref.read(pilotOtpProvider.notifier).requestChallenge(email);
+      _codeController.clear();
+      if (mounted) setState(_beginCountdown);
+      if (mounted) _show('We sent a new code to $email.');
+    } catch (e) {
+      if (mounted) _show(authRequestFailure(e, link: false));
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -355,51 +441,82 @@ class _OtpScreenState extends ConsumerState<OtpScreen> {
     final colors = _c(context);
     final challenge = ref.watch(pilotOtpProvider);
     final previewCode = challenge?['preview_code'] as String?;
+    final email = (challenge?['identifier'] as String?)?.trim();
+    final hasEmail = email != null && email.isNotEmpty;
+    final countdown = '00:${_secondsLeft.toString().padLeft(2, '0')}';
+
     return Scaffold(
       appBar: AppBar(title: const Text('Check your email')),
-      body: Padding(
+      body: ListView(
         padding: const EdgeInsets.all(AgencySpacing.xl),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: <Widget>[
-            Text(
-                previewCode != null
-                    ? 'Staging preview code: $previewCode'
-                    : 'Enter the 6-digit code we emailed you.',
-                style: TextStyle(fontSize: 13, color: colors.contentSecondary)),
-            const SizedBox(height: AgencySpacing.lg),
-            TextField(
-              controller: _codeController,
-              textAlign: TextAlign.center,
-              keyboardType: TextInputType.number,
-              style: TextStyle(fontSize: 22, letterSpacing: 8),
-              decoration: InputDecoration(
-                hintText: '••••••',
-                filled: true,
-                fillColor: colors.surfacePage,
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(AgencyRadius.md),
-                  borderSide: BorderSide.none,
-                ),
+        children: <Widget>[
+          Text(
+            hasEmail
+                ? 'We sent a 6-digit code to $email.'
+                : 'Enter the 6-digit code we emailed you.',
+            style: TextStyle(
+                fontSize: 14, height: 1.4, color: colors.contentPrimary),
+          ),
+          if (previewCode != null) ...<Widget>[
+            const SizedBox(height: AgencySpacing.xs),
+            Text('Staging preview code: $previewCode',
+                style:
+                    TextStyle(fontSize: 12, color: colors.contentSecondary)),
+          ],
+          const SizedBox(height: AgencySpacing.xs),
+          Text('Didn’t get it? Check your spam folder.',
+              style: TextStyle(fontSize: 12, color: colors.contentSecondary)),
+          const SizedBox(height: AgencySpacing.lg),
+          TextField(
+            controller: _codeController,
+            textAlign: TextAlign.center,
+            keyboardType: TextInputType.number,
+            autofillHints: const <String>[AutofillHints.oneTimeCode],
+            inputFormatters: <TextInputFormatter>[
+              FilteringTextInputFormatter.digitsOnly,
+              LengthLimitingTextInputFormatter(6),
+            ],
+            style: TextStyle(fontSize: 22, letterSpacing: 8),
+            decoration: InputDecoration(
+              hintText: '6-digit code',
+              hintStyle: TextStyle(fontSize: 14, letterSpacing: 0),
+              filled: true,
+              fillColor: colors.surfacePage,
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(AgencyRadius.md),
+                borderSide: BorderSide.none,
               ),
             ),
-            const SizedBox(height: AgencySpacing.md),
+          ),
+          const SizedBox(height: AgencySpacing.md),
+          if (_secondsLeft > 0)
             Center(
-              child: Text('Resend code in 00:28',
+              child: Text('You can request another code in $countdown',
                   style:
                       TextStyle(fontSize: 12, color: colors.contentSecondary)),
-            ),
-            const SizedBox(height: AgencySpacing.lg),
-            FilledButton(
-              onPressed: _busy ? null : _verify,
-              style: FilledButton.styleFrom(
-                backgroundColor: colors.actionPrimary,
-                minimumSize: const Size.fromHeight(48),
+            )
+          else
+            Center(
+              child: TextButton(
+                onPressed: _busy ? null : _resend,
+                child: const Text('Resend code'),
               ),
-              child: Text(_busy ? 'Verifying…' : 'Verify'),
             ),
-          ],
-        ),
+          const SizedBox(height: AgencySpacing.lg),
+          FilledButton(
+            onPressed: _busy ? null : _verify,
+            style: FilledButton.styleFrom(
+              backgroundColor: colors.actionPrimary,
+              minimumSize: const Size.fromHeight(48),
+            ),
+            child: Text(_busy ? 'Verifying…' : 'Verify'),
+          ),
+          const SizedBox(height: AgencySpacing.sm),
+          TextButton(
+            onPressed: _busy ? null : () => context.go('/login'),
+            child: const Text('Change email'),
+          ),
+        ],
       ),
     );
   }
