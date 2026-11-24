@@ -4450,7 +4450,7 @@ ${input.body}
 <p style="margin:28px 0 0;padding-top:16px;border-top:1px solid #E6E8F5;font-size:12px;line-height:1.6;color:#5B6478;">${input.footer}</p>
 </td></tr>
 </table>
-<p style="max-width:520px;margin:16px auto 0;font-family:Inter,Arial,sans-serif;font-size:11px;line-height:1.5;color:#8A90A8;text-align:center;">BazarBee · support@gobazarbee.com</p>
+<p style="max-width:520px;margin:16px auto 0;font-family:Inter,Arial,sans-serif;font-size:12px;line-height:1.5;color:#5B6478;text-align:center;">BazarBee · support@gobazarbee.com</p>
 </td></tr>
 </table>
 </body>
@@ -4508,7 +4508,7 @@ ${input.body}
 <div style="font-size:34px;letter-spacing:8px;font-weight:800;color:#5B6EE1;margin:16px 0 8px;">${issued.code}</div>
 <p style="margin:0;font-size:13px;line-height:1.6;color:#5B6478;">It expires in ${minutes} minutes. If you didn’t request it, ignore this email.</p>`,
           footer:
-            "You received this because someone requested a sign-in code for this address. If it wasn’t you, no action is needed.",
+            "You received this because someone requested a sign-in code for this address.",
         }),
       };
       if (emailSender && !skipDelivery) await emailSender.send(message);
@@ -4615,9 +4615,9 @@ ${input.body}
           body: `<p style="margin:0 0 20px;font-size:15px;line-height:1.5;">Use the button below to sign in. This link can be used once.</p>
 <p style="margin:0;"><a href="${link}" role="button" style="display:inline-block;background:#5B6EE1;color:#ffffff;text-decoration:none;padding:13px 22px;border-radius:10px;font-weight:700;font-family:Inter,Arial,sans-serif;mso-padding-alt:0;">Sign in to BazarBee</a></p>
 <p style="margin:24px 0 0;font-size:13px;line-height:1.6;color:#5B6478;">The link expires in ${minutes} minutes. If you didn’t request it, ignore this email.</p>
-<p style="margin:16px 0 0;font-size:12px;line-height:1.6;color:#8A90A8;">Button not opening the app? <a href="${appFallback}" style="color:#5B6EE1;text-decoration:underline;">Open it in the BazarBee app</a>.</p>`,
+<p style="margin:16px 0 0;font-size:13px;line-height:1.6;color:#5B6478;">Button not opening the app? <a href="${appFallback}" style="color:#5B6EE1;text-decoration:underline;">Open it in the BazarBee app</a>.</p>`,
           footer:
-            "You received this because someone requested a sign-in link for this address. If it wasn’t you, no action is needed.",
+            "You received this because someone requested a sign-in link for this address.",
         }),
       };
       if (emailSender) await emailSender.send(message);

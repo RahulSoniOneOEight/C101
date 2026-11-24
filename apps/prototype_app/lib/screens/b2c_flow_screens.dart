@@ -162,6 +162,7 @@ class LoginScreen extends ConsumerStatefulWidget {
 class _LoginScreenState extends ConsumerState<LoginScreen> {
   bool _isB2B = false;
   bool _busy = false;
+  String? _emailError;
   final TextEditingController _identifierController = TextEditingController();
 
   @override
@@ -176,10 +177,15 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   /// the button with an empty or malformed address never fails silently.
   String? _validatedIdentifier() {
     final text = _identifierController.text.trim();
-    if (!text.contains('@') || !text.contains('.')) {
-      _show('Enter a valid email address.');
+    if (text.isEmpty) {
+      setState(() => _emailError = 'Enter your email address.');
       return null;
     }
+    if (!text.contains('@') || !text.contains('.')) {
+      setState(() => _emailError = 'Enter a valid email address.');
+      return null;
+    }
+    setState(() => _emailError = null);
     return text.toLowerCase();
   }
 
@@ -192,6 +198,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   Future<void> _requestMagicLink() async {
     final identifier = _validatedIdentifier();
     if (identifier == null) return;
+    FocusScope.of(context).unfocus();
     setState(() => _busy = true);
     try {
       final base = kIsWeb ? Uri.base.origin : 'https://app.gobazarbee.com';
@@ -213,6 +220,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   Future<void> _requestOtp() async {
     final identifier = _validatedIdentifier();
     if (identifier == null) return;
+    FocusScope.of(context).unfocus();
     setState(() => _busy = true);
     try {
       await ref.read(pilotOtpProvider.notifier).requestChallenge(identifier);
@@ -269,7 +277,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
           const SizedBox(height: AgencySpacing.lg),
           SegmentedButton<bool>(
             segments: const <ButtonSegment<bool>>[
-              ButtonSegment(value: false, label: Text('Consumer D2C')),
+              ButtonSegment(value: false, label: Text('Consumer')),
               ButtonSegment(value: true, label: Text('B2B Trade')),
             ],
             selected: <bool>{_isB2B},
@@ -289,8 +297,13 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
           const SizedBox(height: AgencySpacing.lg),
           TextField(
             controller: _identifierController,
+            onChanged: (_) {
+              if (_emailError != null) setState(() => _emailError = null);
+            },
             decoration: InputDecoration(
               hintText: 'Email address',
+              errorText: _emailError,
+              errorMaxLines: 2,
               filled: true,
               fillColor: colors.surfaceInteractive,
               border: OutlineInputBorder(
@@ -443,7 +456,9 @@ class _OtpScreenState extends ConsumerState<OtpScreen> {
     final previewCode = challenge?['preview_code'] as String?;
     final email = (challenge?['identifier'] as String?)?.trim();
     final hasEmail = email != null && email.isNotEmpty;
-    final countdown = '00:${_secondsLeft.toString().padLeft(2, '0')}';
+    final countdown =
+        '${(_secondsLeft ~/ 60).toString().padLeft(2, '0')}:'
+        '${(_secondsLeft % 60).toString().padLeft(2, '0')}';
 
     return Scaffold(
       appBar: AppBar(title: const Text('Check your email')),
@@ -479,29 +494,42 @@ class _OtpScreenState extends ConsumerState<OtpScreen> {
             style: TextStyle(fontSize: 22, letterSpacing: 8),
             decoration: InputDecoration(
               hintText: '6-digit code',
-              hintStyle: TextStyle(fontSize: 14, letterSpacing: 0),
+              hintStyle: TextStyle(
+                  fontSize: 14,
+                  letterSpacing: 0,
+                  color: colors.contentSecondary),
               filled: true,
-              fillColor: colors.surfacePage,
+              fillColor: colors.surfaceInteractive,
+              contentPadding:
+                  const EdgeInsets.symmetric(horizontal: 16, vertical: 18),
               border: OutlineInputBorder(
                 borderRadius: BorderRadius.circular(AgencyRadius.md),
-                borderSide: BorderSide.none,
+                borderSide: BorderSide(color: colors.borderDefault),
+              ),
+              enabledBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(AgencyRadius.md),
+                borderSide: BorderSide(color: colors.borderDefault),
+              ),
+              focusedBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(AgencyRadius.md),
+                borderSide: BorderSide(color: colors.actionPrimary, width: 1.5),
               ),
             ),
           ),
           const SizedBox(height: AgencySpacing.md),
-          if (_secondsLeft > 0)
-            Center(
-              child: Text('You can request another code in $countdown',
-                  style:
-                      TextStyle(fontSize: 12, color: colors.contentSecondary)),
-            )
-          else
-            Center(
-              child: TextButton(
-                onPressed: _busy ? null : _resend,
-                child: const Text('Resend code'),
-              ),
+          SizedBox(
+            height: 48,
+            child: Center(
+              child: _secondsLeft > 0
+                  ? Text('You can request another code in $countdown',
+                      style: TextStyle(
+                          fontSize: 12, color: colors.contentSecondary))
+                  : TextButton(
+                      onPressed: _busy ? null : _resend,
+                      child: const Text('Resend code'),
+                    ),
             ),
+          ),
           const SizedBox(height: AgencySpacing.lg),
           FilledButton(
             onPressed: _busy ? null : _verify,

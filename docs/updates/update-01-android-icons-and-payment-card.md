@@ -2,7 +2,7 @@
 
 - **Date:** 2026-11-23
 - **App:** BazarBee (`com.gobazarbee.app`)
-- **Version:** 0.5.4 (versionCode 21)
+- **Version:** 0.5.5 (versionCode 22)
 - **Branch:** `feat/product-media-upload`
 
 ## 1. Android launcher icon
@@ -157,6 +157,21 @@ A unit test (`d2c_cart_browse_test.dart`) pins both rules.
   app”** using the custom scheme.
 - Plain-text alternatives carry the support address and the app fallback.
 
+### Sol review pass (0.5.5)
+
+- Empty-email feedback is inline under the field, with **“Enter your email
+  address.”** vs **“Enter a valid email address.”**; the field gets the error
+  border and the address is unfocused before the request so the full value
+  shows.
+- The OTP code field has a visible bordered/filled affordance and a primary
+  focus ring.
+- The resend row has a fixed 48dp height, so **Verify** and **Change email** no
+  longer jump between the countdown and **Resend code**.
+- The countdown formats as `mm:ss` (`01:00`, not `00:60`).
+- The D2C segment label is **Consumer**, so it no longer wraps at 390px.
+- Email support footer and app-fallback copy darken to `#5B6478`; the repeated
+  “ignore/no action” sentence was removed from the footer.
+
 ### Remaining release step
 
 The https App Link still needs the **Play App Signing** SHA-256 in
@@ -176,9 +191,17 @@ flutter build appbundle --release --no-pub `
 |---|---|
 | Artifact | `apps/prototype_app/build/app/outputs/bundle/release/app-release.aab` |
 | Size | 57.85 MB |
-| SHA-256 | `2CE81E9E50A4E481C22151930CAE6F1625ACAE885D6BE0CBC8E72ED3FE2B104E` |
+| SHA-256 | `759331A8D58616B7264D6C42A29CACE292EA22260E9905F61CE5BD2D8DE3119A` |
 | Signing | upload key, `jar verified` |
 | Certificate | `4F:87:27:D0:94:FC:53:AB:04:8F:4F:6C:B8:69:D4:3E:04:79:57:00:3A:F8:10:C8:7F:1A:EA:75:4C:AF:76:08` |
+
+### Web cache note
+
+The edge held `main.dart.js` for four hours, so this deploy was cache-busted by
+versioning the bootstrap (`flutter_bootstrap.js?v=221124c` in `index.html`) and
+the loader entrypoint (`main.dart.js?v=221124c` in the bootstrap build config).
+Apply the same version query on future web deploys, or purge the Cloudflare
+cache.
 
 ### Build history
 
@@ -188,6 +211,7 @@ flutter build appbundle --release --no-pub `
 | 0.5.2 | 19 | + home layout / header logo | `0DBDC3483822349B7A2AC75DFEEEE527337DA6AEF8F78CC2DC9EAF40A56E2719` |
 | 0.5.3 | 20 | + cart per-SKU related deals fix | `1B7390DDD1E873360526DD61AB72F2EBC1329F93BE173BB56E4274F8A5198F60` |
 | 0.5.4 | 21 | + mail flow UX and email templates | `2CE81E9E50A4E481C22151930CAE6F1625ACAE885D6BE0CBC8E72ED3FE2B104E` |
+| 0.5.5 | 22 | + Sol review polish (inline errors, OTP affordance, email contrast) | `759331A8D58616B7264D6C42A29CACE292EA22260E9905F61CE5BD2D8DE3119A` |
 
 ## Verification
 
@@ -195,7 +219,9 @@ flutter build appbundle --release --no-pub `
 - `flutter test` — 318 passing (added the related-deals test; home-grid golden regenerated)
 - Web auth flow re-captured: validation, OTP inbox/resend, friendly 429, web-specific link confirmation
 - Email templates re-rendered with the production logo URL and new footer
-- Merged release manifest: `versionCode 21`, `versionName 0.5.4`,
+- Production web re-captured after the cache-bust: inline validation, bordered
+  OTP field, `01:00` countdown, stable resend row, resend confirmed
+- Merged release manifest: `versionCode 22`, `versionName 0.5.5`,
   `bazarbee://open/auth/email` fallback present,
   `android:icon` + `android:roundIcon`
 - AAB contains both `mipmap-anydpi-v26` adaptive icons, no legacy
