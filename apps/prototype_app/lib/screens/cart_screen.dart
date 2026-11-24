@@ -357,6 +357,40 @@ class _AutoDeliveryBinderState extends ConsumerState<_AutoDeliveryBinder> {
   Widget build(BuildContext context) => widget.child;
 }
 
+/// Related products for one cart line.
+///
+/// The line's own product is excluded by product/variant id (not the cart-line
+/// id), and same-aisle items rank before same-brand items, then the rest.
+List<Product> relatedDealsForCartLine(
+    CartLineItem line, List<Product> catalogue) {
+  final current = catalogueProductForCartLine(line, catalogue);
+  final candidates = catalogue
+      .where((p) => p.id != line.productId && p.cartVariantId != line.variantId)
+      .toList();
+
+  final aisle = current == null
+      ? null
+      : (current.categoryPath.isNotEmpty
+          ? current.categoryPath.last.toLowerCase()
+          : current.categoryLabel?.toLowerCase());
+  final brand = (current?.brand ?? line.title.split(' ').first).toLowerCase();
+
+  int relevance(Product p) {
+    var score = 0;
+    if (aisle != null && aisle.isNotEmpty) {
+      final sameAisle =
+          p.categoryPath.any((name) => name.toLowerCase() == aisle) ||
+              p.categoryLabel?.toLowerCase() == aisle;
+      if (sameAisle) score += 2;
+    }
+    if (brand.isNotEmpty && p.brand?.toLowerCase() == brand) score += 1;
+    return score;
+  }
+
+  candidates.sort((a, b) => relevance(b).compareTo(relevance(a)));
+  return candidates.take(6).toList();
+}
+
 /// A cart line with a per-SKU "Related deals" expander: tapping reveals a
 /// horizontal rail of related products for that item.
 class _CartLineWithDeals extends ConsumerStatefulWidget {
@@ -372,20 +406,8 @@ class _CartLineWithDeals extends ConsumerStatefulWidget {
 class _CartLineWithDealsState extends ConsumerState<_CartLineWithDeals> {
   bool _open = false;
 
-  List<Product> get _related {
-    final line = widget.item;
-    final candidates = widget.catalogue
-        .where((p) => p.id != line.id && p.cartVariantId != line.id)
-        .toList();
-    // Same-brand products first, then the rest.
-    final brand = line.title.split(' ').first.toLowerCase();
-    candidates.sort((a, b) {
-      final sa = (a.brand?.toLowerCase() == brand) ? 1 : 0;
-      final sb = (b.brand?.toLowerCase() == brand) ? 1 : 0;
-      return sb.compareTo(sa);
-    });
-    return candidates.take(6).toList();
-  }
+  List<Product> get _related =>
+      relatedDealsForCartLine(widget.item, widget.catalogue);
 
   @override
   Widget build(BuildContext context) {

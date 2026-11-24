@@ -2,7 +2,7 @@
 
 - **Date:** 2026-11-23
 - **App:** BazarBee (`com.gobazarbee.app`)
-- **Version:** 0.5.2 (versionCode 19)
+- **Version:** 0.5.3 (versionCode 20)
 - **Branch:** `feat/product-media-upload`
 
 ## 1. Android launcher icon
@@ -106,6 +106,26 @@ emulator at 720×1280:
   same 12dp gutter; the two-column cards reach the 12dp edge on both sides
 - `u011` home-grid golden regenerated for the new 12dp layout
 
+## 4. Cart per-SKU “Related deals”
+
+Every cart line already had an expandable **Related deals** swimlane. It had
+two correctness bugs:
+
+- the current product appeared in its own rail — the filter compared product
+  and variant ids against the **cart-line id** (`cali_…`), which can never
+  match;
+- ranking used the first word of the title as a brand, so “related” was just
+  same-brand first and then catalogue order.
+
+Fix in `relatedDealsForCartLine()`:
+
+- exclude the line's own product by `productId` and variant by `variantId`;
+- rank **same aisle** first (from the product's category path), then same
+  brand, then the rest;
+- cap the rail at six products.
+
+A unit test (`d2c_cart_browse_test.dart`) pins both rules.
+
 ## Build
 
 ```powershell
@@ -118,8 +138,8 @@ flutter build appbundle --release --no-pub `
 | | |
 |---|---|
 | Artifact | `apps/prototype_app/build/app/outputs/bundle/release/app-release.aab` |
-| Size | 57.84 MB |
-| SHA-256 | `0DBDC3483822349B7A2AC75DFEEEE527337DA6AEF8F78CC2DC9EAF40A56E2719` |
+| Size | 57.85 MB |
+| SHA-256 | `1B7390DDD1E873360526DD61AB72F2EBC1329F93BE173BB56E4274F8A5198F60` |
 | Signing | upload key, `jar verified` |
 | Certificate | `4F:87:27:D0:94:FC:53:AB:04:8F:4F:6C:B8:69:D4:3E:04:79:57:00:3A:F8:10:C8:7F:1A:EA:75:4C:AF:76:08` |
 
@@ -129,12 +149,13 @@ flutter build appbundle --release --no-pub `
 |---|---|---|---|
 | 0.5.1 | 18 | icons + payment card | `229920456A09C1ADCAA7B106F630282FCD6050591DFB27F5FB3E60684DC09D6D` |
 | 0.5.2 | 19 | + home layout / header logo | `0DBDC3483822349B7A2AC75DFEEEE527337DA6AEF8F78CC2DC9EAF40A56E2719` |
+| 0.5.3 | 20 | + cart per-SKU related deals fix | `1B7390DDD1E873360526DD61AB72F2EBC1329F93BE173BB56E4274F8A5198F60` |
 
 ## Verification
 
 - `flutter analyze` — no issues
-- `flutter test` — 317 passing (home-grid golden regenerated)
-- Merged release manifest: `versionCode 19`, `versionName 0.5.2`,
+- `flutter test` — 318 passing (added the related-deals test; home-grid golden regenerated)
+- Merged release manifest: `versionCode 20`, `versionName 0.5.3`,
   `android:icon` + `android:roundIcon`
 - AAB contains both `mipmap-anydpi-v26` adaptive icons, no legacy
   `drawable/ic_launcher.xml`

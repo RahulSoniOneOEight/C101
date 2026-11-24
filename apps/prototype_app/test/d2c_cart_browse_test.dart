@@ -71,6 +71,43 @@ void main() {
     expect(find.text('My Orders'), findsWidgets);
   });
 
+  test('per-line related deals exclude the item and prefer its aisle', () {
+    const line = CartLineItem(
+      id: 'cali_1',
+      title: 'Jaquar Cistern',
+      quantity: 1,
+      productId: 'p_jaquar',
+      variantId: 'v_jaquar',
+    );
+    const catalogue = <Product>[
+      Product(
+        id: 'p_jaquar',
+        title: 'Jaquar Cistern',
+        variantId: 'v_jaquar',
+        brand: 'Jaquar',
+        categoryLabel: 'Sanitary & Bath Fittings',
+        categoryPath: <String>['Bathroom & Plumbing', 'Sanitary & Bath Fittings'],
+      ),
+      Product(
+        id: 'p_jaquar2',
+        title: 'Jaquar Spout',
+        brand: 'Jaquar',
+        categoryLabel: 'Sanitary & Bath Fittings',
+        categoryPath: <String>['Bathroom & Plumbing', 'Sanitary & Bath Fittings'],
+      ),
+      Product(
+        id: 'p_havells',
+        title: 'Havells Wire',
+        brand: 'Havells',
+        categoryPath: <String>['Lighting & Electrical', 'Wires'],
+      ),
+    ];
+
+    final related = relatedDealsForCartLine(line, catalogue);
+    expect(related.map((p) => p.id), isNot(contains('p_jaquar')));
+    expect(related.first.id, 'p_jaquar2');
+  });
+
   testWidgets('Browse tab uses the icon-led category rail', (tester) async {
     await tester.pumpWidget(await _host(const BrowseScreen()));
     await tester.pump();
