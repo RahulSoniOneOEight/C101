@@ -94,6 +94,7 @@ export function policyMetadata(slug: PolicySlug): Metadata {
   return {
     title: definition.title,
     description: definition.description,
+    alternates: { canonical: definition.href },
     robots: policyIsDraft(definition) ? { index: false, follow: false } : { index: true, follow: true },
   };
 }

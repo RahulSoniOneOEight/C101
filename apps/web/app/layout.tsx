@@ -42,7 +42,6 @@ export const metadata: Metadata = {
   description: SITE_DESCRIPTION,
   applicationName: SITE_NAME,
   category: "shopping",
-  alternates: { canonical: "/" },
   robots: {
     index: true,
     follow: true,

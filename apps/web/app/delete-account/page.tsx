@@ -5,6 +5,7 @@ export const metadata: Metadata = {
   title: "Delete your account",
   description:
     "How to request deletion of your BazarBee account and what happens to your data.",
+  alternates: { canonical: "/delete-account" },
   robots: { index: true, follow: true },
 };
 

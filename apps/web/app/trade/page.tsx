@@ -23,7 +23,10 @@ import { TradeNav } from "./trade-nav";
 export const dynamic = "force-dynamic";
 
 export const metadata = {
-  title: "BazarBee Trade",
+  title: "Trade & bulk buying",
+  description:
+    "BazarBee Trade: negotiated tiers, MOQ, GST invoices, credit and quotation tools for contractors and businesses.",
+  alternates: { canonical: "/trade" },
 };
 
 const CAPABILITIES = [

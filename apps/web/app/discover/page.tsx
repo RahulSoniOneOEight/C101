@@ -20,6 +20,7 @@ export const dynamic = "force-dynamic";
 export const metadata = {
   title: "Discover",
   description: "Find the right aisle by task, category or brand.",
+  alternates: { canonical: "/discover" },
 };
 
 function brandsOf(products: ComposedProduct[]): Array<{ name: string; count: number }> {

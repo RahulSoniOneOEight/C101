@@ -6,6 +6,7 @@ export const dynamic = "force-static";
 export const metadata = {
   title: "Policies",
   description: "BazarBee terms, refunds, shipping, privacy, contact and company information.",
+  alternates: { canonical: "/policies" },
   robots: POLICY_DRAFT ? { index: false, follow: false } : undefined,
 };
 

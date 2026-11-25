@@ -37,6 +37,7 @@ export const dynamic = "force-dynamic";
 
 export const metadata = {
   title: "BazarBee · Everything you need, delivered",
+  alternates: { canonical: "/" },
 };
 
 function DefaultHero({ featured }: { featured: ComposedProduct | null }) {

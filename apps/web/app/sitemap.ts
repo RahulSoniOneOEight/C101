@@ -10,13 +10,9 @@ const STATIC_ROUTES = [
   { path: "/search", changeFrequency: "daily", priority: 0.9 },
   { path: "/discover", changeFrequency: "weekly", priority: 0.7 },
   { path: "/trade", changeFrequency: "weekly", priority: 0.7 },
-  { path: "/about", changeFrequency: "monthly", priority: 0.4 },
-  { path: "/contact", changeFrequency: "monthly", priority: 0.4 },
+  // Draft policy pages are noindexed by lib/policies.ts until legal approval.
+  // Keep them out of the sitemap; add them when POLICIES_APPROVED=true.
   { path: "/privacy", changeFrequency: "monthly", priority: 0.3 },
-  { path: "/terms", changeFrequency: "monthly", priority: 0.3 },
-  { path: "/refunds", changeFrequency: "monthly", priority: 0.3 },
-  { path: "/shipping", changeFrequency: "monthly", priority: 0.3 },
-  { path: "/policies", changeFrequency: "monthly", priority: 0.3 },
   { path: "/delete-account", changeFrequency: "monthly", priority: 0.2 },
 ] as const;
 
