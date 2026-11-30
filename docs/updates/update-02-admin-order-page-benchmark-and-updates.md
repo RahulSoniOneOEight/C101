@@ -23,6 +23,49 @@ Shopify needs apps (or Plus B2B) to match.
 
 ---
 
+## 1a. QC baseline and staging comparison (2026-11-30 / 12-01)
+
+This is the state the fixes below were measured against.
+
+### Staging vs production order
+
+| | Staging #255 | Production #16 |
+|---|---|---|
+| Item allocation | **Allocated** | **Not allocated** |
+| Delivery | **Booked**, tracking `SIM-152D...`, update-status control | **Awaiting shipment**, no shipment, no control |
+| Commission | ₹119.70 | ₹0.00 |
+| Sales channel | B2C Storefront | Default Sales Channel |
+| Variant -> inventory links | 3 | **0** |
+| Offer `manage_inventory` | `true` | `false` (all 140 active offers) |
+| Available actions | Cancel | Cancel, disabled capture |
+
+Staging's working order used an offer with `manage_inventory=true` and an
+offer-level inventory link; the order variant itself had no variant link. Three
+variant links exist elsewhere in staging. Production has zero variant links and
+every active offer is untracked, so new orders cannot allocate.
+
+### Other pages observed
+
+| Area | Observation | Consequence |
+|---|---|---|
+| Customers | 16 records, every account shows **Guest** (`has_account=false`), names `-`, five `guest-quote+...@bazarbee.invalid` rows at the top | Registered shoppers are indistinguishable from guest checkouts; no order count, spend or last order |
+| Products | No price or stock columns; names truncate at ~30 chars; 20 rows/page | Price anomalies and stock issues are invisible in the list |
+| Promotions | ORDER10 and FLAT5 active; list shows type/method but no discount value or redemptions | Operators must open each promotion to know what it does |
+| Settings | Store name **Mercur Marketplace**, default region `-`, default location a seller warehouse, 1 sales channel, 0 tax rates | Branding/defaults wrong; GST is not configured |
+| Inventory | 1,727 items, 87 pages, **Product column blank on every row**, stock placeholder 100/1000 | Items are not linked to products; stock is not operational |
+| Shipments / Returns / Settlements | 0 records, labels say simulated; settlements have no payout execution | Finance and fulfillment are not live |
+| Order delivery & returns | 53 carts, "No order group", customer UUIDs | Not a usable order queue; duplicates Orders/Shipments/Returns |
+| Accessibility | axe: 18 unnamed buttons on Orders, 7 on detail, 2 images without alt; 768 px clips the total column | Critical a11y gaps; responsive table needs work |
+
+**Fixed in this update:** order customer/payment/fulfillment columns, order
+search, production badges, product staging copy, product B2C minor-unit display.
+
+**Still open:** P0-5 order money formatter, 140-offer `manage_inventory`, GST
+rates and default region, price cleanup, order actions, customer/account sync,
+accessibility.
+
+---
+
 ## 2. Already shipped (2026-11-30 / 12-01)
 
 | Area | Change | Evidence |
@@ -516,7 +559,7 @@ pages.
 - 140/140 linked items have stock > 0 (placeholder 100).
 - 140/140 active offers have `manage_inventory=false`; staging's working offer
   has `true`.
-- Product/variant link table is empty in staging too; the offer-level flag and
+- The staging order variant also has no variant link; the offer-level flag and
   link are the operative path.
 
 ### Products page (2026-12-01)
