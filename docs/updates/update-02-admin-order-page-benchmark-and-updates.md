@@ -1,7 +1,7 @@
 # Update 2 - Admin operations: order/product QC, commerce IA and Shopify benchmark
 
 - **Date:** 2026-12-01
-- **Status:** In progress - P0 decisions pending; product-page cleanup shipped; commerce IA decisions confirmed
+- **Status:** In progress - P0 decisions pending; product-page cleanup shipped; commerce IA first pass deployed and QC'd
 - **Branch:** `feat/product-media-upload`
 - **Commits:** `3dd36a1` (order list + production badges + product create guard), `5b0f675` (order-group search), `9e6d5651` (products staging cleanup + B2C minor units)
 - **Scope:** admin order list and detail, products list/create/update, merchandising banner studio, content badges, Product Studio create flow, commerce operations navigation (COD, settlements, fulfillment, returns, seller activity, inventory requests, delivery rates)
@@ -76,6 +76,7 @@ accessibility.
 | Product Studio | Badge reads **Production**; Create button is disabled until title, category and a saved variant (seller, SKU, details) exist, with an explicit hint | `Before creating: add title, category, seller, SKU and details on every variant.` |
 | Product create | End-to-end API create tested (`201`, product + variant + offer), then the test product and offer were removed | `prod_01M8PYDBV63RS0S11VF0RQ5SRH` created and deleted |
 | Products page | Removed remaining staging copy; content/editorial badges are environment-aware; content preview defaults to same-origin instead of the staging API; B2C price now formatted in minor units | `₹1,771` B2C / `₹1,682` B2B; no visible `stag` text on product pages |
+| Navigation | Commerce ops nav regrouped: Orders -> Fulfillment/Shipments/Returns; Inventory -> Inventory requests; Sellers -> Seller health; Finance -> COD collections/Settlements; headings renamed | Bundle `index-DvFvfQ10.js`; nav and headings verified in production |
 | Durability | Admin order-list patch is version-pinned in `scripts/patch-mercur-admin.mjs`; order search route in `scripts/patch-mercur-order-search.mjs`; both wired into the backend Dockerfile | `3dd36a1`, `5b0f675` |
 
 Deployment note: the live admin bundle was rebuilt in the production image
@@ -376,6 +377,85 @@ remain open for implementation.
 
 ---
 
+## 2e. Implementation and post-change QC (2026-12-01)
+
+### What shipped to production
+
+- Nav parents and labels: **Orders**, **Catalog** (Products), **Inventory**,
+  **Customers**, **Promotions**, **Sellers** (Stores), **Finance** (Payouts),
+  **Price lists**, **Merchandising**, **Editorial**, **Delivery rates**,
+  **Settings**.
+- Custom routes nested under parents using `RouteConfig.nested` with the
+  **route path** (leading slash is required):
+  - Orders -> **Fulfillment** (`/order-statuses`, renamed from "Order delivery &
+    returns"), **Shipments**, **Returns**.
+  - Inventory -> **Reservations** (built-in) and **Inventory requests**.
+  - Sellers -> **Reviews** (built-in) and **Seller health**
+    (`/seller-activity`, renamed from "Seller activity").
+  - Finance -> **Settlements** (`/settlement-statements`) and **COD
+    collections** (`/cod`).
+- Page headings renamed: Fulfillment, Seller health, Settlements, COD
+  collections.
+- Delivery rates remains a top-level item at rank 95, directly above Settings.
+- Deployed bundle `/dashboard/assets/index-DvFvfQ10.js`; previous bundle kept as
+  `apps/admin/dist.bak-20261130-212120`.
+
+### Decisions: shipped vs pending
+
+| Decision | Shipped | Pending |
+|---|---|---|
+| Fulfillment queue = Orders saved view | Fulfillment page nested under Orders, with Shipments/Returns siblings | A true saved view/filter on the native Orders table; remove the separate workbench route once that exists |
+| Seller health | Nav label, page heading and Sellers placement | SLA, catalog completeness and COD dues metrics; the page is still activity-only |
+| Inventory requests under Catalog -> Inventory | Nested under Inventory | None for placement; approval/stock effects remain as before |
+
+### QC evidence
+
+| Check | Result | Evidence |
+|---|---|---|
+| Nav grouping | Pass | Orders shows Fulfillment/Shipments/Returns; Sellers shows Reviews/Seller health; Finance shows Settlements/COD collections; Inventory shows Reservations/Inventory requests |
+| Direct routes | Pass | All eight routes load; headings match the new labels |
+| Orders list/search | Pass | Customer, Authorized and Not fulfilled columns; `16`, `jayeshdangra@gmail.com` and `#G14` return the right group |
+| Order detail | Pass with P0-5 | `#16` opens; COD banner and disabled capture are correct; totals still show 100x |
+| Product page | Pass | B2C ₹1,771 / B2B ₹1,682 for both offers; new product shows Production and disabled Create |
+| Merchandising | Pass | Banner studio shows Production; Create banner opens the editor |
+| Console errors | Pass | No console errors across the checked pages |
+| Children discoverability | Partial | Children render only when the parent is the active route; they are not visible from an unrelated page |
+| Delivery rates placement | Partial | Accessible at rank 95 above Settings, not inside Settings |
+
+### Regressions and risks from the nav change
+
+1. **Children are active-parent-only.** Navigating to `/orders` shows
+   Fulfillment/Shipments/Returns; from `/customers` those children are not in the
+   DOM. Operators must open the parent to discover them. Mitigation: persistent
+   expand/collapse or a hover flyout.
+2. **`nested` must be a route path, not a parent id.** The first build used
+   `nested: "orders"` and the custom items disappeared; `nested: "/orders"`
+   works. This is an SDK gotcha for future routes.
+3. **Delivery rates is not under Settings.** The Settings section only renders
+   `/settings/*` routes; moving the page to `/settings/delivery-rates` (with a
+   redirect from `/delivery-rates`) is required for the doc's target.
+4. **P0-5 remains.** The nav is correct, but order #16 still shows ₹1,78,145
+   instead of ₹1,781.45; fix this before order actions.
+5. **Seller health is a rename, not a health view.** SLA, catalog completeness
+   and COD dues are not on the page yet.
+6. **No true saved view.** Fulfillment is a nested page, not an Orders filter;
+   the doc's "saved view first" decision is only partially implemented.
+7. **Duplicate parent anchors in the DOM.** The rendered sidebar shows one row,
+   but the DOM exposes two anchors for some parents (desktop/mobile variants);
+   verify keyboard and screen-reader behavior.
+
+### Next
+
+1. P0-5 order money formatter.
+2. Persistent nav expansion (or show children on hover) and an accessibility
+   check of the grouped sidebar.
+3. Move Delivery rates to `/settings/delivery-rates` with a redirect.
+4. Add Seller health metrics (SLA, catalog completeness, COD dues).
+5. Replace the Fulfillment workbench with an Orders saved view when the native
+   Orders filter supports it.
+
+---
+
 ## 3. Benchmark method
 
 - 12 dimensions weighted to order operations (list clarity, search, filters,
@@ -525,9 +605,9 @@ not to clone Shopify.
    order actions.
 
 **Decided on 2026-12-01 (section 2d):** commerce IA choices are Orders saved
-view, Seller health and Catalog -> Inventory -> Requests. The remaining
-approval is the implementation bundle: nav regroup, redirects and level 2/3
-pages.
+view, Seller health and Catalog -> Inventory -> Requests. The first nav pass is
+shipped (section 2e); remaining work is the true Orders saved view, Seller
+health metrics, Delivery rates under Settings and P0-5.
 
 ---
 
