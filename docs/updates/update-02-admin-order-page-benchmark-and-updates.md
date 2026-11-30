@@ -1,7 +1,7 @@
 # Update 2 - Admin operations: order/product QC, commerce IA and Shopify benchmark
 
 - **Date:** 2026-12-01
-- **Status:** In progress - P0 decisions pending; product-page cleanup shipped; commerce IA first pass deployed; external QC complete (DeepSeek V4 Pro; Sol 6 blocked)
+- **Status:** In progress - P0-5 order money fixed; product-page cleanup shipped; commerce IA first pass deployed; external QC complete (Sol 6 blocked; DeepSeek Pro/Terra)
 - **Branch:** `feat/product-media-upload`
 - **Commits:** `3dd36a1` (order list + production badges + product create guard), `5b0f675` (order-group search), `9e6d5651` (products staging cleanup + B2C minor units)
 - **Scope:** admin order list and detail, products list/create/update, merchandising banner studio, content badges, Product Studio create flow, commerce operations navigation (COD, settlements, fulfillment, returns, seller activity, inventory requests, delivery rates)
@@ -77,6 +77,7 @@ accessibility.
 | Product create | End-to-end API create tested (`201`, product + variant + offer), then the test product and offer were removed | `prod_01M8PYDBV63RS0S11VF0RQ5SRH` created and deleted |
 | Products page | Removed remaining staging copy; content/editorial badges are environment-aware; content preview defaults to same-origin instead of the staging API; B2C price now formatted in minor units | `₹1,771` B2C / `₹1,682` B2B; no visible `stag` text on product pages |
 | Navigation | Commerce ops nav regrouped: Orders -> Fulfillment/Shipments/Returns; Inventory -> Inventory requests; Sellers -> Seller health; Finance -> COD collections/Settlements; Delivery rates moved into Settings; headings renamed | Bundle `index-B9lNLrgz.js`; nav, settings entry and headings verified in production |
+| Order money | Minor-unit formatting applied across the order list, detail, payments and activity; #16 verified at ₹1,771 line / ₹99 shipping / ₹1,781.45 total | Bundle `index-bA5pNfjF.js`; no 100× values remain on the order page |
 | Durability | Admin order-list patch is version-pinned in `scripts/patch-mercur-admin.mjs`; order search route in `scripts/patch-mercur-order-search.mjs`; both wired into the backend Dockerfile | `3dd36a1`, `5b0f675` |
 
 Deployment note: the live admin bundle was rebuilt in the production image
@@ -398,8 +399,8 @@ remain open for implementation.
   collections.
 - Delivery rates moved to **Settings -> Delivery rates**
   (`/settings/delivery-rates`); the old `/delivery-rates` route redirects there.
-- Deployed bundle `/dashboard/assets/index-B9lNLrgz.js`; previous bundle kept
-  as `apps/admin/dist.bak-20261130-212755`.
+- Deployed bundle `/dashboard/assets/index-bA5pNfjF.js`; previous bundle kept
+  as `apps/admin/dist.bak-20261130-213923`.
 
 ### Decisions: shipped vs pending
 
@@ -417,7 +418,7 @@ remain open for implementation.
 | Nav grouping | Pass | Orders shows Fulfillment/Shipments/Returns; Sellers shows Reviews/Seller health; Finance shows Settlements/COD collections; Inventory shows Reservations/Inventory requests |
 | Direct routes | Pass | All eight routes load; headings match the new labels |
 | Orders list/search | Pass | Customer, Authorized and Not fulfilled columns; `16`, `jayeshdangra@gmail.com` and `#G14` return the right group |
-| Order detail | Pass with P0-5 | `#16` opens; COD banner and disabled capture are correct; totals still show 100x |
+| Order detail | Pass | `#16` opens; COD banner and disabled capture correct; line ₹1,771, shipping ₹99, total ₹1,781.45, authorized/outstanding ₹1,781.45 |
 | Product page | Pass | B2C ₹1,771 / B2B ₹1,682 for both offers; new product shows Production and disabled Create |
 | Merchandising | Pass | Banner studio shows Production; Create banner opens the editor |
 | Console errors | Pass | No console errors across the checked pages |
@@ -450,7 +451,7 @@ the Sol model (an API key or an account with access).
 | Seller health | Partial | Activity-only page with an explicit disclaimer; metrics pending |
 | Finance | Partial | COD/Settlements grouped under Finance; reconciliation not evidenced |
 | Delivery rates | Fail at review time | **Fixed after review:** Settings entry + redirect |
-| Order money | Fail | P0-5 open (100x) |
+| Order money | Fail at review time | **Fixed after review:** order #16 now ₹1,771 line / ₹99 shipping / ₹1,781.45 total |
 | Accessibility / 768 | Fail | Baseline 18/7 unnamed buttons, 2 images without alt, clipped total; open |
 | Console errors | Pass (limited) | No errors in the checked flows |
 
@@ -472,7 +473,7 @@ decisions are only fractionally implemented and two P0 blockers remain.
 | Seller health | Label only | Nav/heading/placement shipped; SLA, catalog completeness and COD dues absent |
 | Inventory requests = Catalog -> Inventory | Half implemented | Requests nested under Inventory, but Inventory remains top-level |
 | Delivery rates in Settings | Pass | `/settings/delivery-rates`; old route redirects |
-| Order detail money | Fail (P0) | 100x error remains (P0-5) |
+| Order detail money | Fail (P0) | **Fixed after review:** line ₹1,771 / shipping ₹99 / total ₹1,781.45 |
 | Accessibility / 768 | Fail | Baseline 18/7 unnamed buttons, 2 images without alt, clipped total |
 | Deployment durability | Partial (P0 risk) | Container-level bundle; not yet a reproducible image build |
 
@@ -505,8 +506,9 @@ DeepSeek's additional findings:
 3. **Delivery rates placement (resolved).** Moved to
    `/settings/delivery-rates` with a redirect from `/delivery-rates`; verify the
    Settings active state and old bookmarks.
-4. **P0-5 remains.** The nav is correct, but order #16 still shows ₹1,78,145
-   instead of ₹1,781.45; fix this before order actions.
+4. **P0-5 fixed after the external review.** Order #16 now shows ₹1,771 line,
+   ₹99 shipping and ₹1,781.45 total; keep the minor-unit formatter in the patch
+   script and verify it on redeploy.
 5. **Seller health is a rename, not a health view.** SLA, catalog completeness
    and COD dues are not on the page yet.
 6. **No true saved view.** Fulfillment is a nested page, not an Orders filter;
@@ -528,7 +530,7 @@ DeepSeek's additional findings:
 
 ### Next
 
-1. **P0:** order money formatter (P0-5) and a reproducible image build with
+1. **P0:** a reproducible image build with
    `MERCUR_BACKEND_URL=https://ops.gobazarbee.com`.
 2. **P1:** persistent nav expansion (or hover) and an accessibility pass on the
    grouped sidebar.
@@ -583,7 +585,7 @@ DeepSeek's additional findings:
 | P0-2 | COD capture contradiction | COD is a payment method with its own rules | Banner says "Do not capture"; card says "ready to be captured" + disabled button | Hide capture for COD; show "Collect at delivery" + dues link | No capture action or copy on COD orders |
 | P0-3 | Refund / return / cancel | Refund, create return, exchange, cancel with reason and restock | Only Cancel | Add contextual **Refund**, **Create return**, **Cancel** with confirmation and reason | Each action writes the correct order/return/refund record and timeline event |
 | P0-4 | Allocation flag | Stock tracked per offer/location | 140 active offers have `manage_inventory=false`; staging's working offer is `true` | `UPDATE offer SET manage_inventory=true WHERE deleted_at IS NULL` | New order reserves stock and reaches "Allocated" |
-| P0-5 | Money units on order pages | Amounts render in the storefront's major units | Product page fixed to ₹1,771, but order #16 still shows ₹1,77,100 line / ₹9,900 shipping / ₹1,78,145 total | Apply a minor-unit formatter to order list, detail, payments, activity and totals | Product ₹1,771 and order line ₹1,771 agree; totals match the storefront |
+| P0-5 | Money units on order pages (fixed) | Amounts render in the storefront's major units | Order #16 verified: line ₹1,771, shipping ₹99, total ₹1,781.45; no 100× values | Applied to order list, detail, payments and activity; keep in the patch script | Order and product totals agree with the storefront |
 
 ### P1 - daily queues
 
