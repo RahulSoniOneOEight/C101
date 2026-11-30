@@ -212,6 +212,10 @@ export default function SellerActivityPage() {
               and actor names are resolved from the current read model; raw IDs
               remain available on hover.
             </Text>
+            <Text size="small" className="mt-1 text-ui-fg-subtle">
+              This is the activity feed. SLA, catalog completeness and COD dues
+              are reviewed on Stores and Finance until the health metrics ship.
+            </Text>
           </div>
           <StatusBadge color="grey">
             {activity.data?.length ?? 0} changes
