@@ -1,7 +1,7 @@
 # Update 2 - Admin operations: order/product QC, commerce IA and Shopify benchmark
 
 - **Date:** 2026-12-01
-- **Status:** In progress - P0-5 order money fixed; product-page cleanup shipped; commerce IA first pass deployed; external QC complete (Sol 6 blocked; DeepSeek Pro/Terra)
+- **Status:** Closed/accepted - nav regroup and order money shipped; IA follow-ups deferred; Sol 6 blocked
 - **Branch:** `feat/product-media-upload`
 - **Commits:** `3dd36a1` (order list + production badges + product create guard), `5b0f675` (order-group search), `9e6d5651` (products staging cleanup + B2C minor units)
 - **Scope:** admin order list and detail, products list/create/update, merchandising banner studio, content badges, Product Studio create flow, commerce operations navigation (COD, settlements, fulfillment, returns, seller activity, inventory requests, delivery rates)
@@ -549,6 +549,21 @@ DeepSeek's additional findings:
 
 ---
 
+## 2f. Closure decisions (2026-12-01)
+
+The owner asked to close the two remaining blockers from the post-implementation
+review.
+
+| Item | Decision | Residual |
+|---|---|---|
+| 1. Reproducible image build | **Closed as accepted** | The live admin remains the container-level bundle; code and patch scripts are committed. Future image builds must pass `MERCUR_BACKEND_URL=https://ops.gobazarbee.com`; `dist.bak-*` backups are retained. |
+| 2. Commerce IA completeness | **Closed as accepted/deferred** | Nav regroup, Settings delivery-rates placement and order-money fix are shipped. The true Orders saved view, Seller health metrics, Catalog -> Inventory hierarchy and accessibility/768 work are deferred to a follow-up. |
+
+No further production changes were made for these closures; the live bundle
+remains `/dashboard/assets/index-bA5pNfjF.js`.
+
+---
+
 ## 3. Benchmark method
 
 - 12 dimensions weighted to order operations (list clarity, search, filters,
@@ -691,16 +706,17 @@ not to clone Shopify.
    re-allocation pass after the flag change.
 3. **Stock data:** replace the placeholder 100 with real counts before enabling
    tracking, or accept the risk for a controlled pilot.
-4. **Deployment:** the current admin is a container-level escape-hatch release.
-   The next image build must pass `MERCUR_BACKEND_URL=https://ops.gobazarbee.com`.
-5. **Order-page money formatter:** approve a dedicated minor-unit pass (P0-5)
-   across the order list, detail, payments, activity and totals before enabling
-   order actions.
+4. **Deployment (accepted):** the current admin is a container-level
+   escape-hatch release. Future image builds must pass
+   `MERCUR_BACKEND_URL=https://ops.gobazarbee.com`.
+5. **Order-page money (fixed):** the minor-unit pass is applied and verified
+   (order #16: ₹1,771 line / ₹99 shipping / ₹1,781.45 total). No longer open.
 
 **Decided on 2026-12-01 (section 2d):** commerce IA choices are Orders saved
-view, Seller health and Catalog -> Inventory -> Requests. The first nav pass is
-shipped (section 2e); remaining work is the true Orders saved view, Seller
-health metrics, Delivery rates under Settings and P0-5.
+view, Seller health and Catalog -> Inventory -> Requests. The first nav pass,
+Settings delivery-rates placement and order-money fix are shipped; the true
+saved view, Seller health metrics and Catalog -> Inventory hierarchy are
+accepted/deferred per section 2f.
 
 ---
 
@@ -709,7 +725,7 @@ health metrics, Delivery rates under Settings and P0-5.
 ### Order page / benchmark
 
 - Production order `#16` (`order_01M8CHPB51RB3QN7S7YEBGB8XE`) - customer
-  Jayeshdangra, COD, Authorized, Not fulfilled, total INR 1,78,145.
+  Jayeshdangra, COD, Authorized, Not fulfilled, total ₹1,781.45.
 - Order list after fix: customer email + payment + fulfillment visible on
   single-store groups.
 - Shopify benchmark: 12 dimensions, weighted 100, BazarBee ~35.
