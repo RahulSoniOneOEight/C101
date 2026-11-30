@@ -1,7 +1,7 @@
 # Update 2 - Admin operations: order/product QC, commerce IA and Shopify benchmark
 
 - **Date:** 2026-12-01
-- **Status:** Closed/accepted - nav regroup and order money shipped; IA follow-ups deferred; Sol 6 blocked
+- **Status:** Closed/accepted - nav regroup, order money and COD capture copy shipped; IA follow-ups deferred; Sol 6 blocked
 - **Branch:** `feat/product-media-upload`
 - **Commits:** `3dd36a1` (order list + production badges + product create guard), `5b0f675` (order-group search), `9e6d5651` (products staging cleanup + B2C minor units)
 - **Scope:** admin order list and detail, products list/create/update, merchandising banner studio, content badges, Product Studio create flow, commerce operations navigation (COD, settlements, fulfillment, returns, seller activity, inventory requests, delivery rates)
@@ -77,7 +77,8 @@ accessibility.
 | Product create | End-to-end API create tested (`201`, product + variant + offer), then the test product and offer were removed | `prod_01M8PYDBV63RS0S11VF0RQ5SRH` created and deleted |
 | Products page | Removed remaining staging copy; content/editorial badges are environment-aware; content preview defaults to same-origin instead of the staging API; B2C price now formatted in minor units | `₹1,771` B2C / `₹1,682` B2B; no visible `stag` text on product pages |
 | Navigation | Commerce ops nav regrouped: Orders -> Fulfillment/Shipments/Returns; Inventory -> Inventory requests; Sellers -> Seller health; Finance -> COD collections/Settlements; Delivery rates moved into Settings; headings renamed | Bundle `index-B9lNLrgz.js`; nav, settings entry and headings verified in production |
-| Order money | Minor-unit formatting applied across the order list, detail, payments and activity; #16 verified at ₹1,771 line / ₹99 shipping / ₹1,781.45 total | Bundle `index-bA5pNfjF.js`; no 100× values remain on the order page |
+| Order money | Minor-unit formatting applied across the order list, detail, payments and activity; #16 verified at ₹1,771 line / ₹99 shipping / ₹1,781.45 total | Bundle `index-D_mk3ITC.js`; no 100× values remain on the order page |
+| COD capture | Native payment copy now says the payment is pending and COD is collected at delivery; the custom payment card note matches; capture remains disabled | `Payment #A49K2ZP is pending. COD is collected at delivery; do not capture.` |
 | Durability | Admin order-list patch is version-pinned in `scripts/patch-mercur-admin.mjs`; order search route in `scripts/patch-mercur-order-search.mjs`; both wired into the backend Dockerfile | `3dd36a1`, `5b0f675` |
 
 Deployment note: the live admin bundle was rebuilt in the production image
@@ -399,8 +400,8 @@ remain open for implementation.
   collections.
 - Delivery rates moved to **Settings -> Delivery rates**
   (`/settings/delivery-rates`); the old `/delivery-rates` route redirects there.
-- Deployed bundle `/dashboard/assets/index-bA5pNfjF.js`; previous bundle kept
-  as `apps/admin/dist.bak-20261130-213923`.
+- Deployed bundle `/dashboard/assets/index-D_mk3ITC.js`; previous bundle kept
+  as `apps/admin/dist.bak-20261130-221126`.
 
 ### Decisions: shipped vs pending
 
@@ -418,7 +419,7 @@ remain open for implementation.
 | Nav grouping | Pass | Orders shows Fulfillment/Shipments/Returns; Sellers shows Reviews/Seller health; Finance shows Settlements/COD collections; Inventory shows Reservations/Inventory requests |
 | Direct routes | Pass | All eight routes load; headings match the new labels |
 | Orders list/search | Pass | Customer, Authorized and Not fulfilled columns; `16`, `jayeshdangra@gmail.com` and `#G14` return the right group |
-| Order detail | Pass | `#16` opens; COD banner and disabled capture correct; line ₹1,771, shipping ₹99, total ₹1,781.45, authorized/outstanding ₹1,781.45 |
+| Order detail | Pass | `#16` opens; line ₹1,771, shipping ₹99, total ₹1,781.45, authorized/outstanding ₹1,781.45; COD capture copy no longer says "ready to be captured" |
 | Product page | Pass | B2C ₹1,771 / B2B ₹1,682 for both offers; new product shows Production and disabled Create |
 | Merchandising | Pass | Banner studio shows Production; Create banner opens the editor |
 | Console errors | Pass | No console errors across the checked pages |
@@ -559,8 +560,9 @@ review.
 | 1. Reproducible image build | **Closed as accepted** | The live admin remains the container-level bundle; code and patch scripts are committed. Future image builds must pass `MERCUR_BACKEND_URL=https://ops.gobazarbee.com`; `dist.bak-*` backups are retained. |
 | 2. Commerce IA completeness | **Closed as accepted/deferred** | Nav regroup, Settings delivery-rates placement and order-money fix are shipped. The true Orders saved view, Seller health metrics, Catalog -> Inventory hierarchy and accessibility/768 work are deferred to a follow-up. |
 
-No further production changes were made for these closures; the live bundle
-remains `/dashboard/assets/index-bA5pNfjF.js`.
+No further production changes were made for these two closures at the time;
+subsequent P0-2 COD capture copy shipped in
+`/dashboard/assets/index-D_mk3ITC.js`.
 
 ---
 
@@ -602,7 +604,7 @@ remains `/dashboard/assets/index-bA5pNfjF.js`.
 | ID | Gap | Shopify reference | BazarBee now | Update | Acceptance |
 |---|---|---|---|---|---|
 | P0-1 | Fulfillment | Fulfill items, split by location, tracking, label, notify | Delivery card only; no action | Add **Fulfill / Create shipment**; unblock allocation | Order moves to Allocated -> Booked with a shipment and tracking |
-| P0-2 | COD capture contradiction | COD is a payment method with its own rules | Banner says "Do not capture"; card says "ready to be captured" + disabled button | Hide capture for COD; show "Collect at delivery" + dues link | No capture action or copy on COD orders |
+| P0-2 | COD capture contradiction (fixed) | COD is a payment method with its own rules | Banner and native payment copy now agree; capture remains disabled | Hide capture for COD; show "Collect at delivery" + dues link | No contradictory "ready to be captured" copy on COD orders |
 | P0-3 | Refund / return / cancel | Refund, create return, exchange, cancel with reason and restock | Only Cancel | Add contextual **Refund**, **Create return**, **Cancel** with confirmation and reason | Each action writes the correct order/return/refund record and timeline event |
 | P0-4 | Allocation flag | Stock tracked per offer/location | 140 active offers have `manage_inventory=false`; staging's working offer is `true` | `UPDATE offer SET manage_inventory=true WHERE deleted_at IS NULL` | New order reserves stock and reaches "Allocated" |
 | P0-5 | Money units on order pages (fixed) | Amounts render in the storefront's major units | Order #16 verified: line ₹1,771, shipping ₹99, total ₹1,781.45; no 100× values | Applied to order list, detail, payments and activity; keep in the patch script | Order and product totals agree with the storefront |
