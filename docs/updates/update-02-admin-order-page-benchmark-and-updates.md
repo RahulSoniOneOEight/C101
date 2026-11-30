@@ -424,6 +424,11 @@ remain open for implementation.
 | Console errors | Pass | No console errors across the checked pages |
 | Sol 6 review | Blocked | `model_not_found`: `gpt-6.2-sol-healthcare` is not supported with the Codex/ChatGPT account; base and `#high` variant both fail. Terra fallback used. |
 | External QC (DeepSeek V4 Pro) | Partial pass | Nav regroup correct; saved view, Seller health metrics and Catalog -> Inventory partial; P0-5 and image durability are blockers |
+
+Post-fix rerun after P0-5: orders list/search, product page, product create guard,
+merchandising editor, all eight moved routes and the console check still pass on
+bundle `index-bA5pNfjF.js`; the order page now shows ₹1,771 / ₹99 / ₹1,781.45
+and no 100× values.
 | Children discoverability | Partial | Children render only when the parent is the active route; they are not visible from an unrelated page |
 | Delivery rates placement | Pass | Present in Settings at `/settings/delivery-rates`; `/delivery-rates` redirects there |
 
