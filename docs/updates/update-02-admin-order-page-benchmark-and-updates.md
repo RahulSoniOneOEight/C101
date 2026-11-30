@@ -1,10 +1,10 @@
-# Update 2 - Admin order page: Shopify benchmark and update plan
+# Update 2 - Admin order and product pages: benchmark, QC and update plan
 
 - **Date:** 2026-12-01
-- **Status:** In progress - P0 decisions pending
+- **Status:** In progress - P0 decisions pending; product-page cleanup shipped
 - **Branch:** `feat/product-media-upload`
-- **Commits:** `3dd36a1` (order list + production badges + product create guard), `5b0f675` (order-group search)
-- **Scope:** admin order list and order detail, merchandising banner studio, Product Studio create flow
+- **Commits:** `3dd36a1` (order list + production badges + product create guard), `5b0f675` (order-group search), `9e6d5651` (products staging cleanup + B2C minor units)
+- **Scope:** admin order list and detail, products list/create/update, merchandising banner studio, content badges, Product Studio create flow
 - **Reference:** Shopify admin (2026) order list + order detail
 
 ---
@@ -32,12 +32,88 @@ Shopify needs apps (or Plus B2B) to match.
 | Merchandising | Banner studio badge reads **Production** on `ops.gobazarbee.com`; editor opens normally | `Banner studio · Production`; Create banner opens |
 | Product Studio | Badge reads **Production**; Create button is disabled until title, category and a saved variant (seller, SKU, details) exist, with an explicit hint | `Before creating: add title, category, seller, SKU and details on every variant.` |
 | Product create | End-to-end API create tested (`201`, product + variant + offer), then the test product and offer were removed | `prod_01M8PYDBV63RS0S11VF0RQ5SRH` created and deleted |
+| Products page | Removed remaining staging copy; content/editorial badges are environment-aware; content preview defaults to same-origin instead of the staging API; B2C price now formatted in minor units | `₹1,771` B2C / `₹1,682` B2B; no visible `stag` text on product pages |
 | Durability | Admin order-list patch is version-pinned in `scripts/patch-mercur-admin.mjs`; order search route in `scripts/patch-mercur-order-search.mjs`; both wired into the backend Dockerfile | `3dd36a1`, `5b0f675` |
 
 Deployment note: the live admin bundle was rebuilt in the production image
 container and swapped in as an escape-hatch release. The next full image build
 must pass `MERCUR_BACKEND_URL=https://ops.gobazarbee.com`, otherwise the old
 `api.gobazarbee.com` login path returns.
+
+---
+
+## 2b. Products page QC and staging cleanup (2026-12-01)
+
+Reviewed the products list, create product and update product flows, including
+Variants & offers, Pricing, Inventory, Activity and Review & visibility. The
+main flow is sound: required title/category, per-variant seller/SKU/details,
+save variant, price, review, publish.
+
+### Staging references removed
+
+| Where | Before | After |
+|---|---|---|
+| Product Studio -> Inventory item detail | `Staging ledger: X available, Y reserved (fixture data)` | `Fixture snapshot: X available, Y reserved (test data, not Tryton stock)` |
+| Content document editor | Orange `Staging` badge | Environment badge (`Production` on `ops.gobazarbee.com`) |
+| Content property page | Orange `Staging` badge | Environment badge |
+| Content preview API fallback | `https://api-staging.pinakaplay.cloud` | Same-origin `/v1` (nginx routes to the experience API) |
+| Shipments / returns / order statuses | `Simulated staging data` | `Simulated data` |
+| Seller activity / inventory requests / order channels | `Staging data` | `Simulated data` |
+| Settlement statements | `Staging ledger` | `Simulated ledger` |
+| Shipment/return error strings | `staging shipment` / `staging action` | `simulated shipment` / `simulated action` |
+
+The environment badge still reads **Staging** on the staging host by design.
+Internal query keys (`staging-shipment`, etc.) are unchanged because they are not
+user-visible.
+
+### B2C price fixed (was 100x)
+
+Medusa stores INR in minor units here (`unit_amount_minor: 177100`), but the
+Product Studio formatted the Medusa price rows as major amounts:
+
+- Variant row and Pricing table B2C: **₹1,77,100** -> **₹1,771**
+- B2B: **₹1,682** (already correct)
+- Both seller offers (`2SPMZ-PM`, `2SPMZ-UB`) now show the same values.
+
+The four B2C display call sites now use `inrMinor`; the price-editing input path
+is unchanged.
+
+### Remaining P0 - order page still displays minor as major
+
+The product page is fixed, but the order page still renders raw minor amounts:
+
+| Field | Order #16 shows | Intended |
+|---|---|---|
+| Line item | ₹1,77,100 | ₹1,771 |
+| Shipping | ₹9,900 | ₹99 |
+| Total | ₹1,78,145 | ₹1,781.45 |
+
+The order table/detail use Medusa's `getStylizedAmount`, which assumes major
+units. This is tracked as **P0-5** and must be fixed before order actions are
+enabled; otherwise the admin and storefront disagree by 100x.
+
+### Product page suggestions
+
+1. Order-page money formatter (P0-5) before anything else.
+2. Product list: add price and available-stock columns; the 76 rows >= INR
+   1 lakh and 447 duplicate price groups are invisible today.
+3. Pricing table: show the tier ladder (MOQ and amount) beside the base B2C/B2B.
+4. Variant row: shows one seller while two offers exist; show "2 sellers" or
+   list both.
+5. Inventory tab: state which stock source is authoritative and mark the
+   fixture 100 as non-operational.
+6. Header: move "Back to products" into the breadcrumb/header action slot.
+7. Review actions: add reason + confirmation for Unpublish / Pause / Archive.
+8. Accessibility: aria-labels for icon buttons, alt text for product images.
+
+### Verification
+
+- No visible `stag` text on the products list, create page or any product tab.
+- Existing product shows `₹1,771` B2C and `₹1,682` B2B for both offers.
+- New product header reads **Production**; Create is disabled with
+  `Before creating: add title, category, seller, SKU and details on every variant.`
+- No console errors; deployed bundle `index-oqduOcPl.js`; backup
+  `apps/admin/dist.bak-20261130-200902`.
 
 ---
 
@@ -82,6 +158,7 @@ must pass `MERCUR_BACKEND_URL=https://ops.gobazarbee.com`, otherwise the old
 | P0-2 | COD capture contradiction | COD is a payment method with its own rules | Banner says "Do not capture"; card says "ready to be captured" + disabled button | Hide capture for COD; show "Collect at delivery" + dues link | No capture action or copy on COD orders |
 | P0-3 | Refund / return / cancel | Refund, create return, exchange, cancel with reason and restock | Only Cancel | Add contextual **Refund**, **Create return**, **Cancel** with confirmation and reason | Each action writes the correct order/return/refund record and timeline event |
 | P0-4 | Allocation flag | Stock tracked per offer/location | 140 active offers have `manage_inventory=false`; staging's working offer is `true` | `UPDATE offer SET manage_inventory=true WHERE deleted_at IS NULL` | New order reserves stock and reaches "Allocated" |
+| P0-5 | Money units on order pages | Amounts render in the storefront's major units | Product page fixed to ₹1,771, but order #16 still shows ₹1,77,100 line / ₹9,900 shipping / ₹1,78,145 total | Apply a minor-unit formatter to order list, detail, payments, activity and totals | Product ₹1,771 and order line ₹1,771 agree; totals match the storefront |
 
 ### P1 - daily queues
 
@@ -181,6 +258,9 @@ not to clone Shopify.
    tracking, or accept the risk for a controlled pilot.
 4. **Deployment:** the current admin is a container-level escape-hatch release.
    The next image build must pass `MERCUR_BACKEND_URL=https://ops.gobazarbee.com`.
+5. **Order-page money formatter:** approve a dedicated minor-unit pass (P0-5)
+   across the order list, detail, payments, activity and totals before enabling
+   order actions.
 
 ---
 
@@ -215,12 +295,22 @@ not to clone Shopify.
 - Product/variant link table is empty in staging too; the offer-level flag and
   link are the operative path.
 
+### Products page (2026-12-01)
+
+- Product `prod_01M83ZRDM0JFFNPW095GMN22XG`: B2C `₹1,771`, B2B `₹1,682` for both
+  seller offers after the minor-unit display fix.
+- No visible `stag` text on the products list, create page or any product tab.
+- Content preview no longer defaults to `api-staging.pinakaplay.cloud` in the
+  built bundle.
+- Deployed bundle `index-oqduOcPl.js`; backup `dist.bak-20261130-200902`.
+
 ### Code
 
 - `3dd36a1` - order list customer/status, production badges, product create
   guard, `patch-mercur-admin.mjs`, Dockerfile step.
 - `5b0f675` - order-group search route and `patch-mercur-order-search.mjs`,
   Dockerfile step.
+- `9e6d5651` - products staging copy cleanup and B2C minor-unit formatting.
 
 ---
 
@@ -232,6 +322,7 @@ not to clone Shopify.
 | Container-level admin bundle lost on redeploy | Next image build includes both patch scripts; pass the production backend URL |
 | Search bounded to 100 groups | Fine at 16 orders; SQL search is P1-4 before scale |
 | Order actions write production data | Use confirmation + reason, audit timeline, and test on a controlled order |
+| Order and product money disagree by 100x | Apply P0-5 before enabling order actions; verify line, shipping and total against the storefront |
 | Accessibility regressions | axe check in the verification set; fix icon labels first |
 
 Rollback for the live admin: the previous `apps/admin/dist` is kept as
