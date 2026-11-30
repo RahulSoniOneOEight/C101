@@ -1,7 +1,7 @@
 # Update 2 - Admin operations: order/product QC, commerce IA and Shopify benchmark
 
 - **Date:** 2026-12-01
-- **Status:** In progress - P0 decisions pending; product-page cleanup shipped; commerce IA first pass deployed; external QC partial pass (Sol 6 blocked, Terra fallback)
+- **Status:** In progress - P0 decisions pending; product-page cleanup shipped; commerce IA first pass deployed; external QC complete (DeepSeek V4 Pro; Sol 6 blocked)
 - **Branch:** `feat/product-media-upload`
 - **Commits:** `3dd36a1` (order list + production badges + product create guard), `5b0f675` (order-group search), `9e6d5651` (products staging cleanup + B2C minor units)
 - **Scope:** admin order list and detail, products list/create/update, merchandising banner studio, content badges, Product Studio create flow, commerce operations navigation (COD, settlements, fulfillment, returns, seller activity, inventory requests, delivery rates)
@@ -422,6 +422,7 @@ remain open for implementation.
 | Merchandising | Pass | Banner studio shows Production; Create banner opens the editor |
 | Console errors | Pass | No console errors across the checked pages |
 | Sol 6 review | Blocked | `model_not_found`: `gpt-6.2-sol-healthcare` is not supported with the Codex/ChatGPT account; base and `#high` variant both fail. Terra fallback used. |
+| External QC (DeepSeek V4 Pro) | Partial pass | Nav regroup correct; saved view, Seller health metrics and Catalog -> Inventory partial; P0-5 and image durability are blockers |
 | Children discoverability | Partial | Children render only when the parent is the active route; they are not visible from an unrelated page |
 | Delivery rates placement | Pass | Present in Settings at `/settings/delivery-rates`; `/delivery-rates` redirects there |
 
@@ -458,6 +459,40 @@ parent anchors exist in the DOM (desktop/mobile variants); deep-link active
 state and redirects need coverage; the container-level bundle is not yet in the
 reproducible image.
 
+### Independent QC review (DeepSeek V4 Pro)
+
+DeepSeek V4 Pro reviewed the same post-deploy evidence after Terra. Verdict:
+**partial pass** - the nav regroup is a real improvement, but the three 2d
+decisions are only fractionally implemented and two P0 blockers remain.
+
+| Decision / area | DeepSeek verdict | Detail |
+|---|---|---|
+| Nav regroup | Partial pass | 7 of 8 items moved correctly, headings and direct routes work, `/delivery-rates` redirects, no console errors |
+| Fulfillment = Orders saved view | Not implemented | Still a separate nested workbench (`/order-statuses`); no Orders filter/saved view |
+| Seller health | Label only | Nav/heading/placement shipped; SLA, catalog completeness and COD dues absent |
+| Inventory requests = Catalog -> Inventory | Half implemented | Requests nested under Inventory, but Inventory remains top-level |
+| Delivery rates in Settings | Pass | `/settings/delivery-rates`; old route redirects |
+| Order detail money | Fail (P0) | 100x error remains (P0-5) |
+| Accessibility / 768 | Fail | Baseline 18/7 unnamed buttons, 2 images without alt, clipped total |
+| Deployment durability | Partial (P0 risk) | Container-level bundle; not yet a reproducible image build |
+
+DeepSeek's additional findings:
+
+- **Scope cuts must be explicit.** The 2c proposal grouped Promotions /
+  Merchandising / Editorial under Marketing and put Inventory under Catalog;
+  neither is implemented. Price lists is also top-level and absent from the
+  proposal. Record these as deliberate cuts or complete them.
+- **Fulfillment label can mislead.** `/order-statuses` still contains 53 carts,
+  "No order group" and customer UUIDs; renaming it "Fulfillment" without the
+  saved-view replacement is risky.
+- **Naming collision.** The route `/order-statuses` now labels "Fulfillment",
+  while 2c also proposed a Settings item "Order statuses & return reasons".
+- **Durability is a P0.** A redeploy without the commits and
+  `MERCUR_BACKEND_URL=https://ops.gobazarbee.com` reverts the bundle and the
+  login path.
+- **COD seller column is blank** on the order groups; reconciliation and payout
+  execution are not evidenced.
+
 ### Regressions and risks from the nav change
 
 1. **Children are active-parent-only.** Navigating to `/orders` shows
@@ -479,16 +514,31 @@ reproducible image.
 7. **Duplicate parent anchors in the DOM.** The rendered sidebar shows one row,
    but the DOM exposes two anchors for some parents (desktop/mobile variants);
    verify keyboard and screen-reader behavior.
+8. **Scope cuts are not recorded in the nav.** Promotions, Merchandising and
+   Editorial remain top-level rather than under Marketing; Price lists is
+   top-level and absent from the 2c proposal. Decide whether to complete or
+   explicitly defer.
+9. **Naming collision risk.** `/order-statuses` now labels "Fulfillment", while
+   the proposed Settings item "Order statuses & return reasons" may later
+   collide.
+10. **Deployment durability is P0.** The live bundle is a container-level
+    escape-hatch; a redeploy without these commits and
+    `MERCUR_BACKEND_URL=https://ops.gobazarbee.com` reverts the nav and the
+    login path.
 
 ### Next
 
-1. P0-5 order money formatter.
-2. Persistent nav expansion (or show children on hover) and an accessibility
-   check of the grouped sidebar.
-3. Delivery-rate versioning, serviceability and a test quote (placement is done).
-4. Add Seller health metrics (SLA, catalog completeness, COD dues).
-5. Replace the Fulfillment workbench with an Orders saved view when the native
-   Orders filter supports it.
+1. **P0:** order money formatter (P0-5) and a reproducible image build with
+   `MERCUR_BACKEND_URL=https://ops.gobazarbee.com`.
+2. **P1:** persistent nav expansion (or hover) and an accessibility pass on the
+   grouped sidebar.
+3. **P1:** replace the Fulfillment workbench with an Orders saved view.
+4. **P1:** Seller health metrics (SLA, catalog completeness, COD dues).
+5. **P1:** Catalog -> Inventory hierarchy for Inventory requests.
+6. **P2:** decide the Marketing group and Price lists placement; clean up
+   duplicate parent anchors; add delivery-rate versioning/test quote.
+7. **P2:** populate the COD seller column and evidence reconciliation/payout
+   execution.
 
 ---
 
