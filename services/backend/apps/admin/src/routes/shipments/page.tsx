@@ -19,7 +19,8 @@ import { client } from "../../lib/client";
 export const config: RouteConfig = {
   label: "Shipments",
   icon: ArchiveBox,
-  rank: 70,
+  rank: 11,
+  nested: "/orders",
 };
 
 type ShipmentList = InferClientOutput<

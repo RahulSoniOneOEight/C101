@@ -79,9 +79,10 @@ type ActivityEvent = {
 
 // eslint-disable-next-line react-refresh/only-export-components
 export const config: RouteConfig = {
-  label: "Seller activity",
+  label: "Seller health",
   icon: Clock,
-  rank: 72,
+  rank: 10,
+  nested: "/stores",
 };
 
 const backend = __BACKEND_URL__.replace(/\/$/, "");
@@ -203,7 +204,7 @@ export default function SellerActivityPage() {
         <div className="flex flex-col gap-3 px-6 py-5 md:flex-row md:items-start md:justify-between">
           <div>
             <div className="flex flex-wrap items-center gap-2">
-              <Heading level="h1">Seller listing activity</Heading>
+              <Heading level="h1">Seller health</Heading>
               <StatusBadge color="orange">Simulated data</StatusBadge>
             </div>
             <Text size="small" className="mt-1 text-ui-fg-subtle">

@@ -19,7 +19,8 @@ import { client } from "../../lib/client";
 export const config: RouteConfig = {
   label: "Returns",
   icon: DocumentText,
-  rank: 71,
+  rank: 12,
+  nested: "/orders",
 };
 
 type ReturnList = InferClientOutput<

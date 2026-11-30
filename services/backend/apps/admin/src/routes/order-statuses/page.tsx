@@ -15,9 +15,10 @@ import { client } from "../../lib/client";
 
 // eslint-disable-next-line react-refresh/only-export-components
 export const config: RouteConfig = {
-  label: "Order delivery & returns",
+  label: "Fulfillment",
   icon: ArchiveBox,
-  rank: 69,
+  rank: 10,
+  nested: "/orders",
 };
 
 type OrderStatusList = InferClientOutput<
@@ -56,7 +57,7 @@ export default function OrderStatusesPage() {
         <div className="flex flex-col gap-3 px-6 py-5 md:flex-row md:items-start md:justify-between">
           <div>
             <div className="flex flex-wrap items-center gap-2">
-              <Heading level="h1">Order delivery & returns</Heading>
+              <Heading level="h1">Fulfillment</Heading>
               <StatusBadge color="orange">Simulated data</StatusBadge>
             </div>
             <Text size="small" className="mt-1 text-ui-fg-subtle">

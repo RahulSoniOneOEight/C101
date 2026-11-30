@@ -32,7 +32,7 @@ type Seller = { id: string; name: string };
 export const config: RouteConfig = {
   label: "Delivery rates",
   icon: TruckFast,
-  rank: 76,
+  rank: 95,
 };
 
 const backend = __BACKEND_URL__.replace(/\/$/, "");

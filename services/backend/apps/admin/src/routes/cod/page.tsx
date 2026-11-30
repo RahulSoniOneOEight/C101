@@ -16,9 +16,10 @@ declare const __BACKEND_URL__: string;
 
 // eslint-disable-next-line react-refresh/only-export-components
 export const config: RouteConfig = {
-  label: "COD",
+  label: "COD collections",
   icon: CreditCard,
-  rank: 65,
+  rank: 11,
+  nested: "/payouts",
 };
 
 type Policy = {
@@ -243,7 +244,7 @@ export default function CodPage() {
         <Container className="p-0">
           <div className="flex flex-wrap items-center justify-between gap-3 px-6 py-5">
             <div>
-              <Heading level="h1">Cash on delivery</Heading>
+              <Heading level="h1">COD collections</Heading>
               <Text size="small" className="text-ui-fg-subtle">
                 Seller opt-in, cash collection, dues and TCS.
               </Text>

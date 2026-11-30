@@ -43,7 +43,8 @@ type Posting = {
 export const config: RouteConfig = {
   label: "Inventory requests",
   icon: CheckCircle,
-  rank: 74,
+  rank: 10,
+  nested: "/inventory",
 };
 
 const backend = __BACKEND_URL__.replace(/\/$/, "");

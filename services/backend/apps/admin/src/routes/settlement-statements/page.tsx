@@ -19,9 +19,10 @@ import { client } from "../../lib/client";
 // The dashboard SDK requires route metadata beside the page component.
 // eslint-disable-next-line react-refresh/only-export-components
 export const config: RouteConfig = {
-  label: "Settlement statements",
+  label: "Settlements",
   icon: ChartBar,
-  rank: 60,
+  rank: 10,
+  nested: "/payouts",
 };
 
 type SettlementResponse = InferClientOutput<
@@ -68,7 +69,7 @@ export default function SettlementStatementsPage() {
           <div className="flex flex-col gap-3 px-6 py-5 md:flex-row md:items-start md:justify-between">
             <div>
               <div className="flex flex-wrap items-center gap-2">
-                <Heading level="h1">Seller COD dues statements</Heading>
+                <Heading level="h1">Settlements</Heading>
                 <StatusBadge color="orange">Simulated ledger</StatusBadge>
                 <StatusBadge color="grey">No payout execution</StatusBadge>
               </div>
