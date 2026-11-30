@@ -1,7 +1,7 @@
 # Update 2 - Admin operations: order/product QC, commerce IA and Shopify benchmark
 
 - **Date:** 2026-12-01
-- **Status:** In progress - P0 decisions pending; product-page cleanup shipped; commerce IA first pass deployed, delivery rates in Settings, external QC partial pass
+- **Status:** In progress - P0 decisions pending; product-page cleanup shipped; commerce IA first pass deployed; external QC partial pass (Sol 6 blocked, Terra fallback)
 - **Branch:** `feat/product-media-upload`
 - **Commits:** `3dd36a1` (order list + production badges + product create guard), `5b0f675` (order-group search), `9e6d5651` (products staging cleanup + B2C minor units)
 - **Scope:** admin order list and detail, products list/create/update, merchandising banner studio, content badges, Product Studio create flow, commerce operations navigation (COD, settlements, fulfillment, returns, seller activity, inventory requests, delivery rates)
@@ -421,17 +421,26 @@ remain open for implementation.
 | Product page | Pass | B2C ₹1,771 / B2B ₹1,682 for both offers; new product shows Production and disabled Create |
 | Merchandising | Pass | Banner studio shows Production; Create banner opens the editor |
 | Console errors | Pass | No console errors across the checked pages |
+| Sol 6 review | Blocked | `model_not_found`: `gpt-6.2-sol-healthcare` is not supported with the Codex/ChatGPT account; base and `#high` variant both fail. Terra fallback used. |
 | Children discoverability | Partial | Children render only when the parent is the active route; they are not visible from an unrelated page |
 | Delivery rates placement | Pass | Present in Settings at `/settings/delivery-rates`; `/delivery-rates` redirects there |
 
 ### Independent QC review (GPT-6.1 Terra; Sol 6 unavailable)
 
-The requested GPT-6.2 Sol model could not run in this workspace
-(`model_not_found` - the Sol model is not supported with the Codex/ChatGPT
-account). The independent review was run with **GPT-6.1 Terra** on the supplied
+The requested GPT-6.2 Sol model could not run in this workspace. Both the base
+model and the `#high` variant returned:
+
+```
+model_not_found: The 'gpt-6.2-sol-healthcare' model is not supported
+when using Codex with a ChatGPT account.
+```
+
+The independent review was therefore run with **GPT-6.1 Terra** on the supplied
 post-deploy evidence, not a live UI session. Its verdict: **partial pass** - the
 nav labels and grouping improved, but the saved view, Seller health metrics,
-Catalog -> Inventory hierarchy and order money remain incomplete.
+Catalog -> Inventory hierarchy and order money remain incomplete. To complete
+the Sol 6 review, the workspace needs an OpenAI provider/auth mode that supports
+the Sol model (an API key or an account with access).
 
 | Area | Terra result | Current status |
 |---|---|---|
