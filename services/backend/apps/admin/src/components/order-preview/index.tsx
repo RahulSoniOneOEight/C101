@@ -234,7 +234,8 @@ export function PaymentsCard({
               Native Medusa payment controls
             </Text>
             <Text size="xsmall" className="text-ui-fg-subtle">
-              Capture and refund actions continue to use the built-in Medusa controls below.
+              Capture and refund actions use the built-in Medusa controls below.
+              For COD, collect at delivery and do not capture.
             </Text>
           </div>
           <span className="rounded-full border border-ui-border-base bg-ui-bg-base px-2 py-1 text-xs font-medium text-ui-fg-subtle">

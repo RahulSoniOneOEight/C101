@@ -130,3 +130,23 @@ if (fs.existsSync(moneyFile)) {
     );
   }
 }
+
+// The native payment card says "ready to be captured" even for COD, while the
+// COD banner says not to capture. Replace the English copy with a COD-safe
+// message until the native component understands the provider.
+const paymentCopyFile = path.join(packageRoot, "dist/chunk-Q6M2TNLO.js");
+if (fs.existsSync(paymentCopyFile)) {
+  const paymentSource = fs.readFileSync(paymentCopyFile, "utf8");
+  const from =
+    'isReadyToBeCaptured: "Payment <0/> is ready to be captured.",';
+  const to =
+    'isReadyToBeCaptured: "Payment <0/> is pending. COD is collected at delivery; do not capture.",';
+  if (!paymentSource.includes(to)) {
+    if (!paymentSource.includes(from)) {
+      console.error("[patch-mercur-admin] COD payment copy pattern not found");
+      process.exit(1);
+    }
+    fs.writeFileSync(paymentCopyFile, paymentSource.replace(from, to));
+    console.log("[patch-mercur-admin] applied COD-safe payment copy");
+  }
+}
