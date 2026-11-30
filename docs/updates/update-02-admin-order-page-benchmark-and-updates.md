@@ -1,7 +1,7 @@
 # Update 2 - Admin operations: order/product QC, commerce IA and Shopify benchmark
 
 - **Date:** 2026-12-01
-- **Status:** In progress - P0 decisions pending; product-page cleanup shipped; commerce IA first pass deployed and QC'd
+- **Status:** In progress - P0 decisions pending; product-page cleanup shipped; commerce IA first pass deployed, delivery rates in Settings, external QC partial pass
 - **Branch:** `feat/product-media-upload`
 - **Commits:** `3dd36a1` (order list + production badges + product create guard), `5b0f675` (order-group search), `9e6d5651` (products staging cleanup + B2C minor units)
 - **Scope:** admin order list and detail, products list/create/update, merchandising banner studio, content badges, Product Studio create flow, commerce operations navigation (COD, settlements, fulfillment, returns, seller activity, inventory requests, delivery rates)
@@ -396,17 +396,19 @@ remain open for implementation.
     collections** (`/cod`).
 - Page headings renamed: Fulfillment, Seller health, Settlements, COD
   collections.
-- Delivery rates remains a top-level item at rank 95, directly above Settings.
-- Deployed bundle `/dashboard/assets/index-DvFvfQ10.js`; previous bundle kept as
-  `apps/admin/dist.bak-20261130-212120`.
+- Delivery rates moved to **Settings -> Delivery rates**
+  (`/settings/delivery-rates`); the old `/delivery-rates` route redirects there.
+- Deployed bundle `/dashboard/assets/index-B9lNLrgz.js`; previous bundle kept
+  as `apps/admin/dist.bak-20261130-212755`.
 
 ### Decisions: shipped vs pending
 
 | Decision | Shipped | Pending |
 |---|---|---|
 | Fulfillment queue = Orders saved view | Fulfillment page nested under Orders, with Shipments/Returns siblings | A true saved view/filter on the native Orders table; remove the separate workbench route once that exists |
-| Seller health | Nav label, page heading and Sellers placement | SLA, catalog completeness and COD dues metrics; the page is still activity-only |
-| Inventory requests under Catalog -> Inventory | Nested under Inventory | None for placement; approval/stock effects remain as before |
+| Seller health | Nav label, page heading and Sellers placement; activity feed clearly labelled | SLA, catalog completeness and COD dues metrics; the page is still activity-only |
+| Inventory requests under Catalog -> Inventory | Nested under Inventory | Inventory remains a top-level parent; Catalog -> Inventory hierarchy needs a second-level nav change |
+| Delivery rates under Settings | Moved to `/settings/delivery-rates`; old route redirects | None for placement |
 
 ### QC evidence
 
@@ -420,7 +422,32 @@ remain open for implementation.
 | Merchandising | Pass | Banner studio shows Production; Create banner opens the editor |
 | Console errors | Pass | No console errors across the checked pages |
 | Children discoverability | Partial | Children render only when the parent is the active route; they are not visible from an unrelated page |
-| Delivery rates placement | Partial | Accessible at rank 95 above Settings, not inside Settings |
+| Delivery rates placement | Pass | Present in Settings at `/settings/delivery-rates`; `/delivery-rates` redirects there |
+
+### Independent QC review (GPT-6.1 Terra; Sol 6 unavailable)
+
+The requested GPT-6.2 Sol model could not run in this workspace
+(`model_not_found` - the Sol model is not supported with the Codex/ChatGPT
+account). The independent review was run with **GPT-6.1 Terra** on the supplied
+post-deploy evidence, not a live UI session. Its verdict: **partial pass** - the
+nav labels and grouping improved, but the saved view, Seller health metrics,
+Catalog -> Inventory hierarchy and order money remain incomplete.
+
+| Area | Terra result | Current status |
+|---|---|---|
+| Nav grouping | Partial | Shipped for Orders/Inventory/Sellers/Finance; Catalog -> Inventory hierarchy still flat |
+| Fulfillment | Partial | Separate Fulfillment page; true Orders saved view pending |
+| Seller health | Partial | Activity-only page with an explicit disclaimer; metrics pending |
+| Finance | Partial | COD/Settlements grouped under Finance; reconciliation not evidenced |
+| Delivery rates | Fail at review time | **Fixed after review:** Settings entry + redirect |
+| Order money | Fail | P0-5 open (100x) |
+| Accessibility / 768 | Fail | Baseline 18/7 unnamed buttons, 2 images without alt, clipped total; open |
+| Console errors | Pass (limited) | No errors in the checked flows |
+
+Terra's main risks: children are visible only on the active parent; duplicate
+parent anchors exist in the DOM (desktop/mobile variants); deep-link active
+state and redirects need coverage; the container-level bundle is not yet in the
+reproducible image.
 
 ### Regressions and risks from the nav change
 
@@ -431,9 +458,9 @@ remain open for implementation.
 2. **`nested` must be a route path, not a parent id.** The first build used
    `nested: "orders"` and the custom items disappeared; `nested: "/orders"`
    works. This is an SDK gotcha for future routes.
-3. **Delivery rates is not under Settings.** The Settings section only renders
-   `/settings/*` routes; moving the page to `/settings/delivery-rates` (with a
-   redirect from `/delivery-rates`) is required for the doc's target.
+3. **Delivery rates placement (resolved).** Moved to
+   `/settings/delivery-rates` with a redirect from `/delivery-rates`; verify the
+   Settings active state and old bookmarks.
 4. **P0-5 remains.** The nav is correct, but order #16 still shows ₹1,78,145
    instead of ₹1,781.45; fix this before order actions.
 5. **Seller health is a rename, not a health view.** SLA, catalog completeness
@@ -449,7 +476,7 @@ remain open for implementation.
 1. P0-5 order money formatter.
 2. Persistent nav expansion (or show children on hover) and an accessibility
    check of the grouped sidebar.
-3. Move Delivery rates to `/settings/delivery-rates` with a redirect.
+3. Delivery-rate versioning, serviceability and a test quote (placement is done).
 4. Add Seller health metrics (SLA, catalog completeness, COD dues).
 5. Replace the Fulfillment workbench with an Orders saved view when the native
    Orders filter supports it.
