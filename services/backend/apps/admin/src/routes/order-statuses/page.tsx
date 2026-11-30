@@ -57,7 +57,7 @@ export default function OrderStatusesPage() {
           <div>
             <div className="flex flex-wrap items-center gap-2">
               <Heading level="h1">Order delivery & returns</Heading>
-              <StatusBadge color="orange">Simulated staging data</StatusBadge>
+              <StatusBadge color="orange">Simulated data</StatusBadge>
             </div>
             <Text size="small" className="mt-1 text-ui-fg-subtle">
               One row per order with its shipment and return statuses. Open the

@@ -204,7 +204,7 @@ export default function SellerActivityPage() {
           <div>
             <div className="flex flex-wrap items-center gap-2">
               <Heading level="h1">Seller listing activity</Heading>
-              <StatusBadge color="orange">Staging data</StatusBadge>
+              <StatusBadge color="orange">Simulated data</StatusBadge>
             </div>
             <Text size="small" className="mt-1 text-ui-fg-subtle">
               Seller listing and price changes, newest first. Seller, product

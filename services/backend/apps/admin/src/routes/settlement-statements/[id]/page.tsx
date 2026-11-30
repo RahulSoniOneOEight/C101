@@ -52,7 +52,7 @@ export default function SettlementStatementDetailPage() {
                 <Heading level="h1">
                   {statement?.statement_number ?? "COD dues statement"}
                 </Heading>
-                <StatusBadge color="orange">Staging ledger</StatusBadge>
+                <StatusBadge color="orange">Simulated ledger</StatusBadge>
                 <StatusBadge color="grey">No payout execution</StatusBadge>
               </div>
               <Text size="small" className="mt-1 text-ui-fg-subtle">

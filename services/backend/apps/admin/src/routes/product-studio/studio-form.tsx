@@ -657,7 +657,8 @@ function Field({
 
 type TierDraft = { id?: string; min: string; max: string; amount: string };
 
-// Medusa stores money in major units, so format a major amount directly.
+// Medusa stores money in minor units (paise); `inr` formats a major amount,
+// `inrMinor` converts a minor amount before formatting.
 const inr = (amount: number) =>
   new Intl.NumberFormat("en-IN", {
     style: "currency",
@@ -2332,7 +2333,7 @@ export function ProductStudioForm({
           (price.min_quantity === null || price.min_quantity === undefined),
       );
       return selling && selling.amount > listMinor
-        ? [`${offer.sku || offer.id} (${inr(selling.amount)})`]
+        ? [`${offer.sku || offer.id} (${inrMinor(selling.amount)})`]
         : [];
     });
     if (blocked.length > 0) {
@@ -3532,7 +3533,7 @@ export function ProductStudioForm({
                                       : "text-sm text-ui-fg-subtle"
                                   }
                                 >
-                                  {amount ? inr(amount) : "Not set"}
+                                  {amount ? inrMinor(amount) : "Not set"}
                                 </span>
                               );
                             })()}
@@ -3893,7 +3894,7 @@ export function ProductStudioForm({
                                           : "text-sm text-ui-fg-error"
                                       }
                                     >
-                                      {b2c ? inr(b2c) : "⛔ Missing"}
+                                      {b2c ? inrMinor(b2c) : "⛔ Missing"}
                                     </span>
                                   </Table.Cell>
                                   <Table.Cell>
@@ -4349,9 +4350,9 @@ export function ProductStudioForm({
 
                               {item?.platform ? (
                                 <p className="mt-3 text-xs text-ui-fg-subtle">
-                                  Staging ledger: {item.platform.available}{" "}
+                                  Fixture snapshot: {item.platform.available}{" "}
                                   available, {item.platform.reserved} reserved
-                                  (fixture data).
+                                  (test data, not Tryton stock).
                                 </p>
                               ) : null}
 
@@ -4906,7 +4907,7 @@ export function ProductStudioForm({
                       ? "No seller offer pricing yet."
                       : `${offers.length} offer${
                           offers.length === 1 ? "" : "s"
-                        } · ${inr(
+                        } · ${inrMinor(
                           offers[0].prices.find(
                             (price) =>
                               price.currency_code === "inr" &&

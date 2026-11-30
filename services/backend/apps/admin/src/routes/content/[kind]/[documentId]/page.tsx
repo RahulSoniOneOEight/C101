@@ -10,6 +10,7 @@ import {
   useSearchParams,
 } from "react-router-dom";
 import { client } from "../../../../lib/client";
+import { EnvironmentBadge } from "../../../../components/environment-badge";
 import { ContentFieldInput } from "../../content-field-input";
 import {
   CONTENT_LOCALES,
@@ -38,7 +39,7 @@ import { validateStoredSections, type LayoutChannel } from "../../layout-section
  */
 const EXPERIENCE_API_BASE = (
   (import.meta.env.VITE_EXPERIENCE_API_BASE_URL as string | undefined) ??
-  "https://api-staging.pinakaplay.cloud"
+  (typeof window !== "undefined" ? window.location.origin : "")
 ).replace(/\/+$/, "");
 
 type PreviewProduct = {
@@ -349,7 +350,7 @@ function DraftEditor({
                 <StatusBadge color={creating ? "grey" : statusColor(document!.publicationStatus)}>
                   {creating ? "New draft" : statusLabel(document!.publicationStatus)}
                 </StatusBadge>
-                <StatusBadge color="orange">Staging</StatusBadge>
+                <EnvironmentBadge />
               </div>
               <Text size="small" className="mt-1 text-ui-fg-subtle">
                 {mutation.isPending

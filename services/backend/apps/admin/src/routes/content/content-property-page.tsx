@@ -17,6 +17,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { client } from "../../lib/client";
+import { EnvironmentBadge } from "../../components/environment-badge";
 import { PageTabs } from "./content-operations";
 import {
   CONTENT_LOCALES,
@@ -205,7 +206,7 @@ export function ContentPropertyPage({ kind }: { kind: ContentKind }) {
             <div className="max-w-3xl">
               <div className="flex flex-wrap items-center gap-2">
                 <Heading level="h1">{config.label}</Heading>
-                <StatusBadge color="orange">Staging</StatusBadge>
+                <EnvironmentBadge />
                 <StatusBadge color={config.deliveryColor}>{config.delivery}</StatusBadge>
               </div>
               <Text size="small" className="mt-1 text-ui-fg-subtle">{config.description}.</Text>

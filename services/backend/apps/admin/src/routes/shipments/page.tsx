@@ -92,7 +92,7 @@ export default function ShipmentsPage() {
             <div>
               <div className="flex flex-wrap items-center gap-2">
                 <Heading level="h1">Shipments</Heading>
-                <StatusBadge color="orange">Simulated staging data</StatusBadge>
+                <StatusBadge color="orange">Simulated data</StatusBadge>
               </div>
               <Text size="small" className="mt-1 text-ui-fg-subtle">
                 Shipments are seller-scoped and persisted with an append-only
@@ -129,7 +129,7 @@ export default function ShipmentsPage() {
             </Text>
           ) : shipments.isError || !shipments.data ? (
             <Text size="small" className="px-6 py-8 text-ui-fg-error">
-              Could not load staging shipments. Check the Experience API proxy.
+              Could not load simulated shipments. Check the Experience API proxy.
             </Text>
           ) : visibleShipments.length === 0 ? (
             <Text size="small" className="px-6 py-8 text-ui-fg-subtle">

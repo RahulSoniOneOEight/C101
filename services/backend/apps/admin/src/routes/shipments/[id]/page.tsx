@@ -178,7 +178,7 @@ export default function ShipmentDetailPage() {
             <div>
               <div className="flex flex-wrap items-center gap-2">
                 <Heading level="h1">{shipment?.id ?? "Shipment"}</Heading>
-                <StatusBadge color="orange">Simulated staging data</StatusBadge>
+                <StatusBadge color="orange">Simulated data</StatusBadge>
                 {shipment ? (
                   <StatusBadge color={statusColor(shipment.status)}>
                     {label(shipment.status)}
@@ -202,7 +202,7 @@ export default function ShipmentDetailPage() {
             </Text>
           ) : query.isError || !shipment ? (
             <Text size="small" className="px-6 py-8 text-ui-fg-error">
-              Could not load this staging shipment.
+              Could not load this simulated shipment.
             </Text>
           ) : (
             <div className="grid grid-cols-1 gap-4 px-6 py-5 md:grid-cols-4">
@@ -464,7 +464,7 @@ export default function ShipmentDetailPage() {
           </div>
           {simulate.isError || reconcile.isError ? (
             <Text size="small" className="px-6 py-4 text-ui-fg-error">
-              The staging action failed. Check the Experience API proxy.
+              The simulated action failed. Check the Experience API proxy.
             </Text>
           ) : null}
           <Table>

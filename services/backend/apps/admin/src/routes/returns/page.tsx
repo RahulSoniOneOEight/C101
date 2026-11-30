@@ -69,7 +69,7 @@ export default function ReturnsPage() {
           <div>
             <div className="flex flex-wrap items-center gap-2">
               <Heading level="h1">Returns</Heading>
-              <StatusBadge color="orange">Simulated staging data</StatusBadge>
+              <StatusBadge color="orange">Simulated data</StatusBadge>
             </div>
             <Text size="small" className="mt-1 text-ui-fg-subtle">
               Workflow evidence only. Approving or rejecting a return does not
@@ -105,7 +105,7 @@ export default function ReturnsPage() {
           </Text>
         ) : returns.isError || !returns.data ? (
           <Text size="small" className="px-6 py-8 text-ui-fg-error">
-            Could not load staging returns. Check the Experience API proxy.
+            Could not load simulated returns. Check the Experience API proxy.
           </Text>
         ) : visibleReturns.length === 0 ? (
           <Text size="small" className="px-6 py-8 text-ui-fg-subtle">

@@ -69,7 +69,7 @@ export default function SettlementStatementsPage() {
             <div>
               <div className="flex flex-wrap items-center gap-2">
                 <Heading level="h1">Seller COD dues statements</Heading>
-                <StatusBadge color="orange">Staging ledger</StatusBadge>
+                <StatusBadge color="orange">Simulated ledger</StatusBadge>
                 <StatusBadge color="grey">No payout execution</StatusBadge>
               </div>
               <Text size="small" className="mt-1 max-w-3xl text-ui-fg-subtle">

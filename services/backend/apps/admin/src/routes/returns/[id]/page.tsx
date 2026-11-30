@@ -279,7 +279,7 @@ export default function ReturnDetailPage() {
                 <Heading level="h1" className="break-all">
                   {record?.id ?? "Return case"}
                 </Heading>
-                <StatusBadge color="orange">Simulated staging data</StatusBadge>
+                <StatusBadge color="orange">Simulated data</StatusBadge>
                 {record ? (
                   <StatusBadge color={statusColor(record.status)}>
                     {label(record.status)}
@@ -302,7 +302,7 @@ export default function ReturnDetailPage() {
             </Text>
           ) : query.isError || !record ? (
             <Text size="small" className="px-6 py-8 text-ui-fg-error">
-              Could not load this staging return.
+              Could not load this simulated return.
             </Text>
           ) : (
             <div className="grid grid-cols-1 gap-4 px-6 py-5 md:grid-cols-4">

@@ -109,7 +109,7 @@ export default function OrderChannelsPage() {
             <div>
               <div className="flex flex-wrap items-center gap-2">
                 <Heading level="h1">Order channels</Heading>
-                <StatusBadge color="orange">Staging data</StatusBadge>
+                <StatusBadge color="orange">Simulated data</StatusBadge>
               </div>
               <Text size="small" className="mt-1 text-ui-fg-subtle">
                 Canonical orders separated by the buyer channel stored on the
