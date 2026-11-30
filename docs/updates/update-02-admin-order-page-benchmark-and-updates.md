@@ -157,7 +157,7 @@ flows as operator queues, not as one top-level menu item per backend table.
 Home
 Orders
   All orders
-  Fulfillment queue        (unfulfilled, delivery exceptions, RTO)
+  Fulfillment queue        (saved view: unfulfilled, delivery exceptions, RTO)
   Shipments
   Returns
 Catalog
@@ -166,7 +166,7 @@ Catalog
     Inventory requests
 Sellers
   Stores
-  Seller activity
+  Seller health            (activity + SLA + catalog completeness + COD dues)
 Finance
   COD collections
   Settlements
@@ -183,18 +183,22 @@ Settings
   Users & roles
 ```
 
+The fulfillment queue should be an **Orders saved view**, not a duplicate page.
+Seller activity should become **Seller health** so it carries SLA, catalog and
+COD context, not just an audit feed.
+
 ### Where the eight menu items go
 
-| Current | New location | Level 2 page | Level 3 page |
-|---|---|---|---|
-| Settlement statements | Finance -> Settlements | Statements by period/seller with collected, due, carry-forward and paid KPIs; filters period, seller, status | Statement detail: per-order lines (goods, commission, GST, TCS, COD fee), totals, payout/reconcile, export, audit |
-| COD | Finance -> COD collections (+ Settings -> COD policies) | Collections queue: expected, collected, variance, age; filters seller, status, date; dues summary | COD collection: order, seller, expected/collected, collector, proof, recorded, override with reason, reconcile, link to statement |
-| Order delivery & returns | Orders -> Fulfillment queue | Exception-first queue: unbooked, in transit, delayed, return requested, RTO; filters seller/status/SLA | Order fulfillment workspace: items, shipment, return, COD, timeline; actions to book/update/return |
-| Shipments | Orders -> Shipments | Queue by status (pending, booked, in transit, delivered, exception); filters seller, carrier, date | Shipment detail: carrier/tracking, items, timeline, update status, exception, label/notify |
-| Returns | Orders -> Returns | Queue by status (requested, approved, in transit, received, inspected); filters reason, seller, status | Return detail: items, reason, evidence, inspection, refund/restock, timeline |
-| Seller activity | Sellers -> Activity | Audit feed with seller, action, entity and date filters | Change detail: before/after diff, actor, reason, product/offer links |
-| Inventory requests | Catalog -> Inventory -> Requests | Pending approvals and history; filters seller, SKU, status | Request detail: SKU, delta, reason, approver, Tryton posting, timeline |
-| Delivery rates | Settings -> Shipping & delivery | Rate cards by seller/zone/pincode; bulk import; effective dates | Rate editor: pincode/zone, fee, weight slab, COD eligibility, ETA, active, test quote |
+| Current | New home | Level 2 (queue) | Level 3 (case) | Priority | Why |
+|---|---|---|---|---|---|
+| Settlement statements | Finance -> Settlements | Statements by period/seller; collected, due, carry-forward, paid; filters | Statement: per-order lines (goods, commission, GST, TCS, COD fee), totals, payout/reconcile, export, audit | P0 | A statement is a finance document; Shopify puts payouts/bills/taxes under Finances |
+| COD | Finance -> COD collections + Settings -> COD policies | Collections queue: expected, collected, variance, age; seller/status/date filters; dues summary | Collection: order, seller, expected/collected, collector, proof, override with reason, reconcile, link statement | P0 | Shopify COD is app-based; keep native but split queue, policy and ledger |
+| Order delivery & returns | Orders -> Fulfillment queue (saved view) | Exception-first: unbooked, in transit, delayed, return requested, RTO; seller/SLA filters | Order fulfillment workspace: items, shipment, return, COD, timeline, book/update/return | P0 | Shopify uses Orders filters + order detail; this page duplicates four objects and shows carts/UUIDs |
+| Shipments | Orders -> Shipments | Queue by status: pending, booked, in transit, delivered, exception; seller/carrier/date | Shipment: carrier/tracking, items, timeline, update status, exception, label/notify | P1 | Shopify has no top-level Shipments; fulfillment is per order |
+| Returns | Orders -> Returns | Queue by status: requested, approved, in transit, received, inspected; reason/seller filters | Return: items, reason, evidence, inspection, refund/restock, timeline | P0 | Shopify returns are an order action + report; BazarBee returns currently move no money/stock |
+| Seller activity | Sellers -> Seller health | Feed with seller/action/entity/date; health score and alerts | Change detail: before/after diff, actor, reason, product/offer links | P1 | Shopify uses apps; a pure audit feed is not a daily queue |
+| Inventory requests | Catalog -> Inventory -> Requests (or Procurement) | Pending approvals + history; seller/SKU/status filters | Request: SKU, delta, reason, approver, Tryton posting, timeline | P1 | Shopify uses purchase orders/transfers; requests are a stock workflow |
+| Delivery rates | Settings -> Shipping & delivery | Rate cards by seller/zone/pincode; bulk import; effective dates | Rate editor: pincode/zone, fee, weight slab, COD eligibility, ETA, active, test quote | P0 | Shopify puts rates in Settings; per-pincode flat fee with no versioning is a config smell |
 
 ### Backend best practices
 
@@ -233,7 +237,7 @@ Settings
 | Phase | Work | Outcome |
 |---|---|---|
 | 1. Nav regroup (1-2 days) | Rename and regroup the eight items; redirect old routes; remove "Order delivery & returns" as a top-level page; add cross-links | Operators find the daily queue in one click |
-| 2. Level 2 queues (1 week) | Shipments, returns, COD collections, inventory requests and seller activity queues with KPIs, filters, empty states and bulk actions | Exception-first daily operations |
+| 2. Level 2 queues (1 week) | Shipments, returns, COD collections, inventory requests and seller health queues with KPIs, filters, empty states and bulk actions | Exception-first daily operations |
 | 3. Level 3 details (1-2 weeks) | State actions, timelines, proof/evidence, refund/restock, statement export, test quote | Each case can be closed without leaving the page |
 | 4. Controls (later) | Roles, four-eyes for refunds/overrides, automated reconciliation, SLA alerts | Finance and ops can scale |
 
@@ -247,10 +251,73 @@ Settings
   status.
 - A delivery-rate change has an effective date, a test quote and is used by
   checkout.
-- Seller activity shows the before/after diff with actor and entity links.
+- Seller health shows the before/after diff with actor and entity links, plus
+  SLA, catalog completeness and COD dues.
 - An inventory request approval records the approver and the Tryton posting
   status.
 - Every page links back to the order, seller or statement it belongs to.
+
+---
+
+## 2d. Commerce operations review scorecard and challenges (2026-12-01)
+
+Method note: the requested GPT-6.2 Sol review could not run in this workspace
+(`model_not_found` - the Sol model is not supported with the Codex/ChatGPT
+account). This is an in-house review; rerun with an available OpenAI model if a
+second-model opinion is required.
+
+**Verdict:** BazarBee has the objects of a commerce ops backend, but the menu
+exposes them as backend modules. Shopify exposes the operator workflow. The gap
+is IA and actionability, not missing data.
+
+### IA scorecard (separate from the order-page scorecard in section 4)
+
+| Dimension | Weight | Shopify | BazarBee | Score |
+|---|---|---|---|---|
+| Navigation by task, not module | 15 | Orders / Finances / Settings | 19 flat items, duplicates | 30 |
+| Order -> fulfillment flow | 15 | Unfulfilled filter -> order detail | Orders + separate Shipments + workbench | 40 |
+| Returns / refunds / restock | 10 | Order detail + Returns report | Top-level Returns, no money/stock effect | 25 |
+| COD / cash reconciliation | 10 | Apps/Plus | Native, but queue + policy + dues mixed | 45 |
+| Settlements / payouts | 10 | Finances -> Payouts/Bills/Taxes | Payouts and Settlements split | 35 |
+| Seller / marketplace ops | 10 | Apps | Native activity/inventory, fragmented | 50 |
+| Inventory requests / stock | 10 | Products -> POs/Transfers | Top-level requests, no stock effect | 35 |
+| Delivery rates / serviceability | 10 | Settings -> Shipping & delivery | Top-level, per-pincode flat fee | 25 |
+| Audit, roles, permissions | 10 | Mature | No RBAC; timelines partial | 25 |
+| **Total** | **100** | **100** | | **~37** |
+
+### Challenges to the section 2c proposal
+
+1. **Do not build a separate "Fulfillment queue" page.** Shopify does this as a
+   saved view on Orders. A new page duplicates the order table and creates a
+   second source of truth.
+2. **Do not bury Shipments under Orders if shipments are seller-scoped.**
+   Shopify's single-seller model is not a perfect analogy. A "Fulfillment"
+   section with Shipments + Returns is defensible for a marketplace.
+3. **"Seller activity" is too thin.** Operators need **Seller health** -
+   activity, SLA, catalog completeness, COD dues and payout status - not just an
+   audit log.
+4. **Inventory requests may belong under Procurement.** If Tryton is the stock
+   authority and approvals are a daily task, hiding them under Inventory may bury
+   the queue.
+5. **Delivery rates are not just a menu move.** Per-seller/per-pincode flat fees
+   need rate cards, zones, weight slabs, COD eligibility, ETA, effective dates
+   and a test quote; otherwise checkout and admin drift.
+6. **Keep COD and Settlements separate but linked.** COD is an ops/reconciliation
+   queue; a statement is a posted finance document. Merging them loses the audit
+   boundary.
+7. **Fix the order-page money display first (P0-5).** A perfect IA with
+   ₹1,78,145 instead of ₹1,781.45 is still wrong.
+8. **Do not add a third navigation layer.** Shopify's list -> detail is enough;
+   level 2 queue + level 3 case is the right depth.
+
+### Next two weeks
+
+1. **Week 1:** nav regroup + redirects; remove "Order delivery & returns"; add
+   cross-links; fix P0-5 money formatting.
+2. **Week 2:** level 2 queues for Shipments, Returns, COD collections and
+   Inventory requests; Seller health; statement export.
+3. **After:** roles/four-eyes for refunds and COD overrides; automated
+   reconciliation; SLA alerts.
 
 ---
 
@@ -399,7 +466,9 @@ not to clone Shopify.
    across the order list, detail, payments, activity and totals before enabling
    order actions.
 6. **Commerce IA:** approve the nav regroup and the level 2/3 blueprint in
-   section 2c; add redirects from the old routes when the menu changes.
+   sections 2c-2d; confirm three challenges: fulfillment queue as a saved view
+   vs a page, Seller health vs Seller activity, and Inventory requests under
+   Catalog vs Procurement. Add redirects from the old routes.
 
 ---
 
