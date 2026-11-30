@@ -1,7 +1,7 @@
 # Update 2 - Admin operations: order/product QC, commerce IA and Shopify benchmark
 
 - **Date:** 2026-12-01
-- **Status:** In progress - P0 decisions pending; product-page cleanup shipped; commerce IA proposed
+- **Status:** In progress - P0 decisions pending; product-page cleanup shipped; commerce IA decisions confirmed
 - **Branch:** `feat/product-media-upload`
 - **Commits:** `3dd36a1` (order list + production badges + product create guard), `5b0f675` (order-group search), `9e6d5651` (products staging cleanup + B2C minor units)
 - **Scope:** admin order list and detail, products list/create/update, merchandising banner studio, content badges, Product Studio create flow, commerce operations navigation (COD, settlements, fulfillment, returns, seller activity, inventory requests, delivery rates)
@@ -197,7 +197,7 @@ COD context, not just an audit feed.
 | Shipments | Orders -> Shipments | Queue by status: pending, booked, in transit, delivered, exception; seller/carrier/date | Shipment: carrier/tracking, items, timeline, update status, exception, label/notify | P1 | Shopify has no top-level Shipments; fulfillment is per order |
 | Returns | Orders -> Returns | Queue by status: requested, approved, in transit, received, inspected; reason/seller filters | Return: items, reason, evidence, inspection, refund/restock, timeline | P0 | Shopify returns are an order action + report; BazarBee returns currently move no money/stock |
 | Seller activity | Sellers -> Seller health | Feed with seller/action/entity/date; health score and alerts | Change detail: before/after diff, actor, reason, product/offer links | P1 | Shopify uses apps; a pure audit feed is not a daily queue |
-| Inventory requests | Catalog -> Inventory -> Requests (or Procurement) | Pending approvals + history; seller/SKU/status filters | Request: SKU, delta, reason, approver, Tryton posting, timeline | P1 | Shopify uses purchase orders/transfers; requests are a stock workflow |
+| Inventory requests | Catalog -> Inventory -> Requests | Pending approvals + history; seller/SKU/status filters | Request: SKU, delta, reason, approver, Tryton posting, timeline | P1 | Shopify uses purchase orders/transfers; requests are a stock workflow |
 | Delivery rates | Settings -> Shipping & delivery | Rate cards by seller/zone/pincode; bulk import; effective dates | Rate editor: pincode/zone, fee, weight slab, COD eligibility, ETA, active, test quote | P0 | Shopify puts rates in Settings; per-pincode flat fee with no versioning is a config smell |
 
 ### Backend best practices
@@ -270,6 +270,17 @@ second-model opinion is required.
 exposes them as backend modules. Shopify exposes the operator workflow. The gap
 is IA and actionability, not missing data.
 
+### Decisions taken (2026-12-01)
+
+| Decision | Choice | Consequence |
+|---|---|---|
+| Fulfillment queue | **Orders saved view**, not a separate page | Add a saved view/filter for unfulfilled, delivery exceptions and RTO; remove the top-level "Order delivery & returns" workbench; keep one order table |
+| Seller activity | **Seller health** | Rename the section; keep the audit feed as a tab; add SLA, catalog completeness and COD dues to the page |
+| Inventory requests | **Catalog -> Inventory -> Requests** | No Procurement section yet; revisit only if purchase orders or replenishment become part of the workflow |
+
+These decisions resolve challenges 1, 3 and 4 below. Challenges 2, 5, 6, 7 and 8
+remain open for implementation.
+
 ### IA scorecard (separate from the order-page scorecard in section 4)
 
 | Dimension | Weight | Shopify | BazarBee | Score |
@@ -287,18 +298,19 @@ is IA and actionability, not missing data.
 
 ### Challenges to the section 2c proposal
 
-1. **Do not build a separate "Fulfillment queue" page.** Shopify does this as a
+1. **Resolved - fulfillment queue.** Shopify does this as a
    saved view on Orders. A new page duplicates the order table and creates a
-   second source of truth.
+   second source of truth; decision: saved view first.
 2. **Do not bury Shipments under Orders if shipments are seller-scoped.**
    Shopify's single-seller model is not a perfect analogy. A "Fulfillment"
    section with Shipments + Returns is defensible for a marketplace.
-3. **"Seller activity" is too thin.** Operators need **Seller health** -
+3. **Resolved - Seller health.** Operators need **Seller health** -
    activity, SLA, catalog completeness, COD dues and payout status - not just an
    audit log.
-4. **Inventory requests may belong under Procurement.** If Tryton is the stock
+4. **Resolved - Inventory requests.** If Tryton is the stock
    authority and approvals are a daily task, hiding them under Inventory may bury
-   the queue.
+   the queue; decision: keep them under Catalog -> Inventory -> Requests until a
+   procurement/PO workflow exists.
 5. **Delivery rates are not just a menu move.** Per-seller/per-pincode flat fees
    need rate cards, zones, weight slabs, COD eligibility, ETA, effective dates
    and a test quote; otherwise checkout and admin drift.
@@ -422,7 +434,10 @@ not to clone Shopify.
 
 ### Phase 2 - P1 queues
 
-- [ ] Saved views and status/date filters.
+- [ ] Orders saved view: Fulfillment (unfulfilled, delivery exceptions, RTO).
+- [ ] Seller health (activity + SLA + catalog + COD dues).
+- [ ] Inventory requests under Catalog -> Inventory -> Requests.
+- [ ] Additional saved views and status/date filters.
 - [ ] Bulk actions.
 - [ ] Search by SKU/tracking/phone; SQL-level search.
 - [ ] Notes and tags.
@@ -465,10 +480,11 @@ not to clone Shopify.
 5. **Order-page money formatter:** approve a dedicated minor-unit pass (P0-5)
    across the order list, detail, payments, activity and totals before enabling
    order actions.
-6. **Commerce IA:** approve the nav regroup and the level 2/3 blueprint in
-   sections 2c-2d; confirm three challenges: fulfillment queue as a saved view
-   vs a page, Seller health vs Seller activity, and Inventory requests under
-   Catalog vs Procurement. Add redirects from the old routes.
+
+**Decided on 2026-12-01 (section 2d):** commerce IA choices are Orders saved
+view, Seller health and Catalog -> Inventory -> Requests. The remaining
+approval is the implementation bundle: nav regroup, redirects and level 2/3
+pages.
 
 ---
 
