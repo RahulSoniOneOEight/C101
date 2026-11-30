@@ -253,7 +253,7 @@ function formatMoney(amount: number, currencyCode: string) {
       style: "currency",
       currency: currencyCode.toUpperCase(),
       maximumFractionDigits: 2,
-    }).format(amount);
+    }).format(amount / 100);
   } catch {
     return `${currencyCode.toUpperCase()} ${amount.toLocaleString("en-IN")}`;
   }

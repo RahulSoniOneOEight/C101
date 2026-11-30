@@ -91,3 +91,42 @@ for (const replacement of replacements) {
 
 fs.writeFileSync(file, source);
 console.log(`[patch-mercur-admin] applied ${changed} change(s) to ${file}`);
+
+// Medusa stores INR in minor units in this deployment, but the shared money
+// helpers format the raw amount as major. Divide by the currency's decimal
+// digits so the order list, detail, payments and activity agree with the
+// storefront.
+const moneyFile = path.join(packageRoot, "dist/chunk-PXYDR7WQ.js");
+if (fs.existsSync(moneyFile)) {
+  let moneySource = fs.readFileSync(moneyFile, "utf8");
+  const moneyReplacements = [
+    {
+      name: "getStylizedAmount",
+      from: "const total = amount.toLocaleString(void 0, {",
+      to: "const total = (amount / 10 ** decimalDigits).toLocaleString(void 0, {",
+    },
+    {
+      name: "getLocaleAmount",
+      from: "return formatter.format(amount);",
+      to: "return formatter.format(amount / 10 ** getDecimalDigits(currencyCode));",
+    },
+  ];
+  let moneyChanged = 0;
+  for (const replacement of moneyReplacements) {
+    if (moneySource.includes(replacement.to)) continue;
+    if (!moneySource.includes(replacement.from)) {
+      console.error(
+        `[patch-mercur-admin] money pattern not found: ${replacement.name}`,
+      );
+      process.exit(1);
+    }
+    moneySource = moneySource.replace(replacement.from, replacement.to);
+    moneyChanged += 1;
+  }
+  if (moneyChanged > 0) {
+    fs.writeFileSync(moneyFile, moneySource);
+    console.log(
+      `[patch-mercur-admin] formatted money in minor units (${moneyChanged})`,
+    );
+  }
+}
