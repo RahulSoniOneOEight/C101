@@ -19,6 +19,10 @@ import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react
 import { Link } from "react-router-dom";
 import { client } from "../../../lib/client";
 import {
+  EnvironmentBadge,
+  isProductionEnvironment,
+} from "../../../components/environment-badge";
+import {
   CONTENT_LOCALES,
   statusColor,
   statusLabel,
@@ -471,7 +475,7 @@ export function BannerEditor({
                 </FocusModal.Description>
               </div>
               <div className="flex items-center gap-2">
-                <StatusBadge color="orange">Staging</StatusBadge>
+                <EnvironmentBadge />
                 {targetDocument ? (
                   <StatusBadge color={statusColor(targetDocument.publicationStatus)}>
                     {statusLabel(targetDocument.publicationStatus)}
@@ -1101,7 +1105,7 @@ export function BannerEditor({
             <dl className="divide-y">
               {([
                 ["Banner", form.name || form.title || form.contentKey],
-                ["Environment", "Staging"],
+                ["Environment", isProductionEnvironment() ? "Production" : "Staging"],
                 ["Placement", placementLabel(form.placement)],
                 ["Type", placementLabel(form.placement)],
                 ["Language", localeLabel(activeLocale)],

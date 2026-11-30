@@ -36,6 +36,10 @@ export default defineConfig(({ mode }) => {
     : {};
 
   return {
+    // The admin panel is always served at /dashboard by the bundled Medusa
+    // artifact. Set it explicitly so a local/Node build cannot silently fall
+    // back to base "/" when the dashboard plugin cannot load medusa-config.
+    base: "/dashboard/",
     ...stagingProxy,
     plugins: [
       react(),

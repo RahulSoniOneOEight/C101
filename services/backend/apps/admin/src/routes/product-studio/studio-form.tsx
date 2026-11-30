@@ -19,6 +19,7 @@ import {
 } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { uploadProductImage } from "../../lib/product-images";
+import { EnvironmentBadge } from "../../components/environment-badge";
 
 declare const __BACKEND_URL__: string;
 
@@ -2755,6 +2756,18 @@ export function ProductStudioForm({
   const previewCategory =
     meta.data?.categories.find((category) => category.id === form.category_id)
       ?.name ?? "No category selected";
+  const createBlockers = !productId
+    ? [
+        !form.title.trim() ? "title" : null,
+        !form.category_id ? "category" : null,
+        variants.some(
+          (variant) =>
+            !variant.title.trim() || !variant.sku.trim() || !variant.seller_id,
+        )
+          ? "seller, SKU and details on every variant"
+          : null,
+      ].filter(Boolean)
+    : [];
 
   return (
     <StudioSaveContext.Provider
@@ -2774,7 +2787,7 @@ export function ProductStudioForm({
               <Heading level="h1">
                 {productId ? "Edit product" : "New product"}
               </Heading>
-              <StatusBadge color="orange">Staging</StatusBadge>
+              <EnvironmentBadge />
               <StatusBadge
                 color={
                   !productId
@@ -4980,7 +4993,9 @@ export function ProductStudioForm({
             {saving
               ? "Saving product changes…"
               : !productId
-                ? "Ready to create the product? Pricing can be added after."
+                ? createBlockers.length > 0
+                  ? `Before creating: add ${createBlockers.join(", ")}.`
+                  : "Ready to create the product? Pricing can be added after."
                 : "Unsaved product changes · affects content, not pricing."}
           </Text>
           <div className="flex flex-wrap items-center gap-2">
@@ -4999,7 +5014,12 @@ export function ProductStudioForm({
               size="small"
               type="button"
               isLoading={saving}
-              disabled={!form.title.trim() || saving || !dirty}
+              disabled={
+                !form.title.trim() ||
+                saving ||
+                !dirty ||
+                (!productId && createBlockers.length > 0)
+              }
               onClick={save}
             >
               {productId ? "Save changes" : "Create product"}

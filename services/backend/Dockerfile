@@ -13,6 +13,11 @@ COPY . .
 # resolves a fresh (and conflicting) tree. The build scripts themselves still run under Node below.
 RUN bun install --frozen-lockfile
 
+# The stock Mercur 2.3.4 order list hides customer/payment/fulfillment on
+# grouped rows and only renders first/last name for the customer. Apply our
+# version-pinned patch before the panels are built.
+RUN node scripts/patch-mercur-admin.mjs
+
 # The panels MUST be built before the API, because the API's bundle-dashboards step copies them into
 # the Medusa artifact.
 #

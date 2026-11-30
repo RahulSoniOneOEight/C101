@@ -17,6 +17,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { client } from "../../../lib/client";
+import { EnvironmentBadge } from "../../../components/environment-badge";
 import {
   CONTENT_LOCALES,
   PAGE_SIZE,
@@ -408,7 +409,7 @@ export function BannerStudioPage() {
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
                 <Heading level="h1">Banner studio</Heading>
-                <StatusBadge color="orange">Staging</StatusBadge>
+                <EnvironmentBadge />
               </div>
               <Text size="small" className="mt-1 text-ui-fg-subtle">
                 Create the moments your customers see. Editing here changes presentation only.
