@@ -1,9 +1,9 @@
 # Finance - Tryton account mapping and chart of accounts (draft for approval)
 
-- **Status:** Draft - requires finance/CA approval. No Tryton account or posting has been created.
+- **Status:** Approved and provisioned in Tryton; first production posting pending a real collected COD statement.
 - **Date:** 2026-12-01
 - **Scope:** BazarBee marketplace commission, COD seller dues, TCS, GST on commission, COD receipts, prepaid seller payable and payouts
-- **Current Tryton state:** 0 accounts and 0 accounting moves in production
+- **Current Tryton state:** 2 companies; 31 platform accounts; 76 trading accounts; 12 tax records; 4 seller parties; 0 accounting moves
 - **Related:** `docs/architecture/payments-cod.md`, `docs/architecture/finance-indian-trading-chart-of-accounts.md`, CHG-102, `docs/updates/update-03-finance-flow-visual-qc-erpnext-benchmark.md`
 
 > This is an accounting design proposal, not tax advice. Account names, tax rates and
@@ -281,10 +281,56 @@ code is missing, disabled, or not of the expected type:
 
 ---
 
-## 9. Current blocker summary
+## 9. Provisioned state (2026-12-01)
 
-- Production Tryton has **0 accounts** and **0 accounting moves**.
-- No seller parties are mapped.
-- No approved GST/TCS account mapping exists.
-- The BazarBee journal export is balanced and ready; it cannot be posted until the
-  chart and mapping above are approved and created.
+| Item | Result |
+|---|---|
+| Companies | `BazarBee India` (id 1), `BazarBee Trading` (id 2) |
+| Platform chart | 31 accounts |
+| Trading chart | 76 accounts |
+| Fiscal years | FY 2026-2027, 12 open periods each |
+| Journals | `COD-DUES`, `COD-RCPT`, `PREPAID`, `PAYOUT`, `REFUND`, `ADJ` |
+| Taxes | 3 platform (GST 18% input/output, TCS 0.5%); 9 trading (CGST/SGST/IGST input/output, TCS receivable) |
+| Seller parties | BuildMaster, PowerMax, AquaFlow, UrbanBuild; codes `SELLER-<seller_id>` |
+| Moves | 0 |
+| Backup | `/opt/buildkart-releases/tryton-backup-20261201-172017/buildkart_tryton.sql` |
+
+The two companies remain separate legal books. `BazarBee Trading` received the
+Indian trading chart unchanged; `BazarBee India` uses the marketplace/ECO chart.
+
+## 10. Posting adapter
+
+`services/backend/scripts/tryton/post-journal.py` is the controlled adapter:
+
+- consumes the **Journal JSON** export from Settlements;
+- resolves company, journal, open period, accounts and seller party;
+- rejects unknown/closed accounts, missing parties and unbalanced entries;
+- defaults to dry-run; `TRYTON_POST=1` creates and posts the move;
+- prints every line and the posted move number.
+
+Operation and lock-sequence instructions are in
+`services/backend/scripts/tryton/README.md`.
+
+Production dry-run against the live chart passes:
+
+```
+DRY_RUN
+COMPANY BazarBee India
+JOURNAL COD-DUES COD seller dues
+TOTAL 158.16
+LINE 1200 Seller Receivable - COD Dues party=SELLER-sel_... debit=158.16
+LINE 4000 Commission Revenue - B2C credit=119.7
+LINE 2200 GST Output - Commission credit=21.55
+LINE 2210 TCS Payable - GST credit=16.91
+No move created.
+```
+
+Staging posted the same shape as `BBI-000002`; production still has **0 moves**.
+The first production posting must be a real collected COD statement, not a synthetic test.
+
+## 11. Remaining blocker
+
+- No production COD statement exists yet: all **14 collections are pending**, so there
+  is no real dues journal to post.
+- After the first real cash collection/receipt, run the adapter dry-run, compare to the
+  journal CSV, then post with finance authorization.

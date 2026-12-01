@@ -275,13 +275,16 @@ scope and verification.
 | P1 statement lifecycle | open / part-paid / paid / overdue, paid and balance, age, 14/30-day review | Staging statement part-paid at 21 days showed “14d+ · COD review”; production empty state remains honest |
 | P1 period close | `cod_period_close`; Close period action; receipts/corrections blocked | Staging close 200; closed-period receipt rejected 409 |
 | P1 reconciliation | Amount due, paid, balance, age and receipt list | Synthetic production UI rendered part-paid, ₹158.16 due, ₹58.16 paid, ₹100.00 balance |
-| P1 journal export | Balanced journal CSV (receivable, commission, GST, TCS, fee, adjustments, opening dues, receipts) | Production synthetic UI produced `bazarbee-cod-journal-2026-12.csv` |
+| P1 journal export | Balanced journal CSV and JSON (receivable, commission, GST, TCS, fee, adjustments, opening dues, receipts) | Production synthetic UI produced `bazarbee-cod-journal-2026-12.csv`; JSON export balanced at 21,632 debit = credit |
+| P1 Tryton chart and adapter | Two companies, 31 platform + 76 trading accounts, FY 2026-27, 12 periods, 6 journals, 12 taxes, 4 seller parties; dry-run/default-deny importer | Production chart verified; production dry-run passed with 4 lines and no move; staging posted `BBI-000002` |
 | P1 GSTR-8/TCS | Per-order TCS CSV with seller, order, invoice reference, goods and TCS | Production synthetic UI produced `bazarbee-gstr8-tcs-2026-12.csv` |
 
 ### 8.2 Production release
 
-- **Admin bundle:** `index-Bv8rs63N.js`; previous `index-fBVXpGgY.js`
-- **Admin rollback:** `dist.bak-p0p1-20261201-142720`
+- **Admin bundle:** `index-CryL6ifD.js`; previous `index-Bv8rs63N.js`
+- **Admin rollback:** `dist.bak-p0p1-20261201-172347`
+- **Tryton backup:** `/opt/buildkart-releases/tryton-backup-20261201-172017/buildkart_tryton.sql`
+- **Tryton provisioning:** `BazarBee India` 31 accounts; `BazarBee Trading` 76 accounts; FY 2026-27 with 12 periods each; 6 finance journals; 12 taxes; 4 seller parties; 0 moves
 - **Code rollback:** `/opt/buildkart-releases/chg101-admin-src/prod-backup-20261201-135050`
 - **Experience API:** `index.ts` and `cod-store.ts` copied into the running service and restarted; schema created `cod_dues_receipt` and `cod_period_close`
 - **Medusa API:** new receipts/period-close routes, source permission files, and source rbac updated; service restarted
@@ -300,13 +303,16 @@ scope and verification.
 - Production COD table at 768px scrolls horizontally (845/744); the action column is reachable.
 - Staging maker-checker: commission request 202; self-approval 409; independent approval 200 and repriced the statement to 4% (commission ₹15,960, due ₹20,524); cash approval request 202; self-approval 409; independent rejection 200.
 - Production Approvals tab renders 0 pending; the approvals API returns `cash_threshold_minor: 5000000`.
+- Production Tryton chart: `BazarBee India` 31 accounts, `BazarBee Trading` 76 accounts, FY 2026-27 with 12 periods each, 6 COD/finance journals, 12 tax records, 4 seller parties, 0 moves.
+- Production adapter dry-run resolved `COD-DUES`, period 2026-12, accounts 1200/4000/2200/2210 and the seller party; it printed debit 158.16 = credit 158.16 and created no move.
+- Staging adapter posted a balanced move as `BBI-000002`; the trial-balance lines matched the four journal components.
 - Synthetic statement UI rendered status, paid, balance, age, receipt form and both CSV downloads with zero console errors.
 - Journal CSV contained 6 balanced rows: debit 21,632 minor = credit 21,632 minor (dues 15,816 + receipt 5,816 each side).
 - GSTR-8 CSV contained the per-order TCS row: goods 399,000, TCS 1,691, invoice INV-TEST-1.
 
 ### 8.4 Remaining blockers
 
-1. **Tryton posting is blocked.** Production Tryton has 0 accounts and 0 accounting moves. The balanced journal CSV is the controlled handoff; actual posting needs an approved chart of accounts and account mapping from finance/CA.
+1. **First production Tryton posting is pending real COD dues.** The chart is provisioned (31 platform + 76 trading accounts), taxes and seller parties exist, and the adapter dry-run passes. Production still has 0 moves because all 14 COD collections are pending; there is no real collected statement to post.
 2. **Seller payout execution is explicitly descoped from this bundle.** Payouts remain disabled and no payout account exists; it needs a separate provider/bank integration and change contract.
 3. **No live non-COD payment sample.** Non-COD capture remains covered by the synthetic unit test.
 4. **Container-level release.** Admin assets, Experience API source and Medusa source were updated in running containers. The committed source is the reproducible path for the next image build.

@@ -21,7 +21,7 @@ implementation_authorized: true
 production_release_authorized: true
 lane: E
 environment: production
-release_under_test: index-Bv8rs63N.js
+release_under_test: index-CryL6ifD.js
 
 requirements:
 - id: P0-1
@@ -69,10 +69,12 @@ requirements:
   outcome: GSTR-8 CSV exports per-order TCS with seller, invoice reference and taxable goods value.
   status: deployed-verified
 - id: P1-6
-  name: Tryton posting
-  outcome: Journal entries posted to Tryton.
-  status: blocked
-  blocker: Production Tryton has zero accounts and zero accounting moves; a chart of accounts and account mapping require finance/CA approval.
+  name: Tryton chart and posting adapter
+  outcome: >-
+    Two Tryton companies, approved platform/trading charts, fiscal years, taxes,
+    seller parties and a dry-run/default-deny journal adapter.
+  status: provisioned-verified-dry-run
+  residual: First production posting is pending a real collected COD statement.
 
 scope_lock:
   allowed_paths:
@@ -107,6 +109,14 @@ verification:
   maker_checker_second_operator: pass-executed-commission-400bps
   maker_checker_cash_request: pass-202
   maker_checker_cash_reject: pass
+  tryton_platform_accounts: 31
+  tryton_trading_accounts: 76
+  tryton_fiscal_years: 2-with-12-periods
+  tryton_taxes: 12
+  tryton_seller_parties: 4
+  tryton_production_moves: 0
+  tryton_adapter_dry_run: pass-balanced-15816
+  tryton_adapter_staging_post: pass-BBI-000002
   production_schema_tables: pass
   production_money_writes: none
   journal_export: pass-balanced-debit-21632-credit-21632
@@ -114,9 +124,10 @@ verification:
 
 production_release:
   deployed_at_utc: '2026-12-01T13:50:00Z'
-  release: index-Bv8rs63N.js
-  previous_bundle: index-fBVXpGgY.js
-  admin_rollback_backup: dist.bak-p0p1-20261201-142720
+  release: index-CryL6ifD.js
+  previous_bundle: index-Bv8rs63N.js
+  admin_rollback_backup: dist.bak-p0p1-20261201-172347
+  tryton_backup: /opt/buildkart-releases/tryton-backup-20261201-172017/buildkart_tryton.sql
   code_rollback_backup: /opt/buildkart-releases/chg101-admin-src/prod-backup-20261201-135050
   deployment_note: >-
     Container-level release: admin bundle replaced, Experience API source files
@@ -124,7 +135,7 @@ production_release:
     restarted. The committed source remains the reproducible path for the next
     image build.
   blockers:
-  - Tryton chart of accounts and posting adapter
+  - First production Tryton posting pending a real collected COD statement
   - No production non-COD payment sample
   - Seller payout execution descoped from this bundle
 decisions:
@@ -137,10 +148,10 @@ decisions:
   source: engineering-scope-decision
 - id: D2
   decision: >-
-    Tryton posting remains blocked, not descoped. A balanced journal export is
-    delivered, but actual posting requires finance/CA approval of the chart of
-    accounts and account-code mapping.
+    Tryton chart and posting adapter are provisioned. Actual posting is deferred
+    until a real collected COD statement exists; production remains at zero moves.
   decided_at_utc: '2026-12-01'
   source: finance-data-blocker
 account_mapping: docs/architecture/finance-tryton-account-mapping.md
+account_mapping_trading: docs/architecture/finance-indian-trading-chart-of-accounts.md
 evidence: docs/updates/update-03-finance-flow-visual-qc-erpnext-benchmark.md

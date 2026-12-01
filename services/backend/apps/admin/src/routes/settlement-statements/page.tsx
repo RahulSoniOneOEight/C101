@@ -158,6 +158,66 @@ export default function SettlementStatementsPage() {
     URL.revokeObjectURL(url);
   };
 
+  const exportJournalJson = () => {
+    const lines: Array<Record<string, unknown>> = [];
+    for (const statement of statements) {
+      const party = `SELLER-${statement.seller_id}`;
+      lines.push({
+        account: "1200",
+        party,
+        debit: statement.amount_due_minor,
+        credit: 0,
+        description: `COD dues ${statement.period}`,
+      });
+      const credits: Array<[string, number]> = [
+        ["4000", statement.commission_minor],
+        ["2200", statement.gst_on_commission_minor],
+        ["2210", statement.tcs_minor],
+        ["4020", statement.cod_fee_minor],
+        ["4100", statement.adjustments_minor],
+      ];
+      for (const [account, amount] of credits) {
+        if (!amount) continue;
+        lines.push({
+          account,
+          party,
+          debit: amount < 0 ? Math.abs(amount) : 0,
+          credit: amount > 0 ? amount : 0,
+          description: "COD dues component",
+        });
+      }
+      if (statement.carry_forward_minor > 0) {
+        lines.push({ account: "1200", party, debit: statement.carry_forward_minor, credit: 0, description: "Opening COD dues" });
+        lines.push({ account: "4100", party, debit: 0, credit: statement.carry_forward_minor, description: "Opening COD dues" });
+      }
+      for (const receipt of statement.receipts) {
+        lines.push({ account: "1120", party, debit: receipt.amount_minor, credit: 0, description: `Receipt ${receipt.reference}` });
+        lines.push({ account: "1200", party, debit: 0, credit: receipt.amount_minor, description: `Receipt ${receipt.reference}` });
+      }
+    }
+    if (lines.length === 0) {
+      setActionError("There is nothing to export for this period.");
+      return;
+    }
+    const payload = {
+      company: "BazarBee India",
+      journal: "COD-DUES",
+      date: `${loadedPeriod}-01`,
+      description: `COD dues ${loadedPeriod}`,
+      reference: `COD-${loadedPeriod}`,
+      amount_unit: "minor",
+      lines,
+    };
+    const url = URL.createObjectURL(
+      new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" }),
+    );
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `bazarbee-cod-journal-${loadedPeriod}.json`;
+    link.click();
+    URL.revokeObjectURL(url);
+  };
+
   const exportGstr8 = () => {
     const rows = statements.flatMap((statement) =>
       statement.lines.map((line) => ({
@@ -360,6 +420,9 @@ export default function SettlementStatementsPage() {
             </Button>
             <Button size="small" variant="secondary" onClick={exportJournal}>
               Journal CSV
+            </Button>
+            <Button size="small" variant="secondary" onClick={exportJournalJson}>
+              Journal JSON
             </Button>
             <Button size="small" variant="secondary" onClick={exportGstr8}>
               GSTR-8 TCS

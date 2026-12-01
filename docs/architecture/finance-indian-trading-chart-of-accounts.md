@@ -1,6 +1,6 @@
 # Indian trading business - chart of accounts and marketplace mapping (draft)
 
-- **Status:** Draft for finance/CA approval. No account has been created or posted.
+- **Status:** Approved and provisioned as a separate Tryton company, `BazarBee Trading` (Option A). No accounting move has been posted.
 - **Date:** 2026-12-01
 - **Scope:** Indian trading seller books, BazarBee marketplace-operator books, GST/TCS/TDS, COD and prepaid marketplace flows
 - **Related:** `docs/architecture/finance-tryton-account-mapping.md`, `docs/architecture/payments-cod.md`
@@ -9,6 +9,14 @@
 > ITC eligibility and e-invoice treatment require CA sign-off.
 
 ---
+
+## 0. Approved structure
+
+The owner selected **Option A**: direct trading is a separate Tryton company,
+`BazarBee Trading`, with the trading chart below. `BazarBee India` remains the
+marketplace/e-commerce operator. The two companies have separate fiscal years,
+trial balances and financial statements; they share only the Tryton database and
+finance journals.
 
 ## 1. Why two ledgers
 
