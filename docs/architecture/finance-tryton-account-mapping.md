@@ -4,7 +4,7 @@
 - **Date:** 2026-12-01
 - **Scope:** BazarBee marketplace commission, COD seller dues, TCS, GST on commission, COD receipts, prepaid seller payable and payouts
 - **Current Tryton state:** 0 accounts and 0 accounting moves in production
-- **Related:** `docs/architecture/payments-cod.md`, CHG-102, `docs/updates/update-03-finance-flow-visual-qc-erpnext-benchmark.md`
+- **Related:** `docs/architecture/payments-cod.md`, `docs/architecture/finance-indian-trading-chart-of-accounts.md`, CHG-102, `docs/updates/update-03-finance-flow-visual-qc-erpnext-benchmark.md`
 
 > This is an accounting design proposal, not tax advice. Account names, tax rates and
 > TCS/GST treatment must be approved by the company's CA/finance owner before use.
