@@ -53,6 +53,10 @@ export const BUILDKART_PERMISSIONS = [
   "refund.approve",
   "refund.execute",
   "reconciliation.read",
+  "finance.configure",
+  "cash.correct",
+  "dues.reconcile",
+  "period.close",
   "activity.read",
 ] as const;
 
@@ -130,6 +134,10 @@ const finance: BuildkartPermission[] = [
   "refund.approve",
   "refund.execute",
   "reconciliation.read",
+  "finance.configure",
+  "cash.correct",
+  "dues.reconcile",
+  "period.close",
 ];
 
 const erpOperator: BuildkartPermission[] = [

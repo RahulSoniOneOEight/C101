@@ -837,7 +837,7 @@ function serviceOperatorAuthentication(req: Request): AuthenticationResult | nul
   const userId = req.headers.get("x-operator-user-id")?.trim() || "admin_console";
   const authorization: PilotAuthorization = {
     userId,
-    roles: ["marketplace_operator", "support_operator"],
+    roles: ["marketplace_operator", "support_operator", "finance_operator"],
   };
   return {
     user: {
@@ -3224,7 +3224,8 @@ async function postCodDues(input: {
   // historical dues into the current month.
   const existingDue = await codStore.getOrderDue(input.orderGroupId, input.sellerId);
   const period =
-    existingDue?.period ?? (input.period ? input.period.slice(0, 7) : currentPeriod());
+    existingDue?.period ??
+    (input.period ? new Date(input.period).toISOString().slice(0, 7) : currentPeriod());
   await codStore.addDues(
     entries.map((entry) => ({
       sellerId: input.sellerId,
@@ -5472,6 +5473,100 @@ ${input.body}
     });
   }
 
+  // COD dues receipts and period close. Receipts are seller-level allocations to a
+  // monthly statement; they do not create a second bank movement.
+  if (url.pathname === "/v1/admin/cod/receipts" && (req.method === "GET" || req.method === "POST")) {
+    const operator = await requireAnyRole(req, ["super_admin", "finance_operator"]);
+    if ("response" in operator) return operator.response;
+    if (req.method === "GET") {
+      const period = url.searchParams.get("period")?.slice(0, 7) || undefined;
+      const sellerId = url.searchParams.get("seller_id")?.trim() || undefined;
+      return json({
+        receipts: await codStore.listReceipts({ sellerId, period }),
+        test_data: config.environment !== "production",
+        correlation_id: cid,
+      });
+    }
+    let body: Record<string, unknown>;
+    try {
+      body = (await req.json()) as Record<string, unknown>;
+    } catch {
+      return problem(400, "invalid-request-body", "Expected a JSON body.");
+    }
+    const sellerId = typeof body.seller_id === "string" ? body.seller_id.trim() : "";
+    const period = typeof body.period === "string" ? body.period.slice(0, 7) : "";
+    const amountMinor = Math.round(Number(body.amount_minor ?? 0));
+    const reference = typeof body.reference === "string" ? body.reference.trim().slice(0, 200) : "";
+    const note = typeof body.note === "string" ? body.note.trim().slice(0, 500) : null;
+    if (!sellerId) return problem(400, "seller-required", "seller_id is required.");
+    if (!/^\d{4}-\d{2}$/.test(period)) {
+      return problem(400, "invalid-period", "Period must be YYYY-MM.");
+    }
+    if (!Number.isInteger(amountMinor) || amountMinor <= 0) {
+      return problem(400, "invalid-amount", "amount_minor must be a positive integer.");
+    }
+    if (!reference) {
+      return problem(400, "reference-required", "A receipt reference is required.");
+    }
+    if (await codStore.isPeriodClosed(period)) {
+      return problem(409, "period-closed", `COD dues for ${period} are closed.`);
+    }
+    const dues = await codStore.listOrderDues({ sellerId, period, limit: 5000 });
+    const dueMinor = dues.reduce((total, due) => total + due.amount_due_minor, 0);
+    const carryMinor = await codStore.carryForwardMinor(sellerId, period);
+    const alreadyPaid = await codStore.receiptTotal(sellerId, period);
+    const balance = Math.max(0, dueMinor + carryMinor - alreadyPaid);
+    if (balance === 0) {
+      return problem(409, "nothing-outstanding", "There is no outstanding dues balance.");
+    }
+    if (amountMinor > balance) {
+      return problem(
+        400,
+        "amount-exceeds-balance",
+        `Receipt exceeds the outstanding balance (${balance} minor units).`,
+      );
+    }
+    const receipt = await codStore.addReceipt({
+      sellerId,
+      period,
+      amountMinor,
+      reference,
+      note,
+      actorUserId: operator.user.id,
+    });
+    return json({
+      receipt,
+      receipts: await codStore.listReceipts({ sellerId, period }),
+      test_data: config.environment !== "production",
+      correlation_id: cid,
+    });
+  }
+
+  if (url.pathname === "/v1/admin/cod/period-close" && req.method === "POST") {
+    const operator = await requireAnyRole(req, ["super_admin", "finance_operator"]);
+    if ("response" in operator) return operator.response;
+    let body: Record<string, unknown>;
+    try {
+      body = (await req.json()) as Record<string, unknown>;
+    } catch {
+      return problem(400, "invalid-request-body", "Expected a JSON body.");
+    }
+    const period = typeof body.period === "string" ? body.period.slice(0, 7) : "";
+    if (!/^\d{4}-\d{2}$/.test(period)) {
+      return problem(400, "invalid-period", "Period must be YYYY-MM.");
+    }
+    const closure = await codStore.closePeriod({
+      period,
+      actorUserId: operator.user.id,
+      note: typeof body.note === "string" ? body.note.trim().slice(0, 500) : null,
+    });
+    return json({
+      closure,
+      test_data: config.environment !== "production",
+      correlation_id: cid,
+    });
+  }
+
   // Recompute derived COD dues from stored orders, e.g. after a TCS rate change.
   if (url.pathname === "/v1/admin/cod/recompute-dues" && req.method === "POST") {
     const operator = await requireOperator(req);
@@ -5588,6 +5683,18 @@ ${input.body}
         sellerLines.reduce((total, line) => total + Number(line[key] ?? 0), 0);
       const amountDue = sum("amount_due_minor");
       const carryForward = await codStore.carryForwardMinor(sellerId, period);
+      const receipts = await codStore.listReceipts({ sellerId, period });
+      const paid = receipts.reduce((total, receipt) => total + receipt.amount_minor, 0);
+      const outstanding = Math.max(0, amountDue + carryForward - paid);
+      const periodEnd = new Date(`${period}-01T00:00:00.000Z`);
+      periodEnd.setUTCMonth(periodEnd.getUTCMonth() + 1);
+      const ageDays = Math.max(
+        0,
+        Math.floor((Date.now() - periodEnd.getTime()) / 86_400_000),
+      );
+      const status =
+        outstanding === 0 ? "paid" : paid > 0 ? "part-paid" : ageDays >= 14 ? "overdue" : "open";
+      const closure = await codStore.getPeriodClose(period);
       statements.push({
         id: `${period}~${sellerId}`,
         statement_number: `COD-${period}-${sellerId.replace(/^sel_/, "").slice(0, 8).toUpperCase()}`,
@@ -5595,7 +5702,7 @@ ${input.body}
         seller_name: sellerId,
         period,
         currency: sellerLines[0]?.currency ?? "INR",
-        status: "open",
+        status,
         order_count: sellerLines.length,
         goods_minor: sum("goods_minor"),
         commission_minor: sum("commission_minor"),
@@ -5606,6 +5713,19 @@ ${input.body}
         amount_due_minor: amountDue,
         carry_forward_minor: carryForward,
         total_outstanding_minor: amountDue + carryForward,
+        paid_minor: paid,
+        balance_minor: outstanding,
+        age_days: ageDays,
+        suspension:
+          outstanding === 0
+            ? "none"
+            : ageDays >= 30
+              ? "listings-block"
+              : ageDays >= 14
+                ? "cod-disabled"
+                : "none",
+        period_closed: Boolean(closure),
+        receipts,
         tcs_default_rate_applied: sellerLines.some((line) => line.tcs_default_rate === true),
         lines: sellerLines.map((line) => ({
           order_group_id: line.order_group_id,
@@ -5688,6 +5808,12 @@ ${input.body}
     // If cash was already recorded, reprice this order so the ledger and statement agree.
     const collection = await codStore.getCollectionByOrderGroup(orderGroupId);
     const policy = await codStore.getPolicy(sellerId);
+    const closedPeriod = collection?.collected_at
+      ? new Date(collection.collected_at).toISOString().slice(0, 7)
+      : null;
+    if (closedPeriod && (await codStore.isPeriodClosed(closedPeriod))) {
+      return problem(409, "period-closed", `COD dues for ${closedPeriod} are closed.`);
+    }
     let recomputed = false;
     if (collection && collection.status !== "pending" && policy) {
       await postCodDues({
@@ -7942,6 +8068,9 @@ ${input.body}
       if (status !== "collected" && !reason) {
         return problem(400, "reason-required", "A reason is required for a short or refused entry.");
       }
+      if (collection.collected_at && (await codStore.isPeriodClosed(new Date(collection.collected_at).toISOString().slice(0, 7)))) {
+        return problem(409, "period-closed", "That COD dues period is closed.");
+      }
       try {
         const updated = await codStore.recordCollection({
           orderGroupId: shipment.orderGroupId,
@@ -7989,12 +8118,7 @@ ${input.body}
   // Admin COD correction and readback. Corrections always carry a reason and an audit event.
   const adminCod = url.pathname.match(/^\/v1\/admin\/orders\/([^/]+)\/cod$/);
   if (adminCod) {
-    const operator = await requireAnyRole(req, [
-      "super_admin",
-      "marketplace_operator",
-      "finance_operator",
-      "erp_operator",
-    ]);
+    const operator = await requireAnyRole(req, ["super_admin", "finance_operator"]);
     if ("response" in operator) return operator.response;
     const orderGroupId = adminCod[1];
     const record = await correlation.getByOrderGroup(orderGroupId);
@@ -8019,6 +8143,9 @@ ${input.body}
         test_data: config.environment !== "production",
         correlation_id: cid,
       });
+    }
+    if (collection.collected_at && (await codStore.isPeriodClosed(new Date(collection.collected_at).toISOString().slice(0, 7)))) {
+      return problem(409, "period-closed", "That COD dues period is closed.");
     }
     let body: Record<string, unknown>;
     try {
@@ -8047,6 +8174,29 @@ ${input.body}
         expectedVersion:
           typeof body.expected_version === "number" ? body.expected_version : undefined,
       });
+      const group = record.medusa_order_group ?? {};
+      const lines = Array.isArray(group.lines)
+        ? (group.lines as Array<Record<string, unknown>>)
+        : [];
+      const sellerIds = [
+        ...new Set(
+          lines
+            .map((line) => (typeof line.seller_id === "string" ? line.seller_id : ""))
+            .filter(Boolean),
+        ),
+      ];
+      for (const sellerId of sellerIds) {
+        const policy = await codStore.getPolicy(sellerId);
+        if (!policy) continue;
+        await postCodDues({
+          orderGroupId,
+          record,
+          sellerId,
+          policy,
+          status: updated.status,
+          period: updated.collected_at,
+        });
+      }
       return json({
         collection: updated,
         events: await codStore.listEvents(orderGroupId),

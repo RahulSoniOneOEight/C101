@@ -1,7 +1,7 @@
 # Update 3 - Finance flow and visual QC, ERPNext accounting benchmark
 
 - **Date:** 2026-12-01
-- **Status:** Read-only QC complete; finance/accounting gaps recorded; no production change
+- **Status:** P0/P1 finance controls implemented and released to production; Tryton posting remains blocked by missing chart of accounts
 - **Scope:** released admin bundle `index-CrKGrsK_.js`, COD collections, seller dues, settlements, payouts, commissions, COD correction path, tablet/desktop rendering
 - **Reference:** ERPNext Accounts (v16 documentation, accessed 2026-12-01)
 - **Method:** Playwright read-only browser QC on production, visual inspection of full-page screenshots, source review, read-only production database queries, and ERPNext official documentation review
@@ -256,11 +256,65 @@ Prepaid orders mirror this with cash/bank received, seller payable, commission r
 
 ---
 
-## 7. Limitations
+## 8. P0/P1 implementation and production release (2026-12-01)
+
+The owner approved the finance P0/P1 bundle for production. CHG-102 records the
+scope and verification.
+
+### 8.1 What shipped
+
+| Item | Implementation | Verification |
+|---|---|---|
+| P0 cash capture/correction | COD queue row action opens a cash panel (result, amount, proof, required reason, expected version); posts through the typed admin client | Staging: order #255 captured ₹3,889.50, audit event written, zero errors. Production: panel opens; no production cash was written |
+| P0 finance permissions | `finance.configure` for policy/commission writes; `cash.correct` for cash; `dues.reconcile`; `period.close`; finance no longer needs `delivery.update` | Route validation returns business 400s, not permission 403s, for authorized operator; receipt/cash/policy/commission/period-close routes registered |
+| P0 commission-zero guard | Warning on COD collections and `commissions.list.before` widget | Visible on production COD page and Settings → Commissions |
+| P0 COD queue | Order number, customer, seller name, amount, status, age, proof, row action; search, status filter, CSV export, policy creation with seller names | Production: 14 rows, ₹1,07,561.74 pending, #16 identifies PowerMax Depot, search `16` returns one row; 14/14 QC checks |
+| P0 visual fixes | COD tables wrapped in horizontal scroll; `fin-grid-4` / `fin-grid-5` working CSS | Production 768px COD table scrolls (845/744); Settlements KPIs render four columns |
+| P1 receipts | `cod_dues_receipt` table; receipt form on Settlements; overpayment rejected; status derived | Staging: ₹58.16 receipt → part-paid, paid ₹58.16, balance ₹100.00; overpayment rejected 400 |
+| P1 statement lifecycle | open / part-paid / paid / overdue, paid and balance, age, 14/30-day review | Staging statement part-paid at 21 days showed “14d+ · COD review”; production empty state remains honest |
+| P1 period close | `cod_period_close`; Close period action; receipts/corrections blocked | Staging close 200; closed-period receipt rejected 409 |
+| P1 reconciliation | Amount due, paid, balance, age and receipt list | Synthetic production UI rendered part-paid, ₹158.16 due, ₹58.16 paid, ₹100.00 balance |
+| P1 journal export | Balanced journal CSV (receivable, commission, GST, TCS, fee, adjustments, opening dues, receipts) | Production synthetic UI produced `bazarbee-cod-journal-2026-12.csv` |
+| P1 GSTR-8/TCS | Per-order TCS CSV with seller, order, invoice reference, goods and TCS | Production synthetic UI produced `bazarbee-gstr8-tcs-2026-12.csv` |
+
+### 8.2 Production release
+
+- **Admin bundle:** `index-BJo88K7v.js`; previous `index-CrKGrsK_.js`
+- **Admin rollback:** `dist.bak-p0p1-20261201-135615`
+- **Code rollback:** `/opt/buildkart-releases/chg101-admin-src/prod-backup-20261201-135050`
+- **Experience API:** `index.ts` and `cod-store.ts` copied into the running service and restarted; schema created `cod_dues_receipt` and `cod_period_close`
+- **Medusa API:** new receipts/period-close routes, source permission files, and source rbac updated; service restarted
+- **Production QC:** 14/14 checks passed; zero console/page errors; zero failed finance requests
+- **Production data:** no COD cash, receipt, statement or period-close row was written. The 14 pending collections remain pending. Production receipt/period-close tables are empty.
+
+### 8.3 Verification detail
+
+- Admin `tsc -b` and Experience API `tsc --noEmit` pass.
+- Staging cash capture posted commission ₹119.70, GST ₹21.55, TCS ₹16.91, total due ₹158.16.
+- Staging receipt ₹58.16 produced part-paid, paid ₹58.16, balance ₹100.00.
+- Staging overpayment (₹200.00 against ₹100.00) was rejected 400.
+- Staging period close succeeded; a later receipt was rejected 409.
+- Production authorized write routes returned business validation (400) rather than 403 for cash, receipts, policies, commission and period close.
+- Production COD table at 768px scrolls horizontally (845/744); the action column is reachable.
+- Synthetic statement UI rendered status, paid, balance, age, receipt form and both CSV downloads with zero console errors.
+- Journal CSV contained 6 balanced rows: debit 21,632 minor = credit 21,632 minor (dues 15,816 + receipt 5,816 each side).
+- GSTR-8 CSV contained the per-order TCS row: goods 399,000, TCS 1,691, invoice INV-TEST-1.
+
+### 8.4 Remaining blockers
+
+1. **Tryton posting is blocked.** Production Tryton has 0 accounts and 0 accounting moves. The balanced journal CSV is the controlled handoff; actual posting needs an approved chart of accounts and account mapping from finance/CA.
+2. **Seller payout execution is not implemented.** Payouts remain disabled and no payout account exists.
+3. **No live non-COD payment sample.** Non-COD capture remains covered by the synthetic unit test.
+4. **Container-level release.** Admin assets, Experience API source and Medusa source were updated in running containers. The committed source is the reproducible path for the next image build.
+
+---
+
+## 9. Limitations
 
 - The finance flow has **no collected COD cash in production**, so the statement detail, dues posting, settlement carry-forward and payout screens were not visually verified with real data.
 - No non-COD payment session exists in production; non-COD capture behavior remains unit-tested only.
 - ERPNext is a benchmark, not the selected ERP. BazarBee's selected ERP is Tryton; recommendations are framed as posting/reconciliation patterns, not a platform switch.
 - Tax and posting recommendations require CA/finance sign-off; this document is not tax advice.
 - Screenshots are retained locally because they contain operator and seller identifiers; they are not committed.
-- The two visual defects are recorded, not fixed, in this QC. No production code or data was changed.
+- The two visual defects recorded in section 4 were fixed in the P0/P1 release (section 8). This section describes the original QC state.
+- Posting to Tryton, seller payouts and live non-COD verification remain blocked or deferred as listed in section 8.4.

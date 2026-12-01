@@ -42,6 +42,26 @@ export interface CodCollection {
   updated_at: string;
 }
 
+export interface CodDuesReceipt {
+  id: string;
+  seller_id: string;
+  period: string;
+  amount_minor: number;
+  currency: string;
+  reference: string;
+  note: string | null;
+  received_at: string;
+  actor_user_id: string;
+  created_at: string;
+}
+
+export interface CodPeriodClose {
+  period: string;
+  closed_at: string;
+  closed_by: string;
+  note: string | null;
+}
+
 export interface DuesEntry {
   id: string;
   seller_id: string;
@@ -215,9 +235,30 @@ export class CodStore {
         PRIMARY KEY (order_group_id, seller_id)
       );
 
+      CREATE TABLE IF NOT EXISTS cod_dues_receipt (
+        id            text PRIMARY KEY,
+        seller_id     text NOT NULL,
+        period        text NOT NULL,
+        amount_minor  bigint NOT NULL CHECK (amount_minor > 0),
+        currency      text NOT NULL DEFAULT 'INR',
+        reference     text NOT NULL,
+        note          text,
+        received_at   timestamptz NOT NULL DEFAULT now(),
+        actor_user_id text NOT NULL,
+        created_at    timestamptz NOT NULL DEFAULT now()
+      );
+
+      CREATE TABLE IF NOT EXISTS cod_period_close (
+        period     text PRIMARY KEY,
+        closed_at  timestamptz NOT NULL DEFAULT now(),
+        closed_by  text NOT NULL,
+        note       text
+      );
+
       CREATE INDEX IF NOT EXISTS cod_collection_buyer_idx ON cod_collection (buyer_scope, created_at DESC);
       CREATE INDEX IF NOT EXISTS seller_dues_open_idx ON seller_dues_ledger (seller_id, status);
       CREATE INDEX IF NOT EXISTS cod_order_due_period_idx ON cod_order_due (seller_id, period, status);
+      CREATE INDEX IF NOT EXISTS cod_dues_receipt_period_idx ON cod_dues_receipt (seller_id, period);
 
       ALTER TABLE cod_order_due ADD COLUMN IF NOT EXISTS tcs_default_rate boolean NOT NULL DEFAULT false;
     `);
@@ -782,6 +823,112 @@ export class CodStore {
       [sellerId, period],
     );
     return Number(result.rows[0]?.total ?? 0);
+  }
+
+  async listReceipts(input: {
+    sellerId?: string;
+    period?: string;
+    limit?: number;
+  }): Promise<CodDuesReceipt[]> {
+    await this.ready;
+    const clauses: string[] = [];
+    const values: unknown[] = [];
+    if (input.sellerId) {
+      values.push(input.sellerId);
+      clauses.push(`seller_id = $${values.length}`);
+    }
+    if (input.period) {
+      values.push(input.period);
+      clauses.push(`period = $${values.length}`);
+    }
+    values.push(input.limit ?? 500);
+    const result = await this.pool.query(
+      `SELECT * FROM cod_dues_receipt
+        ${clauses.length ? `WHERE ${clauses.join(" AND ")}` : ""}
+        ORDER BY received_at DESC
+        LIMIT $${values.length}`,
+      values,
+    );
+    return (result.rows as Array<Record<string, unknown>>).map((row) => ({
+      ...(row as unknown as CodDuesReceipt),
+      amount_minor: Number(row.amount_minor ?? 0),
+    }));
+  }
+
+  async addReceipt(input: {
+    sellerId: string;
+    period: string;
+    amountMinor: number;
+    reference: string;
+    note?: string | null;
+    actorUserId: string;
+  }): Promise<CodDuesReceipt> {
+    await this.ready;
+    const result = await this.pool.query(
+      `INSERT INTO cod_dues_receipt
+         (id, seller_id, period, amount_minor, reference, note, actor_user_id)
+       VALUES ($1,$2,$3,$4,$5,$6,$7)
+       RETURNING *`,
+      [
+        `codr_${randomUUID()}`,
+        input.sellerId,
+        input.period,
+        input.amountMinor,
+        input.reference,
+        input.note ?? null,
+        input.actorUserId,
+      ],
+    );
+    const row = result.rows[0] as Record<string, unknown>;
+    return { ...(row as unknown as CodDuesReceipt), amount_minor: Number(row.amount_minor ?? 0) };
+  }
+
+  async receiptTotal(sellerId: string, period: string): Promise<number> {
+    await this.ready;
+    const result = await this.pool.query(
+      `SELECT COALESCE(SUM(amount_minor),0)::bigint AS total
+         FROM cod_dues_receipt
+        WHERE seller_id = $1 AND period = $2`,
+      [sellerId, period],
+    );
+    return Number(result.rows[0]?.total ?? 0);
+  }
+
+  async isPeriodClosed(period: string): Promise<boolean> {
+    await this.ready;
+    const result = await this.pool.query(
+      "SELECT 1 FROM cod_period_close WHERE period = $1",
+      [period],
+    );
+    return Boolean(result.rowCount);
+  }
+
+  async getPeriodClose(period: string): Promise<CodPeriodClose | null> {
+    await this.ready;
+    const result = await this.pool.query(
+      "SELECT * FROM cod_period_close WHERE period = $1",
+      [period],
+    );
+    return (result.rows[0] as CodPeriodClose | undefined) ?? null;
+  }
+
+  async closePeriod(input: {
+    period: string;
+    actorUserId: string;
+    note?: string | null;
+  }): Promise<CodPeriodClose> {
+    await this.ready;
+    const result = await this.pool.query(
+      `INSERT INTO cod_period_close (period, closed_by, note)
+       VALUES ($1,$2,$3)
+       ON CONFLICT (period) DO UPDATE SET
+         closed_by = EXCLUDED.closed_by,
+         note = EXCLUDED.note,
+         closed_at = now()
+       RETURNING *`,
+      [input.period, input.actorUserId, input.note ?? null],
+    );
+    return result.rows[0] as CodPeriodClose;
   }
 
   async close(): Promise<void> {

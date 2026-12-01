@@ -11,8 +11,8 @@ export async function GET(
   req: AuthenticatedMedusaRequest,
   res: MedusaResponse,
 ): Promise<void> {
-  if (!hasPermission(req, "delivery.read")) {
-    res.status(403).json({ message: "Missing permission: delivery.read." } as never);
+  if (!hasPermission(req, "payment.read")) {
+    res.status(403).json({ message: "Missing permission: payment.read." } as never);
     return;
   }
   const result = await experienceAdminFetch(
@@ -26,8 +26,8 @@ export async function POST(
   req: AuthenticatedMedusaRequest<CodBody>,
   res: MedusaResponse,
 ): Promise<void> {
-  if (!hasPermission(req, "delivery.update")) {
-    res.status(403).json({ message: "Missing permission: delivery.update." } as never);
+  if (!hasPermission(req, "cash.correct")) {
+    res.status(403).json({ message: "Missing permission: cash.correct." } as never);
     return;
   }
   const result = await experienceAdminFetch(

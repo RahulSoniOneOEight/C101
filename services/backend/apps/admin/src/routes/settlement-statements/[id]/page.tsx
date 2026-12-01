@@ -52,8 +52,21 @@ export default function SettlementStatementDetailPage() {
                 <Heading level="h1">
                   {statement?.statement_number ?? "COD dues statement"}
                 </Heading>
-                <StatusBadge color="orange">Simulated ledger</StatusBadge>
-                <StatusBadge color="grey">No payout execution</StatusBadge>
+                <StatusBadge color="orange">COD dues</StatusBadge>
+                <StatusBadge
+                  color={
+                    statement?.status === "paid"
+                      ? "green"
+                      : statement?.status === "overdue"
+                        ? "red"
+                        : statement?.status === "part-paid"
+                          ? "orange"
+                          : "grey"
+                  }
+                >
+                  {statement?.status ?? "open"}
+                </StatusBadge>
+                {statement?.period_closed ? <StatusBadge color="grey">Closed</StatusBadge> : null}
               </div>
               <Text size="small" className="mt-1 text-ui-fg-subtle">
                 Seller receivables from cash-on-delivery orders. Each line is one
@@ -76,7 +89,7 @@ export default function SettlementStatementDetailPage() {
             </Text>
           ) : (
             <>
-              <div className="grid grid-cols-1 gap-4 px-6 py-5 md:grid-cols-4">
+              <div className="grid grid-cols-1 gap-4 px-6 py-5 fin-grid-4">
                 <div>
                   <Text size="xsmall" className="text-ui-fg-subtle">
                     Seller
@@ -113,18 +126,47 @@ export default function SettlementStatementDetailPage() {
                 </div>
                 <div>
                   <Text size="xsmall" className="text-ui-fg-subtle">
-                    Total outstanding
+                    Balance
                   </Text>
                   <Text size="small" weight="plus">
-                    {money(statement.total_outstanding_minor, statement.currency)}
+                    {money(statement.balance_minor, statement.currency)}
                   </Text>
                   <Text size="xsmall" className="text-ui-fg-muted">
-                    Includes {money(statement.carry_forward_minor, statement.currency)}{" "}
-                    carry-forward
+                    Paid {money(statement.paid_minor, statement.currency)}
                   </Text>
                 </div>
               </div>
-              <div className="grid grid-cols-2 gap-4 px-6 py-4 md:grid-cols-5">
+              <div className="grid grid-cols-2 gap-4 border-t border-ui-border-base px-6 py-4 fin-grid-4">
+                <div>
+                  <Text size="xsmall" className="text-ui-fg-subtle">Age</Text>
+                  <Text size="small" weight="plus">{statement.age_days} days</Text>
+                </div>
+                <div>
+                  <Text size="xsmall" className="text-ui-fg-subtle">Carry-forward</Text>
+                  <Text size="small" weight="plus">{money(statement.carry_forward_minor, statement.currency)}</Text>
+                </div>
+                <div>
+                  <Text size="xsmall" className="text-ui-fg-subtle">Receipts</Text>
+                  <Text size="small" weight="plus">{statement.receipts.length}</Text>
+                </div>
+                <div>
+                  <Text size="xsmall" className="text-ui-fg-subtle">Total outstanding</Text>
+                  <Text size="small" weight="plus">{money(statement.total_outstanding_minor, statement.currency)}</Text>
+                </div>
+              </div>
+              {statement.receipts.length > 0 ? (
+                <div className="border-t border-ui-border-base px-6 py-4">
+                  <Text size="small" weight="plus">Receipts</Text>
+                  {statement.receipts.map((receipt: { id: string; amount_minor: number; reference: string; note: string | null; received_at: string }) => (
+                    <div key={receipt.id} className="mt-2 flex flex-wrap justify-between gap-2 text-xs">
+                      <Text size="xsmall">{receipt.reference} · {new Date(receipt.received_at).toLocaleDateString("en-IN")}</Text>
+                      <Text size="xsmall" weight="plus">{money(receipt.amount_minor, statement.currency)}</Text>
+                      {receipt.note ? <Text size="xsmall" className="text-ui-fg-subtle">{receipt.note}</Text> : null}
+                    </div>
+                  ))}
+                </div>
+              ) : null}
+              <div className="grid grid-cols-2 gap-4 px-6 py-4 fin-grid-5">
                 <div>
                   <Text size="xsmall" className="text-ui-fg-subtle">
                     Commission

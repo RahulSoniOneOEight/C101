@@ -1,0 +1,121 @@
+change_id: CHG-102
+revision: 1
+status: production-deployed-verified
+request: >-
+  Implement the P0 and P1 finance follow-ups from the finance flow and ERPNext
+  benchmark, then release them to production: COD cash capture/correction,
+  finance write permissions, commission-zero warning, operability, visual fixes,
+  dues receipts and status, period close, reconciliation summary, balanced
+  journal export and GSTR-8/TCS export.
+type: admin-finance-p0-p1
+related:
+- CHG-099
+- CHG-101
+requested_by: human-requester
+approval_required: true
+approved_by: human-requester
+approved_at_utc: '2026-12-01'
+approval_source: chat-finance-p0-p1-go-live
+approval_scope: finance-p0-p1-production-release
+implementation_authorized: true
+production_release_authorized: true
+lane: E
+environment: production
+release_under_test: index-BJo88K7v.js
+
+requirements:
+- id: P0-1
+  name: COD cash capture and correction UI
+  outcome: An operator can record or correct cash from the COD queue with amount, proof, reason, expected version and audit event.
+  status: deployed-verified
+- id: P0-2
+  name: Finance write permissions
+  outcome: COD policy and commission writes require finance.configure; cash correction requires cash.correct; finance no longer depends on delivery.update.
+  status: deployed-verified
+- id: P0-3
+  name: Commission-zero guard
+  outcome: A visible warning appears on COD collections and Settings -> Commissions when the global commission is 0% or unset.
+  status: deployed-verified
+- id: P0-4
+  name: COD queue operability
+  outcome: Queue shows order number, customer, seller name, amount, status, age, proof and per-row action; supports search, status filter, export and policy creation.
+  status: deployed-verified
+- id: P0-5
+  name: Visual fixes
+  outcome: COD table is horizontally reachable at 768px; Settlements KPI and COD forms use working four-column grids.
+  status: deployed-verified
+- id: P1-1
+  name: Dues receipts and lifecycle
+  outcome: A seller statement accepts receipts, derives open/part-paid/paid/overdue, exposes balance and blocks overpayment.
+  status: deployed-verified
+- id: P1-2
+  name: Period close
+  outcome: A finance operator can close a month; receipts and cash corrections are blocked for closed periods.
+  status: deployed-verified
+- id: P1-3
+  name: Reconciliation summary
+  outcome: Settlements shows amount due, paid, balance, age and 14/30-day review state.
+  status: deployed-verified
+- id: P1-4
+  name: Balanced journal export
+  outcome: Journal CSV contains seller receivable, commission, GST, TCS, COD fee, adjustments, opening dues and receipts.
+  status: deployed-verified
+- id: P1-5
+  name: GSTR-8/TCS export
+  outcome: GSTR-8 CSV exports per-order TCS with seller, invoice reference and taxable goods value.
+  status: deployed-verified
+- id: P1-6
+  name: Tryton posting
+  outcome: Journal entries posted to Tryton.
+  status: blocked
+  blocker: Production Tryton has zero accounts and zero accounting moves; a chart of accounts and account mapping require finance/CA approval.
+
+scope_lock:
+  allowed_paths:
+  - services/backend/apps/admin/src/routes/cod
+  - services/backend/apps/admin/src/routes/settlement-statements
+  - services/backend/apps/admin/src/widgets/commission-zero-warning.tsx
+  - services/backend/apps/admin/src/styles/orders-responsive.css
+  - services/backend/packages/api/src/lib/rbac.ts
+  - services/backend/packages/api/src/api/admin/buildkart/cod
+  - services/backend/packages/api/src/api/admin/buildkart/order-groups/[id]/cod
+  - services/backend/packages/api/src/api/admin/buildkart/settlement-statements/types.ts
+  - services/backend/packages/api/.mercur/routes.d.ts
+  - services/experience-api/src/index.ts
+  - services/experience-api/src/store/cod-store.ts
+  - docs/updates/update-03-finance-flow-visual-qc-erpnext-benchmark.md
+  - client-projects/client101/changes/CHG-102.yaml
+
+verification:
+  typecheck_admin: pass
+  typecheck_experience_api: pass
+  admin_build: pass
+  staging_cash_capture: pass
+  staging_dues_statement: pass-commission-11970-gst-2155-tcs-1691-due-15816
+  staging_receipt: pass-part-paid-paid-5816-balance-10000
+  staging_overpayment: pass-rejected-400
+  staging_period_close: pass
+  staging_closed_receipt: pass-rejected-409
+  production_qc: pass-14-of-14
+  production_console_errors: 0
+  production_schema_tables: pass
+  production_money_writes: none
+  journal_export: pass-balanced-debit-21632-credit-21632
+  gstr8_export: pass-tcs-1691-invoice-INV-TEST-1
+
+production_release:
+  deployed_at_utc: '2026-12-01T13:50:00Z'
+  release: index-BJo88K7v.js
+  previous_bundle: index-CrKGrsK_.js
+  admin_rollback_backup: dist.bak-p0p1-20261201-135615
+  code_rollback_backup: /opt/buildkart-releases/chg101-admin-src/prod-backup-20261201-135050
+  deployment_note: >-
+    Container-level release: admin bundle replaced, Experience API source files
+    copied and restarted, and Medusa source routes/permissions updated and
+    restarted. The committed source remains the reproducible path for the next
+    image build.
+  blockers:
+  - Tryton chart of accounts and posting adapter
+  - Seller payout execution
+  - No production non-COD payment sample
+evidence: docs/updates/update-03-finance-flow-visual-qc-erpnext-benchmark.md

@@ -10,7 +10,9 @@ import {
 } from "@medusajs/ui";
 import type { RouteConfig } from "@mercurjs/dashboard-sdk";
 import { SingleColumnPage } from "@mercurjs/dashboard-shared";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { Link } from "react-router-dom";
+import { client } from "../../lib/client";
 
 declare const __BACKEND_URL__: string;
 
@@ -44,6 +46,9 @@ type Collection = {
   collector_kind: string | null;
   collected_at: string | null;
   proof_ref: string | null;
+  reason: string | null;
+  version: number;
+  created_at: string;
 };
 
 type DuesEntry = {
@@ -64,14 +69,37 @@ type Statement = {
   entries: DuesEntry[];
 };
 
+type GroupInfo = {
+  display: string;
+  orderIds: string;
+  customer: string;
+  sellerIds: string[];
+  sellerNames: string[];
+  created_at: string;
+  total_minor: number;
+};
+
+type CashForm = {
+  status: "collected" | "short" | "refused";
+  amount: string;
+  proof: string;
+  reason: string;
+};
+
 const money = (minor: number, currency = "INR") =>
   new Intl.NumberFormat("en-IN", {
     style: "currency",
     currency,
     maximumFractionDigits: 2,
-  }).format(minor / 100);
+  }).format((Number(minor) || 0) / 100);
 
-const statusColor = (status: Collection["status"]) => {
+const ageInDays = (value: string) => {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "—";
+  return `${Math.max(0, Math.floor((Date.now() - date.getTime()) / 86_400_000))}d`;
+};
+
+const statusTone = (status: Collection["status"]) => {
   if (status === "collected") return "green" as const;
   if (status === "pending") return "orange" as const;
   return "red" as const;
@@ -89,13 +117,26 @@ async function api<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export default function CodPage() {
-  const [tab, setTab] = useState<"policies" | "collections" | "statements">("collections");
-  const [policies, setPolicies] = useState<Policy[]>([]);
+  const [tab, setTab] = useState<"collections" | "policies" | "statements">("collections");
   const [collections, setCollections] = useState<Collection[]>([]);
+  const [policies, setPolicies] = useState<Policy[]>([]);
   const [statements, setStatements] = useState<Statement[]>([]);
+  const [sellers, setSellers] = useState<Array<{ id: string; name: string }>>([]);
+  const [groups, setGroups] = useState<Record<string, GroupInfo>>({});
+  const [globalCommissionZero, setGlobalCommissionZero] = useState(false);
+  const [statusFilter, setStatusFilter] = useState("all");
+  const [search, setSearch] = useState("");
   const [period, setPeriod] = useState(new Date().toISOString().slice(0, 7));
   const [editing, setEditing] = useState<Policy | null>(null);
+  const [creating, setCreating] = useState(false);
   const [form, setForm] = useState<Record<string, string>>({});
+  const [cashTarget, setCashTarget] = useState<Collection | null>(null);
+  const [cashForm, setCashForm] = useState<CashForm>({
+    status: "collected",
+    amount: "",
+    proof: "",
+    reason: "",
+  });
   const [overrideForm, setOverrideForm] = useState({
     order: "",
     seller: "",
@@ -104,14 +145,18 @@ export default function CodPage() {
   });
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [loading, setLoading] = useState(true);
 
-  const loadPolicies = async () => {
-    const data = await api<{ policies: Policy[] }>("/admin/buildkart/cod/policies");
-    setPolicies(data.policies ?? []);
-  };
+  const sellerName = (sellerId: string) =>
+    sellers.find((seller) => seller.id === sellerId)?.name ?? sellerId;
+
   const loadCollections = async () => {
     const data = await api<{ collections: Collection[] }>("/admin/buildkart/cod/collections");
     setCollections(data.collections ?? []);
+  };
+  const loadPolicies = async () => {
+    const data = await api<{ policies: Policy[] }>("/admin/buildkart/cod/policies");
+    setPolicies(data.policies ?? []);
   };
   const loadStatements = async (nextPeriod = period) => {
     const data = await api<{ statements: Statement[] }>(
@@ -119,36 +164,169 @@ export default function CodPage() {
     );
     setStatements(data.statements ?? []);
   };
+  const loadReference = async () => {
+    const [sellerResult, groupResult, commissionResult] = await Promise.all([
+      api<{ sellers?: Array<{ id: string; name: string }> }>(
+        "/admin/sellers?limit=200&fields=id,name",
+      ).catch(() => ({ sellers: [] })),
+      api<{ order_groups?: Array<Record<string, unknown>> }>(
+        "/admin/order-groups?limit=100&fields=id,display_id,total,created_at,currency_code,orders.id,orders.display_id,orders.email,orders.seller.id,orders.seller.name",
+      ).catch(() => ({ order_groups: [] })),
+      api<{ commission_rates?: Array<{ type?: string; value?: number | string }> }>(
+        "/admin/commission-rates?is_default=true&fields=id,type,value",
+      ).catch(() => ({ commission_rates: [] })),
+    ]);
+    setSellers(sellerResult.sellers ?? []);
+    const mapped: Record<string, GroupInfo> = {};
+    for (const group of groupResult.order_groups ?? []) {
+      const orders = Array.isArray(group.orders)
+        ? (group.orders as Array<Record<string, unknown>>)
+        : [];
+      const sellerIds = [
+        ...new Set(
+          orders
+            .map((order) =>
+              String((order.seller as { id?: string } | undefined)?.id ?? ""),
+            )
+            .filter(Boolean),
+        ),
+      ];
+      mapped[String(group.id)] = {
+        display: `#G${String(group.display_id ?? "")}`,
+        orderIds: orders.map((order) => `#${String(order.display_id ?? "")}`).join(", "),
+        customer: String(orders[0]?.email ?? "—"),
+        sellerIds,
+        sellerNames: orders
+          .map((order) => String((order.seller as { name?: string } | undefined)?.name ?? ""))
+          .filter(Boolean),
+        created_at: String(group.created_at ?? ""),
+        total_minor: Number(group.total ?? 0),
+      };
+    }
+    setGroups(mapped);
+    const rate = commissionResult.commission_rates?.[0];
+    setGlobalCommissionZero(
+      !rate || (rate.type === "percentage" && Number(rate.value ?? 0) === 0),
+    );
+  };
 
   useEffect(() => {
     setError("");
-    Promise.all([loadPolicies(), loadCollections(), loadStatements()]).catch((caught) =>
-      setError((caught as Error).message),
-    );
+    Promise.all([loadCollections(), loadPolicies(), loadStatements(), loadReference()])
+      .catch((caught) => setError((caught as Error).message))
+      .finally(() => setLoading(false));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const startEdit = (policy: Policy) => {
-    setEditing(policy);
+  const refresh = async () => {
+    setError("");
+    try {
+      await Promise.all([loadCollections(), loadPolicies(), loadStatements()]);
+      setNotice("COD ledger refreshed.");
+    } catch (caught) {
+      setError((caught as Error).message);
+    }
+  };
+
+  const visibleCollections = useMemo(() => {
+    const needle = search.trim().toLowerCase();
+    return collections.filter((collection) => {
+      if (statusFilter !== "all" && collection.status !== statusFilter) return false;
+      if (!needle) return true;
+      const group = groups[collection.order_group_id];
+      const haystack = [
+        group?.display,
+        group?.orderIds,
+        group?.customer,
+        ...(group?.sellerIds ?? []),
+        ...(group?.sellerNames ?? []),
+      ]
+        .filter(Boolean)
+        .join(" ")
+        .toLowerCase();
+      return (
+        collection.order_group_id.toLowerCase() === needle || haystack.includes(needle)
+      );
+    });
+  }, [collections, groups, search, statusFilter]);
+
+  const totals = useMemo(
+    () => ({
+      pending: collections
+        .filter((item) => item.status === "pending")
+        .reduce((sum, item) => sum + item.expected_minor, 0),
+      collected: collections
+        .filter((item) => item.status === "collected" || item.status === "short")
+        .reduce((sum, item) => sum + item.collected_minor, 0),
+      exceptions: collections.filter(
+        (item) => item.status === "short" || item.status === "refused",
+      ).length,
+    }),
+    [collections],
+  );
+
+  const openCash = (collection: Collection) => {
+    setCashTarget(collection);
+    setCashForm({
+      status: collection.status === "pending" ? "collected" : collection.status,
+      amount: String(
+        (collection.collected_minor || collection.expected_minor || 0) / 100,
+      ),
+      proof: collection.proof_ref ?? "",
+      reason: collection.reason ?? "",
+    });
+    setError("");
+    setNotice("");
+  };
+
+  const saveCash = async () => {
+    if (!cashTarget) return;
+    setError("");
+    try {
+      if (cashForm.reason.trim().length < 3) {
+        throw new Error("A reason is required for every admin cash entry.");
+      }
+      const expected = cashTarget.expected_minor;
+      const amount =
+        cashForm.status === "collected"
+          ? expected
+          : cashForm.status === "refused"
+            ? 0
+            : Math.round(Number(cashForm.amount) * 100);
+      await client.admin.buildkart.orderGroups.$id.cod.mutate({
+        $id: cashTarget.order_group_id,
+        status: cashForm.status,
+        amount_minor: amount,
+        proof_ref: cashForm.proof.trim() || null,
+        reason: cashForm.reason.trim() || null,
+        expected_version: cashTarget.version,
+      } as never);
+      setNotice(`Cash entry saved for ${cashTarget.order_group_id}.`);
+      setCashTarget(null);
+      await Promise.all([loadCollections(), loadStatements()]);
+    } catch (caught) {
+      setError((caught as Error).message);
+    }
+  };
+
+  const startEdit = (policy: Policy | null) => {
+    setCreating(!policy);
+    setEditing(policy ?? { seller_id: "", enabled: true, pincodes: [], blocked_category_ids: [], max_order_minor: null, buyer_daily_cap_minor: null, seller_daily_cap_minor: null, cod_fee_minor: 0, commission_bps: 300 });
     setForm({
-      enabled: policy.enabled ? "true" : "false",
-      commission: String(policy.commission_bps / 100),
-      pincodes: policy.pincodes.join(", "),
-      blocked: policy.blocked_category_ids.join(", "),
-      maxOrder: policy.max_order_minor ? String(policy.max_order_minor / 100) : "",
-      buyerCap: policy.buyer_daily_cap_minor
-        ? String(policy.buyer_daily_cap_minor / 100)
-        : "",
-      sellerCap: policy.seller_daily_cap_minor
-        ? String(policy.seller_daily_cap_minor / 100)
-        : "",
-      fee: String(policy.cod_fee_minor / 100),
+      seller: policy?.seller_id ?? "",
+      enabled: policy ? String(policy.enabled) : "true",
+      commission: String((policy?.commission_bps ?? 300) / 100),
+      pincodes: (policy?.pincodes ?? []).join(", "),
+      blocked: (policy?.blocked_category_ids ?? []).join(", "),
+      maxOrder: policy?.max_order_minor ? String(policy.max_order_minor / 100) : "",
+      buyerCap: policy?.buyer_daily_cap_minor ? String(policy.buyer_daily_cap_minor / 100) : "",
+      sellerCap: policy?.seller_daily_cap_minor ? String(policy.seller_daily_cap_minor / 100) : "",
+      fee: String((policy?.cod_fee_minor ?? 0) / 100),
     });
     setNotice("");
   };
 
   const savePolicy = async () => {
-    if (!editing) return;
     setError("");
     try {
       const minor = (value: string) => {
@@ -156,28 +334,22 @@ export default function CodPage() {
         const parsed = Math.round(Number(value) * 100);
         return Number.isFinite(parsed) && parsed >= 0 ? parsed : null;
       };
-      await api("/admin/buildkart/cod/policies", {
-        method: "POST",
-        body: JSON.stringify({
-          seller_id: editing.seller_id,
-          enabled: form.enabled === "true",
-          commission_bps: Math.round(Number(form.commission || "3") * 100),
-          pincodes: form.pincodes
-            .split(",")
-            .map((value) => value.replace(/\D/g, ""))
-            .filter(Boolean),
-          blocked_category_ids: form.blocked
-            .split(",")
-            .map((value) => value.trim())
-            .filter(Boolean),
-          max_order_minor: minor(form.maxOrder),
-          buyer_daily_cap_minor: minor(form.buyerCap),
-          seller_daily_cap_minor: minor(form.sellerCap),
-          cod_fee_minor: minor(form.fee) ?? 0,
-        }),
-      });
-      setNotice(`Saved ${editing.seller_id}.`);
+      const sellerId = creating ? form.seller.trim() : editing?.seller_id ?? "";
+      if (!sellerId) throw new Error("Choose a seller before saving the policy.");
+      await client.admin.buildkart.cod.policies.mutate({
+        seller_id: sellerId,
+        enabled: form.enabled === "true",
+        commission_bps: Math.round(Number(form.commission || "3") * 100),
+        pincodes: form.pincodes.split(",").map((value) => value.replace(/\D/g, "")).filter(Boolean),
+        blocked_category_ids: form.blocked.split(",").map((value) => value.trim()).filter(Boolean),
+        max_order_minor: minor(form.maxOrder),
+        buyer_daily_cap_minor: minor(form.buyerCap),
+        seller_daily_cap_minor: minor(form.sellerCap),
+        cod_fee_minor: minor(form.fee) ?? 0,
+      } as never);
+      setNotice(`COD policy saved for ${sellerName(sellerId)}.`);
       setEditing(null);
+      setCreating(false);
       await loadPolicies();
     } catch (caught) {
       setError((caught as Error).message);
@@ -188,18 +360,12 @@ export default function CodPage() {
     setError("");
     setNotice("");
     try {
-      const data = await api<{
-        recomputed: boolean;
-        due: { commission_bps: number; amount_due_minor: number } | null;
-      }>("/admin/buildkart/cod/commission", {
-        method: "POST",
-        body: JSON.stringify({
-          order_group_id: overrideForm.order.trim(),
-          seller_id: overrideForm.seller.trim(),
-          commission_bps: Math.round(Number(overrideForm.commission || "0") * 100),
-          reason: overrideForm.reason.trim(),
-        }),
-      });
+      const data = (await client.admin.buildkart.cod.commission.mutate({
+        order_group_id: overrideForm.order.trim(),
+        seller_id: overrideForm.seller.trim(),
+        commission_bps: Math.round(Number(overrideForm.commission || "0") * 100),
+        reason: overrideForm.reason.trim(),
+      } as never)) as { recomputed: boolean; due: { commission_bps: number } | null };
       setNotice(
         data.recomputed && data.due
           ? `Override saved; order repriced at ${(data.due.commission_bps / 100).toFixed(2)}%.`
@@ -212,9 +378,48 @@ export default function CodPage() {
     }
   };
 
-  const exportCsv = () => {
+  const downloadCsv = (filename: string, rows: Array<Record<string, unknown>>) => {
+    if (!rows.length) return;
+    const header = Object.keys(rows[0]);
+    const csv = [
+      header.join(","),
+      ...rows.map((row) =>
+        header.map((key) => `"${String(row[key] ?? "").replaceAll('"', '""')}"`).join(","),
+      ),
+    ].join("\n");
+    const url = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = filename;
+    link.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const exportCollections = () =>
+    downloadCsv(
+      `bazarbee-cod-collections-${new Date().toISOString().slice(0, 10)}.csv`,
+      visibleCollections.map((collection) => {
+        const group = groups[collection.order_group_id];
+        return {
+          order_group_id: collection.order_group_id,
+          order_number: group?.display ?? "",
+          customer: group?.customer ?? "",
+          sellers: (group?.sellerIds ?? []).map(sellerName).join(" | "),
+          status: collection.status,
+          expected_minor: collection.expected_minor,
+          collected_minor: collection.collected_minor,
+          currency: collection.currency,
+          age_days: group?.created_at ? ageInDays(group.created_at) : "",
+          proof_ref: collection.proof_ref ?? "",
+          collected_at: collection.collected_at ?? "",
+        };
+      }),
+    );
+
+  const exportDues = () => {
     const rows = statements.flatMap((statement) =>
       statement.entries.map((entry) => ({
+        seller: sellerName(statement.seller_id),
         seller_id: statement.seller_id,
         period: entry.period,
         kind: entry.kind,
@@ -223,19 +428,7 @@ export default function CodPage() {
         note: entry.note ?? "",
       })),
     );
-    const header = ["seller_id", "period", "kind", "amount_minor", "source_ref", "note"];
-    const csv = [
-      header.join(","),
-      ...rows.map((row) =>
-        header.map((key) => `"${String(row[key as keyof typeof row]).replaceAll('"', '""')}"`).join(","),
-      ),
-    ].join("\n");
-    const url = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = `bazarbee-cod-${period}.csv`;
-    link.click();
-    URL.revokeObjectURL(url);
+    downloadCsv(`bazarbee-cod-dues-${period}.csv`, rows);
   };
 
   return (
@@ -246,270 +439,288 @@ export default function CodPage() {
             <div>
               <Heading level="h1">COD collections</Heading>
               <Text size="small" className="text-ui-fg-subtle">
-                Seller opt-in, cash collection, dues and TCS.
+                Seller opt-in, cash capture, dues and TCS.
               </Text>
             </div>
-            <div className="flex gap-2">
-              <Button
-                size="small"
-                variant={tab === "collections" ? "primary" : "secondary"}
-                onClick={() => setTab("collections")}
-              >
+            <div className="flex flex-wrap gap-2">
+              <Button size="small" variant={tab === "collections" ? "primary" : "secondary"} onClick={() => setTab("collections")}>
                 Collections ({collections.length})
               </Button>
-              <Button
-                size="small"
-                variant={tab === "policies" ? "primary" : "secondary"}
-                onClick={() => setTab("policies")}
-              >
+              <Button size="small" variant={tab === "policies" ? "primary" : "secondary"} onClick={() => setTab("policies")}>
                 Policies ({policies.length})
               </Button>
-              <Button
-                size="small"
-                variant={tab === "statements" ? "primary" : "secondary"}
-                onClick={() => setTab("statements")}
-              >
+              <Button size="small" variant={tab === "statements" ? "primary" : "secondary"} onClick={() => setTab("statements")}>
                 Dues
+              </Button>
+              <Button size="small" variant="secondary" onClick={() => void refresh()} isLoading={loading}>
+                Refresh
               </Button>
             </div>
           </div>
-          {error ? (
-            <Text size="small" className="px-6 pb-4 text-ui-fg-error">
-              {error}
-            </Text>
+          {globalCommissionZero ? (
+            <div className="mx-6 mb-4 rounded-lg border border-ui-border-error bg-ui-bg-base px-4 py-3">
+              <Text size="small" weight="plus" className="text-ui-fg-error">
+                Global commission is 0% or unset.
+              </Text>
+              <Text size="xsmall" className="text-ui-fg-subtle">
+                COD policies use their own rate, but prepaid orders will earn no platform commission
+                until Settings → Commissions is configured.
+              </Text>
+            </div>
           ) : null}
-          {notice ? (
-            <Text size="small" className="px-6 pb-4 text-ui-fg-subtle">
-              {notice}
-            </Text>
-          ) : null}
+          {error ? <Text size="small" className="px-6 pb-4 text-ui-fg-error">{error}</Text> : null}
+          {notice ? <Text size="small" className="px-6 pb-4 text-ui-fg-subtle">{notice}</Text> : null}
         </Container>
 
         {tab === "collections" ? (
-          <Container className="p-0">
-            <div className="border-b border-ui-border-base px-6 py-5">
-              <Text size="small" weight="plus">
-                Per-order commission override
-              </Text>
-              <Text size="xsmall" className="mt-1 text-ui-fg-subtle">
-                Applies to one seller on one COD order. Without an override the seller
-                policy rate is used. Repricing an already collected order updates the
-                dues ledger and the statement.
-              </Text>
-              <div className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-5">
-                <label className="flex flex-col gap-1">
-                  <Text size="xsmall">Order group</Text>
-                  <Input
-                    value={overrideForm.order}
-                    onChange={(event) =>
-                      setOverrideForm({ ...overrideForm, order: event.target.value })
-                    }
-                    placeholder="ordgrp_…"
-                  />
-                </label>
-                <label className="flex flex-col gap-1">
-                  <Text size="xsmall">Seller id</Text>
-                  <Input
-                    value={overrideForm.seller}
-                    onChange={(event) =>
-                      setOverrideForm({ ...overrideForm, seller: event.target.value })
-                    }
-                    placeholder="sel_…"
-                  />
-                </label>
-                <label className="flex flex-col gap-1">
-                  <Text size="xsmall">Commission %</Text>
-                  <Input
-                    value={overrideForm.commission}
-                    onChange={(event) =>
-                      setOverrideForm({ ...overrideForm, commission: event.target.value })
-                    }
-                    placeholder="3"
-                  />
-                </label>
-                <label className="flex flex-col gap-1 md:col-span-2">
-                  <Text size="xsmall">Reason (required)</Text>
-                  <Input
-                    value={overrideForm.reason}
-                    onChange={(event) =>
-                      setOverrideForm({ ...overrideForm, reason: event.target.value })
-                    }
-                    placeholder="Negotiated rate for this order"
-                  />
-                </label>
-              </div>
-              <div className="mt-3">
-                <Button size="small" onClick={() => void saveCommissionOverride()}>
-                  Set override
-                </Button>
-              </div>
+          <>
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+              <Container className="p-4">
+                <Text size="xsmall" className="text-ui-fg-subtle">Pending cash</Text>
+                <Text size="large" weight="plus">{money(totals.pending)}</Text>
+                <Text size="xsmall" className="text-ui-fg-muted">{collections.filter((item) => item.status === "pending").length} orders</Text>
+              </Container>
+              <Container className="p-4">
+                <Text size="xsmall" className="text-ui-fg-subtle">Cash recorded</Text>
+                <Text size="large" weight="plus">{money(totals.collected)}</Text>
+                <Text size="xsmall" className="text-ui-fg-muted">Collected or short</Text>
+              </Container>
+              <Container className="p-4">
+                <Text size="xsmall" className="text-ui-fg-subtle">Exceptions</Text>
+                <Text size="large" weight="plus">{totals.exceptions}</Text>
+                <Text size="xsmall" className="text-ui-fg-muted">Short or refused</Text>
+              </Container>
             </div>
-            <Table>
-              <Table.Header>
-                <Table.Row>
-                  <Table.HeaderCell>Order group</Table.HeaderCell>
-                  <Table.HeaderCell>Status</Table.HeaderCell>
-                  <Table.HeaderCell className="text-right">Expected</Table.HeaderCell>
-                  <Table.HeaderCell className="text-right">Collected</Table.HeaderCell>
-                  <Table.HeaderCell>Collector</Table.HeaderCell>
-                  <Table.HeaderCell>Proof</Table.HeaderCell>
-                  <Table.HeaderCell>Recorded</Table.HeaderCell>
-                </Table.Row>
-              </Table.Header>
-              <Table.Body>
-                {collections.map((collection) => (
-                  <Table.Row key={collection.id}>
-                    <Table.Cell>
-                      <Text size="small" weight="plus">
-                        {collection.order_group_id}
+
+            <Container className="p-0">
+              <div className="flex flex-wrap items-end gap-3 border-b border-ui-border-base px-6 py-4">
+                <label className="flex flex-col gap-1">
+                  <Text size="xsmall">Search</Text>
+                  <Input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Order, customer, seller or group id" />
+                </label>
+                <label className="flex flex-col gap-1">
+                  <Text size="xsmall">Status</Text>
+                  <select className="h-8 rounded-md border border-ui-border-base bg-ui-bg-field px-2 text-sm" value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}>
+                    <option value="all">All statuses</option>
+                    <option value="pending">Pending</option>
+                    <option value="collected">Collected</option>
+                    <option value="short">Short</option>
+                    <option value="refused">Refused</option>
+                  </select>
+                </label>
+                <Button size="small" variant="secondary" onClick={exportCollections}>Export CSV</Button>
+              </div>
+
+              {cashTarget ? (
+                <div className="border-b border-ui-border-base bg-ui-bg-subtle px-6 py-5">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div>
+                      <Text size="small" weight="plus">Record cash · {cashTarget.order_group_id}</Text>
+                      <Text size="xsmall" className="text-ui-fg-subtle">
+                        Expected {money(cashTarget.expected_minor, cashTarget.currency)}. The entry is audited with your operator id.
                       </Text>
-                    </Table.Cell>
-                    <Table.Cell>
-                      <StatusBadge color={statusColor(collection.status)}>
-                        {collection.status}
-                      </StatusBadge>
-                    </Table.Cell>
-                    <Table.Cell className="text-right">
-                      {money(collection.expected_minor, collection.currency)}
-                    </Table.Cell>
-                    <Table.Cell className="text-right">
-                      {money(collection.collected_minor, collection.currency)}
-                    </Table.Cell>
-                    <Table.Cell>{collection.collector_kind ?? "—"}</Table.Cell>
-                    <Table.Cell>{collection.proof_ref ?? "—"}</Table.Cell>
-                    <Table.Cell>
-                      {collection.collected_at
-                        ? new Date(collection.collected_at).toLocaleString("en-IN")
-                        : "—"}
-                    </Table.Cell>
-                  </Table.Row>
-                ))}
-                {collections.length === 0 ? (
-                  <Table.Row>
-                    <Table.Cell>
-                      <Text size="small" className="text-ui-fg-subtle">
-                        No COD collections yet.
-                      </Text>
-                    </Table.Cell>
-                  </Table.Row>
-                ) : null}
-              </Table.Body>
-            </Table>
-          </Container>
+                    </div>
+                    <Button size="small" variant="secondary" onClick={() => setCashTarget(null)}>Cancel</Button>
+                  </div>
+                  <div className="mt-4 grid grid-cols-1 gap-3 fin-grid-4">
+                    <label className="flex flex-col gap-1">
+                      <Text size="xsmall">Result</Text>
+                      <select className="h-8 rounded-md border border-ui-border-base bg-ui-bg-field px-2 text-sm" value={cashForm.status} onChange={(event) => setCashForm({ ...cashForm, status: event.target.value as CashForm["status"] })}>
+                        <option value="collected">Collected in full</option>
+                        <option value="short">Short collection</option>
+                        <option value="refused">Refused · no cash</option>
+                      </select>
+                    </label>
+                    <label className="flex flex-col gap-1">
+                      <Text size="xsmall">Cash collected ₹</Text>
+                      <Input value={cashForm.status === "collected" ? String(cashTarget.expected_minor / 100) : cashForm.amount} disabled={cashForm.status !== "short"} onChange={(event) => setCashForm({ ...cashForm, amount: event.target.value })} />
+                    </label>
+                    <label className="flex flex-col gap-1">
+                      <Text size="xsmall">Proof reference</Text>
+                      <Input value={cashForm.proof} onChange={(event) => setCashForm({ ...cashForm, proof: event.target.value })} placeholder="Receipt / UPI / photo ref" />
+                    </label>
+                    <label className="flex flex-col gap-1">
+                      <Text size="xsmall">Reason (required)</Text>
+                      <Input value={cashForm.reason} onChange={(event) => setCashForm({ ...cashForm, reason: event.target.value })} placeholder="Collection or correction reason" />
+                    </label>
+                  </div>
+                  <div className="mt-3">
+                    <Button size="small" onClick={() => void saveCash()}>Save cash entry</Button>
+                  </div>
+                </div>
+              ) : null}
+
+              <div style={{ overflowX: "auto" }}>
+                <Table>
+                  <Table.Header>
+                    <Table.Row>
+                      <Table.HeaderCell>Order</Table.HeaderCell>
+                      <Table.HeaderCell>Seller</Table.HeaderCell>
+                      <Table.HeaderCell>Status</Table.HeaderCell>
+                      <Table.HeaderCell className="text-right">Expected</Table.HeaderCell>
+                      <Table.HeaderCell className="text-right">Collected</Table.HeaderCell>
+                      <Table.HeaderCell>Age</Table.HeaderCell>
+                      <Table.HeaderCell>Proof</Table.HeaderCell>
+                      <Table.HeaderCell />
+                    </Table.Row>
+                  </Table.Header>
+                  <Table.Body>
+                    {visibleCollections.map((collection) => {
+                      const group = groups[collection.order_group_id];
+                      return (
+                        <Table.Row key={collection.id}>
+                          <Table.Cell>
+                            <Link
+                              className="text-sm font-medium text-ui-fg-interactive hover:underline"
+                              to={`/orders?search=${encodeURIComponent(
+                                group?.orderIds?.split(",")[0]?.trim().replace("#", "") ||
+                                  collection.order_group_id,
+                              )}`}
+                            >
+                              {group?.display ?? collection.order_group_id}
+                            </Link>
+                            <Text size="xsmall" className="text-ui-fg-subtle">
+                              {group?.orderIds ?? collection.order_group_id} · {group?.customer ?? "—"}
+                            </Text>
+                          </Table.Cell>
+                          <Table.Cell>
+                            <Text size="small">
+                              {(group?.sellerIds ?? []).map(sellerName).join(", ") || "—"}
+                            </Text>
+                          </Table.Cell>
+                          <Table.Cell>
+                            <StatusBadge color={statusTone(collection.status)}>{collection.status}</StatusBadge>
+                          </Table.Cell>
+                          <Table.Cell className="text-right">{money(collection.expected_minor, collection.currency)}</Table.Cell>
+                          <Table.Cell className="text-right">{money(collection.collected_minor, collection.currency)}</Table.Cell>
+                          <Table.Cell>{ageInDays(group?.created_at ?? collection.created_at)}</Table.Cell>
+                          <Table.Cell>{collection.proof_ref ?? "—"}</Table.Cell>
+                          <Table.Cell className="text-right">
+                            <Button size="small" variant="secondary" disabled={collection.status === "refused"} onClick={() => openCash(collection)}>
+                              {collection.status === "pending" ? "Record cash" : "Correct"}
+                            </Button>
+                          </Table.Cell>
+                        </Table.Row>
+                      );
+                    })}
+                    {visibleCollections.length === 0 ? (
+                      <Table.Row>
+                        <Table.Cell>
+                          <Text size="small" className="text-ui-fg-subtle">No COD collections match this filter.</Text>
+                        </Table.Cell>
+                      </Table.Row>
+                    ) : null}
+                  </Table.Body>
+                </Table>
+              </div>
+            </Container>
+
+            <Container className="p-0">
+              <div className="border-b border-ui-border-base px-6 py-5">
+                <Text size="small" weight="plus">Per-order commission override</Text>
+                <Text size="xsmall" className="mt-1 text-ui-fg-subtle">
+                  Applies to one seller on one COD order. Without an override the seller policy rate is used.
+                </Text>
+                <div className="mt-3 grid grid-cols-1 gap-3 fin-grid-4">
+                  <Input value={overrideForm.order} onChange={(event) => setOverrideForm({ ...overrideForm, order: event.target.value })} placeholder="Order group id" />
+                  <Input value={overrideForm.seller} onChange={(event) => setOverrideForm({ ...overrideForm, seller: event.target.value })} placeholder="Seller id" />
+                  <Input value={overrideForm.commission} onChange={(event) => setOverrideForm({ ...overrideForm, commission: event.target.value })} placeholder="Commission %" />
+                  <Input value={overrideForm.reason} onChange={(event) => setOverrideForm({ ...overrideForm, reason: event.target.value })} placeholder="Reason (required)" />
+                </div>
+                <div className="mt-3">
+                  <Button size="small" onClick={() => void saveCommissionOverride()}>Set override</Button>
+                </div>
+              </div>
+            </Container>
+          </>
         ) : null}
 
         {tab === "policies" ? (
           <Container className="p-0">
-            <Table>
-              <Table.Header>
-                <Table.Row>
-                  <Table.HeaderCell>Seller</Table.HeaderCell>
-                  <Table.HeaderCell>Enabled</Table.HeaderCell>
-                  <Table.HeaderCell>Commission</Table.HeaderCell>
-                  <Table.HeaderCell>Per order cap</Table.HeaderCell>
-                  <Table.HeaderCell>Pincodes</Table.HeaderCell>
-                  <Table.HeaderCell />
-                </Table.Row>
-              </Table.Header>
-              <Table.Body>
-                {policies.map((policy) => (
-                  <Table.Row key={policy.seller_id}>
-                    <Table.Cell>{policy.seller_id}</Table.Cell>
-                    <Table.Cell>
-                      <StatusBadge color={policy.enabled ? "green" : "grey"}>
-                        {policy.enabled ? "On" : "Off"}
-                      </StatusBadge>
-                    </Table.Cell>
-                    <Table.Cell>{(policy.commission_bps / 100).toFixed(2)}%</Table.Cell>
-                    <Table.Cell>
-                      {policy.max_order_minor
-                        ? money(policy.max_order_minor)
-                        : "Global cap"}
-                    </Table.Cell>
-                    <Table.Cell>
-                      {policy.pincodes.length ? policy.pincodes.join(", ") : "All"}
-                    </Table.Cell>
-                    <Table.Cell className="text-right">
-                      <Button size="small" variant="secondary" onClick={() => startEdit(policy)}>
-                        Edit
-                      </Button>
-                    </Table.Cell>
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-ui-border-base px-6 py-4">
+              <div>
+                <Text size="small" weight="plus">Seller COD policies</Text>
+                <Text size="xsmall" className="text-ui-fg-subtle">Opt-in, caps, pincodes, fee and commission.</Text>
+              </div>
+              <Button size="small" onClick={() => startEdit(null)}>New policy</Button>
+            </div>
+            <div style={{ overflowX: "auto" }}>
+              <Table>
+                <Table.Header>
+                  <Table.Row>
+                    <Table.HeaderCell>Seller</Table.HeaderCell>
+                    <Table.HeaderCell>Enabled</Table.HeaderCell>
+                    <Table.HeaderCell>Commission</Table.HeaderCell>
+                    <Table.HeaderCell>Per order cap</Table.HeaderCell>
+                    <Table.HeaderCell>Pincodes</Table.HeaderCell>
+                    <Table.HeaderCell />
                   </Table.Row>
-                ))}
-              </Table.Body>
-            </Table>
+                </Table.Header>
+                <Table.Body>
+                  {policies.map((policy) => (
+                    <Table.Row key={policy.seller_id}>
+                      <Table.Cell>{sellerName(policy.seller_id)}</Table.Cell>
+                      <Table.Cell><StatusBadge color={policy.enabled ? "green" : "grey"}>{policy.enabled ? "On" : "Off"}</StatusBadge></Table.Cell>
+                      <Table.Cell>{(policy.commission_bps / 100).toFixed(2)}%</Table.Cell>
+                      <Table.Cell>{policy.max_order_minor ? money(policy.max_order_minor) : "Global cap"}</Table.Cell>
+                      <Table.Cell>{policy.pincodes.length ? policy.pincodes.join(", ") : "All"}</Table.Cell>
+                      <Table.Cell className="text-right"><Button size="small" variant="secondary" onClick={() => startEdit(policy)}>Edit</Button></Table.Cell>
+                    </Table.Row>
+                  ))}
+                </Table.Body>
+              </Table>
+            </div>
             {editing ? (
               <div className="grid grid-cols-1 gap-4 border-t border-ui-border-base px-6 py-5 md:grid-cols-3">
                 <label className="flex flex-col gap-1">
-                  <Text size="xsmall">Enabled (true / false)</Text>
-                  <Input
-                    value={form.enabled}
-                    onChange={(event) => setForm({ ...form, enabled: event.target.value })}
-                  />
+                  <Text size="xsmall">Seller</Text>
+                  {sellers.length > 0 ? (
+                    <select className="h-8 rounded-md border border-ui-border-base bg-ui-bg-field px-2 text-sm" value={form.seller} disabled={!creating} onChange={(event) => setForm({ ...form, seller: event.target.value })}>
+                      <option value="">Choose seller</option>
+                      {sellers.map((seller) => <option key={seller.id} value={seller.id}>{seller.name}</option>)}
+                    </select>
+                  ) : (
+                    <Input value={form.seller} disabled={!creating} onChange={(event) => setForm({ ...form, seller: event.target.value })} placeholder="Seller id" />
+                  )}
+                </label>
+                <label className="flex flex-col gap-1">
+                  <Text size="xsmall">Enabled</Text>
+                  <select className="h-8 rounded-md border border-ui-border-base bg-ui-bg-field px-2 text-sm" value={form.enabled} onChange={(event) => setForm({ ...form, enabled: event.target.value })}>
+                    <option value="true">On</option>
+                    <option value="false">Off</option>
+                  </select>
                 </label>
                 <label className="flex flex-col gap-1">
                   <Text size="xsmall">Commission %</Text>
-                  <Input
-                    type="number"
-                    step="0.01"
-                    value={form.commission}
-                    onChange={(event) => setForm({ ...form, commission: event.target.value })}
-                  />
+                  <Input type="number" step="0.01" value={form.commission} onChange={(event) => setForm({ ...form, commission: event.target.value })} />
                 </label>
                 <label className="flex flex-col gap-1">
                   <Text size="xsmall">COD fee ₹</Text>
-                  <Input
-                    type="number"
-                    step="0.01"
-                    value={form.fee}
-                    onChange={(event) => setForm({ ...form, fee: event.target.value })}
-                  />
+                  <Input type="number" step="0.01" value={form.fee} onChange={(event) => setForm({ ...form, fee: event.target.value })} />
                 </label>
                 <label className="flex flex-col gap-1">
                   <Text size="xsmall">Per-order cap ₹</Text>
-                  <Input
-                    type="number"
-                    value={form.maxOrder}
-                    onChange={(event) => setForm({ ...form, maxOrder: event.target.value })}
-                  />
+                  <Input type="number" value={form.maxOrder} onChange={(event) => setForm({ ...form, maxOrder: event.target.value })} />
                 </label>
                 <label className="flex flex-col gap-1">
                   <Text size="xsmall">Buyer daily cap ₹</Text>
-                  <Input
-                    type="number"
-                    value={form.buyerCap}
-                    onChange={(event) => setForm({ ...form, buyerCap: event.target.value })}
-                  />
+                  <Input type="number" value={form.buyerCap} onChange={(event) => setForm({ ...form, buyerCap: event.target.value })} />
                 </label>
                 <label className="flex flex-col gap-1">
                   <Text size="xsmall">Seller daily cap ₹</Text>
-                  <Input
-                    type="number"
-                    value={form.sellerCap}
-                    onChange={(event) => setForm({ ...form, sellerCap: event.target.value })}
-                  />
+                  <Input type="number" value={form.sellerCap} onChange={(event) => setForm({ ...form, sellerCap: event.target.value })} />
                 </label>
                 <label className="flex flex-col gap-1 md:col-span-2">
                   <Text size="xsmall">Pincodes (comma separated, blank = all)</Text>
-                  <Input
-                    value={form.pincodes}
-                    onChange={(event) => setForm({ ...form, pincodes: event.target.value })}
-                  />
+                  <Input value={form.pincodes} onChange={(event) => setForm({ ...form, pincodes: event.target.value })} />
                 </label>
                 <label className="flex flex-col gap-1 md:col-span-3">
                   <Text size="xsmall">Blocked category ids (comma separated)</Text>
-                  <Input
-                    value={form.blocked}
-                    onChange={(event) => setForm({ ...form, blocked: event.target.value })}
-                  />
+                  <Input value={form.blocked} onChange={(event) => setForm({ ...form, blocked: event.target.value })} />
                 </label>
                 <div className="flex gap-2 md:col-span-3">
-                  <Button size="small" onClick={() => void savePolicy()}>
-                    Save policy
-                  </Button>
-                  <Button size="small" variant="secondary" onClick={() => setEditing(null)}>
-                    Cancel
-                  </Button>
+                  <Button size="small" onClick={() => void savePolicy()}>Save policy</Button>
+                  <Button size="small" variant="secondary" onClick={() => { setEditing(null); setCreating(false); }}>Cancel</Button>
                 </div>
               </div>
             ) : null}
@@ -518,71 +729,52 @@ export default function CodPage() {
 
         {tab === "statements" ? (
           <Container className="p-0">
-            <div className="flex flex-wrap items-end gap-3 px-6 py-5">
+            <div className="flex flex-wrap items-end gap-3 border-b border-ui-border-base px-6 py-4">
               <label className="flex flex-col gap-1">
                 <Text size="xsmall">Period</Text>
-                <Input
-                  value={period}
-                  onChange={(event) => setPeriod(event.target.value)}
-                  placeholder="2026-11"
-                />
+                <Input value={period} onChange={(event) => setPeriod(event.target.value)} placeholder="2026-11" />
               </label>
-              <Button size="small" onClick={() => void loadStatements(period)}>
-                Load
-              </Button>
-              <Button size="small" variant="secondary" onClick={exportCsv}>
-                Export CSV
-              </Button>
+              <Button size="small" onClick={() => void loadStatements(period)}>Load</Button>
+              <Button size="small" variant="secondary" onClick={exportDues}>Export CSV</Button>
+              <Link className="text-xs font-medium text-ui-fg-interactive hover:underline" to={`/settlement-statements?period=${encodeURIComponent(period)}`}>
+                Open settlements for {period}
+              </Link>
             </div>
-            <Table>
-              <Table.Header>
-                <Table.Row>
-                  <Table.HeaderCell>Seller</Table.HeaderCell>
-                  <Table.HeaderCell className="text-right">Commission</Table.HeaderCell>
-                  <Table.HeaderCell className="text-right">GST on commission</Table.HeaderCell>
-                  <Table.HeaderCell className="text-right">TCS</Table.HeaderCell>
-                  <Table.HeaderCell className="text-right">Total due</Table.HeaderCell>
-                  <Table.HeaderCell>TCS source</Table.HeaderCell>
-                </Table.Row>
-              </Table.Header>
-              <Table.Body>
-                {statements.map((statement) => {
-                  const sum = (kind: string) =>
-                    statement.entries
-                      .filter((entry) => entry.kind === kind)
-                      .reduce((total, entry) => total + entry.amount_minor, 0);
-                  return (
-                    <Table.Row key={statement.seller_id}>
-                      <Table.Cell>{statement.seller_id}</Table.Cell>
-                      <Table.Cell className="text-right">{money(sum("commission"))}</Table.Cell>
-                      <Table.Cell className="text-right">
-                        {money(sum("gst_on_commission"))}
-                      </Table.Cell>
-                      <Table.Cell className="text-right">{money(sum("tcs"))}</Table.Cell>
-                      <Table.Cell className="text-right">
-                        {money(statement.total_due_minor)}
-                      </Table.Cell>
-                      <Table.Cell>
-                        {statement.tcs_pending
-                          ? "Pending product rate"
-                          : statement.tcs_default_rate_applied
-                            ? "18% default"
-                            : "Product rate"}
-                      </Table.Cell>
-                    </Table.Row>
-                  );
-                })}
-                {statements.length === 0 ? (
+            <div style={{ overflowX: "auto" }}>
+              <Table>
+                <Table.Header>
                   <Table.Row>
-                    <Table.Cell>
-                      <Text size="small" className="text-ui-fg-subtle">
-                        No dues for this period.
-                      </Text>
-                    </Table.Cell>
+                    <Table.HeaderCell>Seller</Table.HeaderCell>
+                    <Table.HeaderCell className="text-right">Commission</Table.HeaderCell>
+                    <Table.HeaderCell className="text-right">GST on commission</Table.HeaderCell>
+                    <Table.HeaderCell className="text-right">TCS</Table.HeaderCell>
+                    <Table.HeaderCell className="text-right">Total due</Table.HeaderCell>
+                    <Table.HeaderCell>TCS source</Table.HeaderCell>
                   </Table.Row>
-                ) : null}
-              </Table.Body>
-            </Table>
+                </Table.Header>
+                <Table.Body>
+                  {statements.map((statement) => {
+                    const sum = (kind: string) =>
+                      statement.entries
+                        .filter((entry) => entry.kind === kind)
+                        .reduce((total, entry) => total + entry.amount_minor, 0);
+                    return (
+                      <Table.Row key={statement.seller_id}>
+                        <Table.Cell>{sellerName(statement.seller_id)}</Table.Cell>
+                        <Table.Cell className="text-right">{money(sum("commission"))}</Table.Cell>
+                        <Table.Cell className="text-right">{money(sum("gst_on_commission"))}</Table.Cell>
+                        <Table.Cell className="text-right">{money(sum("tcs"))}</Table.Cell>
+                        <Table.Cell className="text-right">{money(statement.total_due_minor)}</Table.Cell>
+                        <Table.Cell>{statement.tcs_pending ? "Pending product rate" : statement.tcs_default_rate_applied ? "18% default" : "Product rate"}</Table.Cell>
+                      </Table.Row>
+                    );
+                  })}
+                  {statements.length === 0 ? (
+                    <Table.Row><Table.Cell><Text size="small" className="text-ui-fg-subtle">No dues for this period. Dues appear after cash is recorded.</Text></Table.Cell></Table.Row>
+                  ) : null}
+                </Table.Body>
+              </Table>
+            </div>
           </Container>
         ) : null}
       </div>

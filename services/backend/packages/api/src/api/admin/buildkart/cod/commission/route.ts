@@ -13,8 +13,8 @@ export async function POST(
   req: AuthenticatedMedusaRequest<Record<string, unknown>>,
   res: MedusaResponse,
 ): Promise<void> {
-  if (!hasPermission(req, "reconciliation.read")) {
-    res.status(403).json({ message: "Missing permission: finance." } as never);
+  if (!hasPermission(req, "finance.configure")) {
+    res.status(403).json({ message: "Missing permission: finance.configure." } as never);
     return;
   }
   const result = await experienceAdminFetch("/v1/admin/cod/commission", {
@@ -30,8 +30,8 @@ export async function DELETE(
   req: AuthenticatedMedusaRequest,
   res: MedusaResponse,
 ): Promise<void> {
-  if (!hasPermission(req, "reconciliation.read")) {
-    res.status(403).json({ message: "Missing permission: finance." } as never);
+  if (!hasPermission(req, "finance.configure")) {
+    res.status(403).json({ message: "Missing permission: finance.configure." } as never);
     return;
   }
   const params = new URLSearchParams();

@@ -1,6 +1,16 @@
 /* Keep the order number, customer, both statuses and total on screen at tablet
  * widths. Store and date remain available on larger screens and in order detail.
  */
+@media (min-width: 768px) {
+  .fin-grid-4 {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+
+  .fin-grid-5 {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+}
+
 @media (min-width: 768px) and (max-width: 1199px) {
   [data-testid="orders-container"] table > thead > tr > :nth-child(3),
   [data-testid="orders-container"] table > tbody > tr > :nth-child(3),

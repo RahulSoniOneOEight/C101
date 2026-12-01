@@ -514,7 +514,9 @@ export type Routes = {
             cod: {
                 collections: typeof import("../src/api/admin/buildkart/cod/collections/route");
                 commission: typeof import("../src/api/admin/buildkart/cod/commission/route");
+                periodClose: typeof import("../src/api/admin/buildkart/cod/period-close/route");
                 policies: typeof import("../src/api/admin/buildkart/cod/policies/route");
+                receipts: typeof import("../src/api/admin/buildkart/cod/receipts/route");
                 statements: typeof import("../src/api/admin/buildkart/cod/statements/route");
             };
             content: typeof import("../src/api/admin/buildkart/content/route") & {
@@ -560,6 +562,8 @@ export type Routes = {
                 };
             };
             orderStatuses: typeof import("../src/api/admin/buildkart/order-statuses/route");
+            productImageUpdate: typeof import("../src/api/admin/buildkart/product-image-update/route");
+            productImages: typeof import("../src/api/admin/buildkart/product-images/route");
             productImport: typeof import("../src/api/admin/buildkart/product-import/route");
             productStudio: typeof import("../src/api/admin/buildkart/product-studio/route") & {
                 $id: typeof import("../src/api/admin/buildkart/product-studio/[id]/route") & {

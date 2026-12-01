@@ -19,7 +19,7 @@ export interface AdminCodSettlementStatement {
   seller_name: string;
   period: string;
   currency: string;
-  status: "open";
+  status: "open" | "part-paid" | "paid" | "overdue";
   order_count: number;
   goods_minor: number;
   commission_minor: number;
@@ -30,6 +30,18 @@ export interface AdminCodSettlementStatement {
   amount_due_minor: number;
   carry_forward_minor: number;
   total_outstanding_minor: number;
+  paid_minor: number;
+  balance_minor: number;
+  age_days: number;
+  suspension: "none" | "cod-disabled" | "listings-block";
+  period_closed: boolean;
+  receipts: Array<{
+    id: string;
+    amount_minor: number;
+    reference: string;
+    note: string | null;
+    received_at: string;
+  }>;
   tcs_default_rate_applied: boolean;
   lines: AdminCodStatementLine[];
 }
