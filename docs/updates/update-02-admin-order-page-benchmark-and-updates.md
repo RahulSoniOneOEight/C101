@@ -614,6 +614,7 @@ subsequent P0-2 COD capture copy shipped in
 | P0-3 | Refund / return / cancel | Refund, create return, exchange, cancel with reason and restock | Only Cancel | Add contextual **Refund**, **Create return**, **Cancel** with confirmation and reason | Each action writes the correct order/return/refund record and timeline event |
 | P0-4 | Allocation flag | Stock tracked per offer/location | 140 active offers have `manage_inventory=false`; staging's working offer is `true` | `UPDATE offer SET manage_inventory=true WHERE deleted_at IS NULL` | New order reserves stock and reaches "Allocated" |
 | P0-5 | Money units on order pages (fixed) | Amounts render in the storefront's major units | Order #16 verified: line ₹1,771, shipping ₹99, total ₹1,781.45; no 100× values | Applied to order list, detail, payments and activity; keep in the patch script | Order and product totals agree with the storefront |
+| P0-6 | Production allocation publisher | Allocation events flow to the seller/shipment pipeline | Code is **staging-only**: `publish-marketplace-allocations.ts` lines 26-30 and `marketplace-allocation-event.ts` lines 196-200 reject any environment other than `staging` | Enable and verify production allocation publishing (NATS, seller order, shipment booking) before setting `manage_inventory=true` | A production order creates an allocation and a bookable shipment |
 
 ### P1 - daily queues
 
@@ -719,6 +720,10 @@ not to clone Shopify.
    `MERCUR_BACKEND_URL=https://ops.gobazarbee.com`.
 5. **Order-page money (fixed):** the minor-unit pass is applied and verified
    (order #16: ₹1,771 line / ₹99 shipping / ₹1,781.45 total). No longer open.
+6. **Production allocation:** the allocation publisher is staging-only by code.
+   Enabling it for production is a separate integration change (NATS, seller
+   orders, shipment booking) and must be authorized before `manage_inventory`
+   is switched on.
 
 **Decided on 2026-12-01 (section 2d):** commerce IA choices are Orders saved
 view, Seller health and Catalog -> Inventory -> Requests. The first nav pass,
@@ -779,6 +784,18 @@ accepted/deferred per section 2f.
   admin).
 - Order delivery & returns: 53 cart rows, "No order group", customer UUIDs
   instead of order/customer references.
+
+### Production allocation gate (2026-12-02)
+
+- `services/backend/packages/api/src/subscribers/publish-marketplace-allocations.ts`
+  lines 26-30: refuses to publish unless `BUILDKART_ENVIRONMENT` is exactly
+  `staging`.
+- `services/backend/packages/api/src/integrations/marketplace-allocation-event.ts`
+  lines 196-200: throws `"Marketplace allocation publishing is authorized for
+  staging only."`
+- Production runs with `BUILDKART_ENVIRONMENT=production`; therefore the
+  `manage_inventory=true` flag (P0-4) is necessary but not sufficient for
+  production allocations or shipments.
 
 ### Code
 
