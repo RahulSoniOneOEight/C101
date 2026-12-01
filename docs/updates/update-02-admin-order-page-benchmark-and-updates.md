@@ -1,7 +1,7 @@
 # Update 2 - Admin operations: order/product QC, commerce IA and Shopify benchmark
 
 - **Date:** 2026-12-01
-- **Status:** Closed/accepted - nav regroup, order money and COD capture copy shipped; IA follow-ups deferred; Sol 6 blocked
+- **Status:** Closed/accepted - nav, order money and COD copy shipped; fulfillment remains simulated by owner decision; IA deferred; Sol 6 blocked
 - **Branch:** `feat/product-media-upload`
 - **Commits:** `3dd36a1` (order list + production badges + product create guard), `5b0f675` (order-group search), `9e6d5651` (products staging cleanup + B2C minor units)
 - **Scope:** admin order list and detail, products list/create/update, merchandising banner studio, content badges, Product Studio create flow, commerce operations navigation (COD, settlements, fulfillment, returns, seller activity, inventory requests, delivery rates)
@@ -572,6 +572,21 @@ subsequent P0-2 COD capture copy shipped in
 
 ---
 
+## 2g. Fulfillment decision (2026-12-02)
+
+The owner selected **B - keep fulfillment simulated**.
+
+- No `manage_inventory` update: all **140 active offers remain `false`**
+  (verified in production).
+- The allocation publisher remains staging-only; no production allocations or
+  shipments are created.
+- The admin remains a viewer for shipments/allocation. P0-1, P0-3, P0-4 and
+  P0-6 are deferred.
+- Revisit when real stock counts, carrier integration and seller fulfillment are
+  ready for production.
+
+---
+
 ## 3. Benchmark method
 
 - 12 dimensions weighted to order operations (list clarity, search, filters,
@@ -609,12 +624,12 @@ subsequent P0-2 COD capture copy shipped in
 
 | ID | Gap | Shopify reference | BazarBee now | Update | Acceptance |
 |---|---|---|---|---|---|
-| P0-1 | Fulfillment | Fulfill items, split by location, tracking, label, notify | Delivery card only; no action | Add **Fulfill / Create shipment**; unblock allocation | Order moves to Allocated -> Booked with a shipment and tracking |
+| P0-1 | Fulfillment (deferred: simulated) | Fulfill items, split by location, tracking, label, notify | Delivery card only; no action | Deferred by owner decision; keep read-only | None while fulfillment is simulated |
 | P0-2 | COD capture contradiction (fixed) | COD is a payment method with its own rules | Banner and native payment copy now agree; capture remains disabled | Hide capture for COD; show "Collect at delivery" + dues link | No contradictory "ready to be captured" copy on COD orders |
-| P0-3 | Refund / return / cancel | Refund, create return, exchange, cancel with reason and restock | Only Cancel | Add contextual **Refund**, **Create return**, **Cancel** with confirmation and reason | Each action writes the correct order/return/refund record and timeline event |
-| P0-4 | Allocation flag | Stock tracked per offer/location | 140 active offers have `manage_inventory=false`; staging's working offer is `true` | `UPDATE offer SET manage_inventory=true WHERE deleted_at IS NULL` | New order reserves stock and reaches "Allocated" |
+| P0-3 | Refund / return / cancel (deferred: simulated) | Refund, create return, exchange, cancel with reason and restock | Only Cancel | Deferred by owner decision; keep as workflow evidence | None while fulfillment is simulated |
+| P0-4 | Allocation flag (deferred: simulated) | Stock tracked per offer/location | 140 active offers remain `manage_inventory=false` | Not applied; fulfillment stays simulated | None while simulated |
 | P0-5 | Money units on order pages (fixed) | Amounts render in the storefront's major units | Order #16 verified: line ₹1,771, shipping ₹99, total ₹1,781.45; no 100× values | Applied to order list, detail, payments and activity; keep in the patch script | Order and product totals agree with the storefront |
-| P0-6 | Production allocation publisher | Allocation events flow to the seller/shipment pipeline | Code is **staging-only**: `publish-marketplace-allocations.ts` lines 26-30 and `marketplace-allocation-event.ts` lines 196-200 reject any environment other than `staging` | Enable and verify production allocation publishing (NATS, seller order, shipment booking) before setting `manage_inventory=true` | A production order creates an allocation and a bookable shipment |
+| P0-6 | Production allocation publisher (deferred: simulated) | Allocation events flow to the seller/shipment pipeline | Code is **staging-only**: `publish-marketplace-allocations.ts` lines 26-30 and `marketplace-allocation-event.ts` lines 196-200 reject any environment other than `staging` | Not enabled; keep simulated | None while simulated |
 
 ### P1 - daily queues
 
@@ -720,10 +735,9 @@ not to clone Shopify.
    `MERCUR_BACKEND_URL=https://ops.gobazarbee.com`.
 5. **Order-page money (fixed):** the minor-unit pass is applied and verified
    (order #16: ₹1,771 line / ₹99 shipping / ₹1,781.45 total). No longer open.
-6. **Production allocation:** the allocation publisher is staging-only by code.
-   Enabling it for production is a separate integration change (NATS, seller
-   orders, shipment booking) and must be authorized before `manage_inventory`
-   is switched on.
+6. **Production allocation (decided 2026-12-02):** keep fulfillment simulated.
+   No `manage_inventory` change and no allocation-publisher change. Revisit when
+   real stock, carrier integration and seller fulfillment are ready.
 
 **Decided on 2026-12-01 (section 2d):** commerce IA choices are Orders saved
 view, Seller health and Catalog -> Inventory -> Requests. The first nav pass,
