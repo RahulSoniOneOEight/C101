@@ -69,6 +69,17 @@ type Statement = {
   entries: DuesEntry[];
 };
 
+type Approval = {
+  id: string;
+  action_type: "cash_correction" | "commission_override";
+  order_group_id: string;
+  seller_id: string | null;
+  payload: Record<string, unknown>;
+  requested_by: string;
+  requested_at: string;
+  status: string;
+};
+
 type GroupInfo = {
   display: string;
   orderIds: string;
@@ -117,8 +128,9 @@ async function api<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export default function CodPage() {
-  const [tab, setTab] = useState<"collections" | "policies" | "statements">("collections");
+  const [tab, setTab] = useState<"collections" | "policies" | "statements" | "approvals">("collections");
   const [collections, setCollections] = useState<Collection[]>([]);
+  const [approvals, setApprovals] = useState<Approval[]>([]);
   const [policies, setPolicies] = useState<Policy[]>([]);
   const [statements, setStatements] = useState<Statement[]>([]);
   const [sellers, setSellers] = useState<Array<{ id: string; name: string }>>([]);
@@ -160,6 +172,10 @@ export default function CodPage() {
   const loadPolicies = async () => {
     const data = await api<{ policies: Policy[] }>("/admin/buildkart/cod/policies");
     setPolicies(data.policies ?? []);
+  };
+  const loadApprovals = async () => {
+    const data = await api<{ approvals: Approval[] }>("/admin/buildkart/cod/approvals");
+    setApprovals(data.approvals ?? []);
   };
   const loadStatements = async (nextPeriod = period) => {
     const data = await api<{ statements: Statement[] }>(
@@ -215,7 +231,7 @@ export default function CodPage() {
 
   useEffect(() => {
     setError("");
-    Promise.all([loadCollections(), loadPolicies(), loadStatements(), loadReference()])
+    Promise.all([loadCollections(), loadPolicies(), loadStatements(), loadReference(), loadApprovals()])
       .catch((caught) => setError((caught as Error).message))
       .finally(() => setLoading(false));
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -224,7 +240,7 @@ export default function CodPage() {
   const refresh = async () => {
     setError("");
     try {
-      await Promise.all([loadCollections(), loadPolicies(), loadStatements()]);
+      await Promise.all([loadCollections(), loadPolicies(), loadStatements(), loadApprovals()]);
       setNotice("COD ledger refreshed.");
     } catch (caught) {
       setError((caught as Error).message);
@@ -313,14 +329,22 @@ export default function CodPage() {
           : cashForm.status === "refused"
             ? 0
             : Math.round(Number(cashForm.amount) * 100);
-      await client.admin.buildkart.orderGroups.$id.cod.mutate({
+      const result = (await client.admin.buildkart.orderGroups.$id.cod.mutate({
         $id: cashTarget.order_group_id,
         status: cashForm.status,
         amount_minor: amount,
         proof_ref: cashForm.proof.trim() || null,
         reason: cashForm.reason.trim() || null,
         expected_version: cashTarget.version,
-      } as never);
+      } as never)) as { approval_required?: boolean; threshold_minor?: number };
+      if (result.approval_required) {
+        setNotice(
+          `Cash correction above ${money(result.threshold_minor ?? 0)} sent for a second finance approval.`,
+        );
+        setCashTarget(null);
+        await loadApprovals();
+        return;
+      }
       setNotice(`Cash entry saved for ${cashTarget.order_group_id}.`);
       setCashTarget(null);
       await Promise.all([loadCollections(), loadStatements()]);
@@ -385,14 +409,44 @@ export default function CodPage() {
         seller_id: overrideForm.seller.trim(),
         commission_bps: Math.round(Number(overrideForm.commission || "0") * 100),
         reason: overrideForm.reason.trim(),
-      } as never)) as { recomputed: boolean; due: { commission_bps: number } | null };
-      setNotice(
-        data.recomputed && data.due
-          ? `Override saved; order repriced at ${(data.due.commission_bps / 100).toFixed(2)}%.`
-          : "Override saved; it applies when cash is captured.",
-      );
+      } as never)) as {
+        approval_required?: boolean;
+        recomputed?: boolean;
+        due?: { commission_bps: number } | null;
+      };
+      if (data.approval_required) {
+        setNotice("Commission override sent for a second finance approval.");
+      } else {
+        setNotice(
+          data.recomputed && data.due
+            ? `Override saved; order repriced at ${(data.due.commission_bps / 100).toFixed(2)}%.`
+            : "Override saved; it applies when cash is captured.",
+        );
+      }
       setOverrideForm({ order: "", seller: "", commission: "", reason: "" });
-      await loadStatements();
+      await Promise.all([loadStatements(), loadApprovals()]);
+    } catch (caught) {
+      setError((caught as Error).message);
+    }
+  };
+
+  const decideApproval = async (approval: Approval, decision: "approve" | "reject") => {
+    setError("");
+    setNotice("");
+    try {
+      const note =
+        decision === "reject"
+          ? window.prompt("Reason for rejecting this finance action?") ?? ""
+          : "Approved from COD approvals queue";
+      if (decision === "reject" && note.trim().length < 3) {
+        throw new Error("A rejection reason is required.");
+      }
+      await client.admin.buildkart.cod.approvals.$id[decision].mutate({
+        $id: approval.id,
+        note,
+      } as never);
+      setNotice(`Approval ${decision === "approve" ? "executed" : "rejected"}.`);
+      await Promise.all([loadApprovals(), loadCollections(), loadStatements()]);
     } catch (caught) {
       setError((caught as Error).message);
     }
@@ -471,6 +525,9 @@ export default function CodPage() {
               </Button>
               <Button size="small" variant={tab === "statements" ? "primary" : "secondary"} onClick={() => setTab("statements")}>
                 Dues
+              </Button>
+              <Button size="small" variant={tab === "approvals" ? "primary" : "secondary"} onClick={() => setTab("approvals")}>
+                Approvals ({approvals.length})
               </Button>
               <Button size="small" variant="secondary" onClick={() => void refresh()} isLoading={loading}>
                 Refresh
@@ -810,6 +867,90 @@ export default function CodPage() {
                   })}
                   {statements.length === 0 ? (
                     <Table.Row><Table.Cell><Text size="small" className="text-ui-fg-subtle">No dues for this period. Dues appear after cash is recorded.</Text></Table.Cell></Table.Row>
+                  ) : null}
+                </Table.Body>
+              </Table>
+            </div>
+          </Container>
+        ) : null}
+
+        {tab === "approvals" ? (
+          <Container className="p-0">
+            <div className="border-b border-ui-border-base px-6 py-4">
+              <Text size="small" weight="plus">Pending finance approvals</Text>
+              <Text size="xsmall" className="text-ui-fg-subtle">
+                Cash corrections above the threshold and every commission override require a
+                different finance operator to approve. The requester cannot approve their own action.
+              </Text>
+            </div>
+            <div style={{ overflowX: "auto" }}>
+              <Table>
+                <Table.Header>
+                  <Table.Row>
+                    <Table.HeaderCell>Action</Table.HeaderCell>
+                    <Table.HeaderCell>Order</Table.HeaderCell>
+                    <Table.HeaderCell>Detail</Table.HeaderCell>
+                    <Table.HeaderCell>Requested by</Table.HeaderCell>
+                    <Table.HeaderCell>Requested</Table.HeaderCell>
+                    <Table.HeaderCell />
+                  </Table.Row>
+                </Table.Header>
+                <Table.Body>
+                  {approvals.map((approval) => (
+                    <Table.Row key={approval.id}>
+                      <Table.Cell>
+                        <StatusBadge color="orange">
+                          {approval.action_type === "cash_correction"
+                            ? "Cash correction"
+                            : "Commission override"}
+                        </StatusBadge>
+                      </Table.Cell>
+                      <Table.Cell>
+                        <Text size="small" weight="plus">
+                          {groups[approval.order_group_id]?.display ?? approval.order_group_id}
+                        </Text>
+                        <Text size="xsmall" className="text-ui-fg-subtle">
+                          {groups[approval.order_group_id]?.orderIds ?? ""}
+                        </Text>
+                      </Table.Cell>
+                      <Table.Cell>
+                        {approval.action_type === "cash_correction" ? (
+                          <Text size="small">
+                            {String(approval.payload.status ?? "")} ·{" "}
+                            {money(Number(approval.payload.amount_minor ?? 0))}
+                            {approval.payload.reason ? (
+                              <Text size="xsmall" className="text-ui-fg-subtle">
+                                {String(approval.payload.reason)}
+                              </Text>
+                            ) : null}
+                          </Text>
+                        ) : (
+                          <Text size="small">
+                            {Number(approval.payload.commission_bps ?? 0) / 100}% ·{" "}
+                            {String(approval.payload.reason ?? "")}
+                          </Text>
+                        )}
+                      </Table.Cell>
+                      <Table.Cell>{approval.requested_by}</Table.Cell>
+                      <Table.Cell>{new Date(approval.requested_at).toLocaleString("en-IN")}</Table.Cell>
+                      <Table.Cell className="text-right">
+                        <div className="flex justify-end gap-2">
+                          <Button size="small" onClick={() => void decideApproval(approval, "approve")}>
+                            Approve
+                          </Button>
+                          <Button size="small" variant="secondary" onClick={() => void decideApproval(approval, "reject")}>
+                            Reject
+                          </Button>
+                        </div>
+                      </Table.Cell>
+                    </Table.Row>
+                  ))}
+                  {approvals.length === 0 ? (
+                    <Table.Row>
+                      <Table.Cell>
+                        <Text size="small" className="text-ui-fg-subtle">No pending approvals.</Text>
+                      </Table.Cell>
+                    </Table.Row>
                   ) : null}
                 </Table.Body>
               </Table>

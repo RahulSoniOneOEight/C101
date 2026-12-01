@@ -55,6 +55,22 @@ export interface CodDuesReceipt {
   created_at: string;
 }
 
+export interface CodApproval {
+  id: string;
+  action_type: "cash_correction" | "commission_override";
+  order_group_id: string;
+  seller_id: string | null;
+  payload: Record<string, unknown>;
+  requested_by: string;
+  requested_at: string;
+  status: "pending" | "approved" | "rejected" | "executed";
+  decided_by: string | null;
+  decided_at: string | null;
+  decision_note: string | null;
+  executed_at: string | null;
+  result: Record<string, unknown> | null;
+}
+
 export interface CodPeriodClose {
   period: string;
   closed_at: string;
@@ -255,10 +271,28 @@ export class CodStore {
         note       text
       );
 
+      CREATE TABLE IF NOT EXISTS cod_action_approval (
+        id             text PRIMARY KEY,
+        action_type    text NOT NULL CHECK (action_type IN ('cash_correction','commission_override')),
+        order_group_id text NOT NULL,
+        seller_id      text,
+        payload        jsonb NOT NULL,
+        requested_by   text NOT NULL,
+        requested_at   timestamptz NOT NULL DEFAULT now(),
+        status         text NOT NULL DEFAULT 'pending'
+                         CHECK (status IN ('pending','approved','rejected','executed')),
+        decided_by     text,
+        decided_at     timestamptz,
+        decision_note  text,
+        executed_at    timestamptz,
+        result         jsonb
+      );
+
       CREATE INDEX IF NOT EXISTS cod_collection_buyer_idx ON cod_collection (buyer_scope, created_at DESC);
       CREATE INDEX IF NOT EXISTS seller_dues_open_idx ON seller_dues_ledger (seller_id, status);
       CREATE INDEX IF NOT EXISTS cod_order_due_period_idx ON cod_order_due (seller_id, period, status);
       CREATE INDEX IF NOT EXISTS cod_dues_receipt_period_idx ON cod_dues_receipt (seller_id, period);
+      CREATE INDEX IF NOT EXISTS cod_action_approval_status_idx ON cod_action_approval (status, requested_at DESC);
 
       ALTER TABLE cod_order_due ADD COLUMN IF NOT EXISTS tcs_default_rate boolean NOT NULL DEFAULT false;
     `);
@@ -929,6 +963,77 @@ export class CodStore {
       [input.period, input.actorUserId, input.note ?? null],
     );
     return result.rows[0] as CodPeriodClose;
+  }
+
+  async createApproval(input: {
+    actionType: CodApproval["action_type"];
+    orderGroupId: string;
+    sellerId?: string | null;
+    payload: Record<string, unknown>;
+    requestedBy: string;
+  }): Promise<CodApproval> {
+    await this.ready;
+    const result = await this.pool.query(
+      `INSERT INTO cod_action_approval
+         (id, action_type, order_group_id, seller_id, payload, requested_by)
+       VALUES ($1,$2,$3,$4,$5,$6)
+       RETURNING *`,
+      [
+        `codap_${randomUUID()}`,
+        input.actionType,
+        input.orderGroupId,
+        input.sellerId ?? null,
+        JSON.stringify(input.payload),
+        input.requestedBy,
+      ],
+    );
+    return result.rows[0] as CodApproval;
+  }
+
+  async listApprovals(status = "pending"): Promise<CodApproval[]> {
+    await this.ready;
+    const result = await this.pool.query(
+      "SELECT * FROM cod_action_approval WHERE status = $1 ORDER BY requested_at DESC LIMIT 200",
+      [status],
+    );
+    return result.rows as CodApproval[];
+  }
+
+  async getApproval(id: string): Promise<CodApproval | null> {
+    await this.ready;
+    const result = await this.pool.query("SELECT * FROM cod_action_approval WHERE id = $1", [id]);
+    return (result.rows[0] as CodApproval | undefined) ?? null;
+  }
+
+  async decideApproval(input: {
+    id: string;
+    status: "approved" | "rejected";
+    decidedBy: string;
+    note?: string | null;
+  }): Promise<CodApproval> {
+    await this.ready;
+    const result = await this.pool.query(
+      `UPDATE cod_action_approval
+          SET status = $2, decided_by = $3, decided_at = now(), decision_note = $4
+        WHERE id = $1 AND status = 'pending'
+        RETURNING *`,
+      [input.id, input.status, input.decidedBy, input.note ?? null],
+    );
+    const row = result.rows[0] as CodApproval | undefined;
+    if (!row) throw Object.assign(new Error("Approval is not pending."), { code: "not-pending" });
+    return row;
+  }
+
+  async markApprovalExecuted(id: string, result: Record<string, unknown>): Promise<CodApproval> {
+    await this.ready;
+    const query = await this.pool.query(
+      `UPDATE cod_action_approval
+          SET status = 'executed', executed_at = now(), result = $2
+        WHERE id = $1
+        RETURNING *`,
+      [id, JSON.stringify(result)],
+    );
+    return query.rows[0] as CodApproval;
   }
 
   async close(): Promise<void> {

@@ -266,7 +266,8 @@ scope and verification.
 | Item | Implementation | Verification |
 |---|---|---|
 | P0 cash capture/correction | COD queue row action opens a cash panel (result, amount, proof, required reason, expected version, audit-event count/list); posts through the typed admin client | Staging: order #255 captured ₹3,889.50, audit event written, zero errors. Production: panel opens with the 0-event audit state; no production cash was written |
-| P0 finance permissions | `finance.configure` for policy/commission writes; `cash.correct` for cash; `dues.reconcile`; `period.close`; finance no longer needs `delivery.update` | Route validation returns business 400s, not permission 403s, for authorized operator; receipt/cash/policy/commission/period-close routes registered |
+| P0 finance permissions | `finance.configure` for policy/commission writes; `finance.approve` for approvals; `cash.correct` for cash; `dues.reconcile`; `period.close`; finance no longer needs `delivery.update` | Route validation returns business 400s, not permission 403s, for authorized operator; receipt/cash/policy/commission/period-close routes registered |
+| P0 maker-checker | Cash corrections above ₹50,000 and every commission override create a pending approval; the requester cannot approve their own action; a different finance operator executes from the Approvals queue | Staging: commission request 202, self-approval 409, second operator 200 and repriced 3% → 4% (₹15,960); cash request 202, self-approval 409, independent rejection 200. Production Approvals tab shows 0 pending |
 | P0 commission-zero guard | Warning on COD collections and `commissions.list.before` widget | Visible on production COD page and Settings → Commissions |
 | P0 COD queue | Order number, customer, seller name, amount, status, age, proof, row action; search, status filter, CSV export, policy creation with seller names | Production: 14 rows, ₹1,07,561.74 pending, #16 identifies PowerMax Depot, search `16` returns one row; 14/14 QC checks |
 | P0 visual fixes | COD tables wrapped in horizontal scroll; `fin-grid-4` / `fin-grid-5` working CSS | Production 768px COD table scrolls (845/744); Settlements KPIs render four columns |
@@ -279,12 +280,13 @@ scope and verification.
 
 ### 8.2 Production release
 
-- **Admin bundle:** `index-fBVXpGgY.js`; previous `index-BJo88K7v.js`
-- **Admin rollback:** `dist.bak-p0p1-20261201-141206`
+- **Admin bundle:** `index-Bv8rs63N.js`; previous `index-fBVXpGgY.js`
+- **Admin rollback:** `dist.bak-p0p1-20261201-142720`
 - **Code rollback:** `/opt/buildkart-releases/chg101-admin-src/prod-backup-20261201-135050`
 - **Experience API:** `index.ts` and `cod-store.ts` copied into the running service and restarted; schema created `cod_dues_receipt` and `cod_period_close`
 - **Medusa API:** new receipts/period-close routes, source permission files, and source rbac updated; service restarted
-- **Production QC:** 14/14 checks passed; zero console/page errors; zero failed finance requests
+- **Production QC:** 15/15 checks passed; zero console/page errors; zero failed finance requests
+- **Maker-checker production:** approvals queue loads with 0 pending; a missing approval returns `409 not-pending` (route and permission active); no approval or money row was created in production
 - **Production data:** no COD cash, receipt, statement or period-close row was written. The 14 pending collections remain pending. Production receipt/period-close tables are empty.
 
 ### 8.3 Verification detail
@@ -296,6 +298,8 @@ scope and verification.
 - Staging period close succeeded; a later receipt was rejected 409.
 - Production authorized write routes returned business validation (400) rather than 403 for cash, receipts, policies, commission and period close.
 - Production COD table at 768px scrolls horizontally (845/744); the action column is reachable.
+- Staging maker-checker: commission request 202; self-approval 409; independent approval 200 and repriced the statement to 4% (commission ₹15,960, due ₹20,524); cash approval request 202; self-approval 409; independent rejection 200.
+- Production Approvals tab renders 0 pending; the approvals API returns `cash_threshold_minor: 5000000`.
 - Synthetic statement UI rendered status, paid, balance, age, receipt form and both CSV downloads with zero console errors.
 - Journal CSV contained 6 balanced rows: debit 21,632 minor = credit 21,632 minor (dues 15,816 + receipt 5,816 each side).
 - GSTR-8 CSV contained the per-order TCS row: goods 399,000, TCS 1,691, invoice INV-TEST-1.
@@ -305,8 +309,7 @@ scope and verification.
 1. **Tryton posting is blocked.** Production Tryton has 0 accounts and 0 accounting moves. The balanced journal CSV is the controlled handoff; actual posting needs an approved chart of accounts and account mapping from finance/CA.
 2. **Seller payout execution is not implemented.** Payouts remain disabled and no payout account exists.
 3. **No live non-COD payment sample.** Non-COD capture remains covered by the synthetic unit test.
-4. **Maker-checker is not implemented.** Cash corrections and commission overrides are permission-gated and audited, but a single authorized finance operator can complete them. A second-approver threshold remains a finance policy decision.
-5. **Container-level release.** Admin assets, Experience API source and Medusa source were updated in running containers. The committed source is the reproducible path for the next image build.
+4. **Container-level release.** Admin assets, Experience API source and Medusa source were updated in running containers. The committed source is the reproducible path for the next image build.
 
 ---
 

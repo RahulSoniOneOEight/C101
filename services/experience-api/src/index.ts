@@ -2829,6 +2829,10 @@ const COD_BUYER_DAILY_CAP_MINOR = Number(process.env.COD_BUYER_DAILY_CAP_MINOR ?
 const COD_SELLER_DAILY_CAP_MINOR = Number(process.env.COD_SELLER_DAILY_CAP_MINOR ?? "20000000");
 const COD_TCS_RATE_BPS = 50;
 const BAZARBEE_GST_RATE_BPS = 1800;
+/** Cash corrections above this value require a second finance operator. */
+const COD_CASH_APPROVAL_THRESHOLD_MINOR = Number(
+  process.env.COD_CASH_APPROVAL_THRESHOLD_MINOR ?? "5000000",
+);
 
 /**
  * Enforce the seller policy and daily caps before a COD session exists. Every rule is evaluated
@@ -5567,6 +5571,162 @@ ${input.body}
     });
   }
 
+  // Maker-checker queue for high-value cash corrections and commission overrides.
+  if (url.pathname === "/v1/admin/cod/approvals" && req.method === "GET") {
+    const operator = await requireAnyRole(req, ["super_admin", "finance_operator"]);
+    if ("response" in operator) return operator.response;
+    return json({
+      approvals: await codStore.listApprovals("pending"),
+      cash_threshold_minor: COD_CASH_APPROVAL_THRESHOLD_MINOR,
+      test_data: config.environment !== "production",
+      correlation_id: cid,
+    });
+  }
+
+  const approvalDecision = url.pathname.match(
+    /^\/v1\/admin\/cod\/approvals\/([^/]+)\/(approve|reject)$/,
+  );
+  if (approvalDecision && req.method === "POST") {
+    const operator = await requireAnyRole(req, ["super_admin", "finance_operator"]);
+    if ("response" in operator) return operator.response;
+    const approval = await codStore.getApproval(approvalDecision[1]);
+    if (!approval || approval.status !== "pending") {
+      return problem(409, "not-pending", "That approval is not pending.");
+    }
+    if (approval.requested_by === operator.user.id) {
+      return problem(
+        409,
+        "independent-approval-required",
+        "The requester cannot approve their own finance action.",
+      );
+    }
+    let body: Record<string, unknown> = {};
+    try {
+      body = (await req.json()) as Record<string, unknown>;
+    } catch {
+      body = {};
+    }
+    const note = typeof body.note === "string" ? body.note.trim().slice(0, 500) : null;
+    if (approvalDecision[2] === "reject") {
+      return json({
+        approval: await codStore.decideApproval({
+          id: approval.id,
+          status: "rejected",
+          decidedBy: operator.user.id,
+          note,
+        }),
+        test_data: config.environment !== "production",
+        correlation_id: cid,
+      });
+    }
+    const claimed = await codStore.decideApproval({
+      id: approval.id,
+      status: "approved",
+      decidedBy: operator.user.id,
+      note,
+    });
+    try {
+      let result: Record<string, unknown> = {};
+      if (approval.action_type === "cash_correction") {
+        const payload = approval.payload;
+        const record = await correlation.getByOrderGroup(approval.order_group_id);
+        if (!record || record.payment_evidence?.payment_mode !== "cod") {
+          return problem(409, "not-a-cod-order", "This order is not cash on delivery.");
+        }
+        const expectedMinor = Number(record.payment_evidence?.expected_minor ?? 0);
+        const group = record.medusa_order_group ?? {};
+        const buyerScope =
+          record.owner_user_id ??
+          `guest:${String((group.guest_contact as { email?: string } | undefined)?.email ?? "")}`;
+        await codStore.ensureCollection({
+          orderGroupId: approval.order_group_id,
+          checkoutRef: record.checkout_ref,
+          buyerScope,
+          expectedMinor,
+        });
+        const updated = await codStore.recordCollection({
+          orderGroupId: approval.order_group_id,
+          status:
+            payload.status === "short" || payload.status === "refused"
+              ? payload.status
+              : "collected",
+          collectedMinor: Number(payload.amount_minor ?? 0),
+          collectorKind: "admin",
+          collectorUserId: operator.user.id,
+          proofRef: typeof payload.proof_ref === "string" ? payload.proof_ref : null,
+          reason: typeof payload.reason === "string" ? payload.reason : "Approved correction",
+          actorRoles: operator.authorization.roles,
+          eventType: "cod.admin_approved_correction",
+          expectedVersion:
+            typeof payload.expected_version === "number"
+              ? payload.expected_version
+              : undefined,
+        });
+        const lines = Array.isArray(group.lines)
+          ? (group.lines as Array<Record<string, unknown>>)
+          : [];
+        const sellerIds = [
+          ...new Set(
+            lines
+              .map((line) => (typeof line.seller_id === "string" ? line.seller_id : ""))
+              .filter(Boolean),
+          ),
+        ];
+        for (const sellerId of sellerIds) {
+          const policy = await codStore.getPolicy(sellerId);
+          if (!policy) continue;
+          await postCodDues({
+            orderGroupId: approval.order_group_id,
+            record,
+            sellerId,
+            policy,
+            status: updated.status,
+            period: updated.collected_at,
+          });
+        }
+        result = { collection: updated };
+      } else {
+        const payload = approval.payload;
+        const sellerId = approval.seller_id ?? "";
+        const record = await correlation.getByOrderGroup(approval.order_group_id);
+        if (!record) return problem(404, "order-not-found", "That order group does not exist.");
+        const commission = await codStore.setOrderCommission({
+          orderGroupId: approval.order_group_id,
+          sellerId,
+          commissionBps: Number(payload.commission_bps ?? 0),
+          reason: typeof payload.reason === "string" ? payload.reason : "Approved override",
+          actorUserId: operator.user.id,
+        });
+        const collection = await codStore.getCollectionByOrderGroup(approval.order_group_id);
+        const policy = await codStore.getPolicy(sellerId);
+        if (collection && collection.status !== "pending" && policy) {
+          await postCodDues({
+            orderGroupId: approval.order_group_id,
+            record,
+            sellerId,
+            policy,
+            status: collection.status,
+          });
+        }
+        result = { commission, due: await codStore.getOrderDue(approval.order_group_id, sellerId) };
+      }
+      return json({
+        approval: await codStore.markApprovalExecuted(approval.id, result),
+        result,
+        decided_by: claimed.decided_by,
+        test_data: config.environment !== "production",
+        correlation_id: cid,
+      });
+    } catch (error) {
+      const code = (error as { code?: string }).code;
+      if (code === "version-conflict") return problem(409, code, (error as Error).message);
+      if (code === "amount-mismatch" || code === "invalid-transition" || code === "not-found") {
+        return problem(400, code, (error as Error).message);
+      }
+      return problem(502, "approval-execution-failed", (error as Error).message);
+    }
+  }
+
   // Recompute derived COD dues from stored orders, e.g. after a TCS rate change.
   if (url.pathname === "/v1/admin/cod/recompute-dues" && req.method === "POST") {
     const operator = await requireOperator(req);
@@ -5797,13 +5957,22 @@ ${input.body}
       if (reason.length < 3) {
         return problem(400, "reason-required", "A reason is required for a per-order commission.");
       }
-      commission = (await codStore.setOrderCommission({
+      const approval = await codStore.createApproval({
+        actionType: "commission_override",
         orderGroupId,
         sellerId,
-        commissionBps,
-        reason,
-        actorUserId: operator.user.id,
-      })) as unknown as Record<string, unknown>;
+        payload: { commission_bps: commissionBps, reason },
+        requestedBy: operator.user.id,
+      });
+      return json(
+        {
+          approval_required: true,
+          approval,
+          test_data: config.environment !== "production",
+          correlation_id: cid,
+        },
+        202,
+      );
     }
     // If cash was already recorded, reprice this order so the ledger and statement agree.
     const collection = await codStore.getCollectionByOrderGroup(orderGroupId);
@@ -8158,6 +8327,32 @@ ${input.body}
     const reason = typeof body.reason === "string" ? body.reason.trim().slice(0, 500) : "";
     if (!reason) {
       return problem(400, "reason-required", "An admin COD correction requires a reason.");
+    }
+    if (status !== "refused" && amount > COD_CASH_APPROVAL_THRESHOLD_MINOR) {
+      const approval = await codStore.createApproval({
+        actionType: "cash_correction",
+        orderGroupId,
+        sellerId: null,
+        payload: {
+          status,
+          amount_minor: amount,
+          proof_ref: typeof body.proof_ref === "string" ? body.proof_ref.trim().slice(0, 200) : null,
+          reason,
+          expected_version:
+            typeof body.expected_version === "number" ? body.expected_version : null,
+        },
+        requestedBy: operator.user.id,
+      });
+      return json(
+        {
+          approval_required: true,
+          approval,
+          threshold_minor: COD_CASH_APPROVAL_THRESHOLD_MINOR,
+          test_data: config.environment !== "production",
+          correlation_id: cid,
+        },
+        202,
+      );
     }
     try {
       const updated = await codStore.recordCollection({

@@ -512,6 +512,12 @@ export type Routes = {
         buildkart: {
             categories: typeof import("../src/api/admin/buildkart/categories/route");
             cod: {
+                approvals: typeof import("../src/api/admin/buildkart/cod/approvals/route") & {
+                    $id: {
+                        approve: typeof import("../src/api/admin/buildkart/cod/approvals/[id]/approve/route");
+                        reject: typeof import("../src/api/admin/buildkart/cod/approvals/[id]/reject/route");
+                    };
+                };
                 collections: typeof import("../src/api/admin/buildkart/cod/collections/route");
                 commission: typeof import("../src/api/admin/buildkart/cod/commission/route");
                 periodClose: typeof import("../src/api/admin/buildkart/cod/period-close/route");

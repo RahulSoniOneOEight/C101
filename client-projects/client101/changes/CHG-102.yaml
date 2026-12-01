@@ -21,7 +21,7 @@ implementation_authorized: true
 production_release_authorized: true
 lane: E
 environment: production
-release_under_test: index-fBVXpGgY.js
+release_under_test: index-Bv8rs63N.js
 
 requirements:
 - id: P0-1
@@ -43,6 +43,10 @@ requirements:
 - id: P0-5
   name: Visual fixes
   outcome: COD table is horizontally reachable at 768px; Settlements KPI and COD forms use working four-column grids.
+  status: deployed-verified
+- id: P0-6
+  name: Maker-checker threshold
+  outcome: Cash corrections above ₹50,000 and every commission override create a pending approval; the requester cannot approve their own action; a different finance operator must approve before execution.
   status: deployed-verified
 - id: P1-1
   name: Dues receipts and lifecycle
@@ -96,8 +100,13 @@ verification:
   staging_overpayment: pass-rejected-400
   staging_period_close: pass
   staging_closed_receipt: pass-rejected-409
-  production_qc: pass-14-of-14
+  production_qc: pass-15-of-15
   production_console_errors: 0
+  maker_checker_request: pass-202
+  maker_checker_self_approval: pass-rejected-409
+  maker_checker_second_operator: pass-executed-commission-400bps
+  maker_checker_cash_request: pass-202
+  maker_checker_cash_reject: pass
   production_schema_tables: pass
   production_money_writes: none
   journal_export: pass-balanced-debit-21632-credit-21632
@@ -105,9 +114,9 @@ verification:
 
 production_release:
   deployed_at_utc: '2026-12-01T13:50:00Z'
-  release: index-fBVXpGgY.js
-  previous_bundle: index-BJo88K7v.js
-  admin_rollback_backup: dist.bak-p0p1-20261201-141206
+  release: index-Bv8rs63N.js
+  previous_bundle: index-fBVXpGgY.js
+  admin_rollback_backup: dist.bak-p0p1-20261201-142720
   code_rollback_backup: /opt/buildkart-releases/chg101-admin-src/prod-backup-20261201-135050
   deployment_note: >-
     Container-level release: admin bundle replaced, Experience API source files
@@ -118,5 +127,4 @@ production_release:
   - Tryton chart of accounts and posting adapter
   - Seller payout execution
   - No production non-COD payment sample
-  - Maker-checker threshold approval for cash corrections and commission overrides
 evidence: docs/updates/update-03-finance-flow-visual-qc-erpnext-benchmark.md
