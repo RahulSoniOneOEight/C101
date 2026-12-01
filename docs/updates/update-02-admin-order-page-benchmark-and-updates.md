@@ -745,6 +745,9 @@ non-COD payments keep native capture eligibility and the original message.
 Rollback: replace container `/app/apps/admin/dist` with
 `dist.bak-chg101-20261201-112233` and verify `index-D_mk3ITC.js`.
 
+Follow-up finance QC and the ERPNext accounting benchmark are recorded in
+`docs/updates/update-03-finance-flow-visual-qc-erpnext-benchmark.md`.
+
 ---
 
 ## 3. Benchmark method
