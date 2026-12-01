@@ -1,0 +1,50 @@
+change_id: CHG-101
+revision: 1
+status: local-implemented-awaiting-production-authorization
+request: >-
+  Close the admin QC follow-ups for COD capture copy, tablet Orders visibility,
+  and the unconfigured UrbanBuild B2B offer without inventing a seller price.
+type: admin-order-qc-follow-ups
+related:
+- CHG-078
+- CHG-099
+requested_by: human-requester
+approval_required: true
+implementation_authorized: true
+implementation_source: chat-all-three-admin-follow-ups
+production_release_authorized: false
+lane: E
+environment: production-targeted-local-preview
+outcome: >-
+  Native Medusa capture is unavailable for the COD payment provider, while
+  non-COD payments retain the native capture message and normal eligibility
+  checks. At tablet widths the Orders table displays order, customer, statuses
+  and total without horizontal scrolling. Product Studio identifies unconfigured
+  B2B terms as a B2C fallback, consistent with CHG-078, with no seller price write.
+scope_lock:
+  allowed_paths:
+  - services/backend/scripts/patch-mercur-admin.mjs
+  - services/backend/scripts/patch-mercur-admin.test.mjs
+  - services/backend/apps/admin/src/main.tsx
+  - services/backend/apps/admin/src/styles/orders-responsive.css
+  - services/backend/apps/admin/src/routes/product-studio/studio-form.tsx
+  - docs/updates/update-02-admin-order-page-benchmark-and-updates.md
+  - client-projects/client101/changes/CHG-101.yaml
+out_of_scope:
+- Changing UrbanBuild Supply's seller price, MOQ, tiers or price list
+- Enabling fulfillment or production allocation
+- Capturing or refunding any production payment
+- Changing the payment API's server-side permission or payment state machine
+verification:
+- Native patch applies idempotently and fails closed when a required chunk is missing
+- Synthetic COD capture disabled and non-COD capture eligibility preserved
+- Admin TypeScript build and static bundle build with production COD settings pass
+- Read-only local-bundle preview against existing production data at 768px and 1024px
+- COD order and B2C fallback screenshots visually inspected with no browser errors
+release_gate:
+- Rehearse the complete bundle on staging before production publication
+- Obtain explicit human production release authorization
+- Produce an approved immutable image with production backend URL and COD settings
+- Verify orders, payment provider guard, navigation, product fallback and browser errors after release
+- Keep the prior approved production bundle available for rollback
+evidence: docs/updates/update-02-admin-order-page-benchmark-and-updates.md

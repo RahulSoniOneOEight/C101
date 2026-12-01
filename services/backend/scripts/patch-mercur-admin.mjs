@@ -97,7 +97,11 @@ console.log(`[patch-mercur-admin] applied ${changed} change(s) to ${file}`);
 // digits so the order list, detail, payments and activity agree with the
 // storefront.
 const moneyFile = path.join(packageRoot, "dist/chunk-PXYDR7WQ.js");
-if (fs.existsSync(moneyFile)) {
+if (!fs.existsSync(moneyFile)) {
+  console.error(`[patch-mercur-admin] expected money chunk not found: ${moneyFile}`);
+  process.exit(1);
+}
+{
   let moneySource = fs.readFileSync(moneyFile, "utf8");
   const moneyReplacements = [
     {
@@ -131,22 +135,46 @@ if (fs.existsSync(moneyFile)) {
   }
 }
 
-// The native payment card says "ready to be captured" even for COD, while the
-// COD banner says not to capture. Replace the English copy with a COD-safe
-// message until the native component understands the provider.
+// Only the COD provider must suppress native capture. Leave the shared
+// translation intact for non-COD payments; the order-level COD banner already
+// explains how the seller collects cash.
 const paymentCopyFile = path.join(packageRoot, "dist/chunk-Q6M2TNLO.js");
-if (fs.existsSync(paymentCopyFile)) {
+if (!fs.existsSync(paymentCopyFile)) {
+  console.error(`[patch-mercur-admin] expected payment locale chunk not found: ${paymentCopyFile}`);
+  process.exit(1);
+}
+{
   const paymentSource = fs.readFileSync(paymentCopyFile, "utf8");
-  const from =
+  const nativeCopy =
     'isReadyToBeCaptured: "Payment <0/> is ready to be captured.",';
-  const to =
+  const previousGlobalCopy =
     'isReadyToBeCaptured: "Payment <0/> is pending. COD is collected at delivery; do not capture.",';
-  if (!paymentSource.includes(to)) {
-    if (!paymentSource.includes(from)) {
-      console.error("[patch-mercur-admin] COD payment copy pattern not found");
+  if (paymentSource.includes(previousGlobalCopy)) {
+    fs.writeFileSync(paymentCopyFile, paymentSource.replace(previousGlobalCopy, nativeCopy));
+    console.log("[patch-mercur-admin] removed unconditional COD payment copy");
+  } else if (!paymentSource.includes(nativeCopy)) {
+    console.error("[patch-mercur-admin] native payment copy pattern not found");
+    process.exit(1);
+  }
+}
+
+const paymentFile = path.join(packageRoot, "dist/chunk-SNUFAEE5.js");
+if (!fs.existsSync(paymentFile)) {
+  console.error(`[patch-mercur-admin] expected payment component not found: ${paymentFile}`);
+  process.exit(1);
+}
+{
+  const source = fs.readFileSync(paymentFile, "utf8");
+  const from =
+    "const showCapture = isOrderActionable(order) && payment.captured_at === null && payment.canceled_at === null;";
+  const to =
+    'const showCapture = payment.provider_id !== "pp_cod_cod" && isOrderActionable(order) && payment.captured_at === null && payment.canceled_at === null;';
+  if (!source.includes(to)) {
+    if (!source.includes(from)) {
+      console.error("[patch-mercur-admin] payment capture guard pattern not found");
       process.exit(1);
     }
-    fs.writeFileSync(paymentCopyFile, paymentSource.replace(from, to));
-    console.log("[patch-mercur-admin] applied COD-safe payment copy");
+    fs.writeFileSync(paymentFile, source.replace(from, to));
+    console.log("[patch-mercur-admin] disabled native capture for COD payments");
   }
 }

@@ -3898,9 +3898,20 @@ export function ProductStudioForm({
                                     </span>
                                   </Table.Cell>
                                   <Table.Cell>
-                                    <span className="text-sm text-ui-fg-subtle">
-                                      {b2b ? inrMinor(b2b) : "Not set"}
-                                    </span>
+                                    {b2b ? (
+                                      <span className="text-sm text-ui-fg-base">
+                                        {inrMinor(b2b)}
+                                      </span>
+                                    ) : (
+                                      <span className="text-sm text-ui-fg-subtle">
+                                        {b2c ? inrMinor(b2c) : "No price"}
+                                        <span className="block text-xs">
+                                          {b2c
+                                            ? "B2C fallback · no B2B terms"
+                                            : "No B2C or B2B terms"}
+                                        </span>
+                                      </span>
+                                    )}
                                   </Table.Cell>
                                   <Table.Cell>
                                     <Button

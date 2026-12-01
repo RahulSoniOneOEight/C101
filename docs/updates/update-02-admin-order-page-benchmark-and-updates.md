@@ -1,7 +1,7 @@
 # Update 2 - Admin operations: order/product QC, commerce IA and Shopify benchmark
 
 - **Date:** 2026-12-01
-- **Status:** Closed as accepted/deferred by owner after GPT-6 Sol QC (29/31 assertions; 2 known failures retained); shipped fixes verified; fulfillment simulated; historical GPT-6.2 healthcare model request still unavailable
+- **Status:** Follow-up bundle locally implemented and QC'd; production release pending governed approval (section 2j). Prior production QC remains 29/31; fulfillment remains simulated.
 - **Branch:** `feat/product-media-upload`
 - **Commits:** `3dd36a1` (order list + production badges + product create guard), `5b0f675` (order-group search), `9e6d5651` (products staging cleanup + B2C minor units)
 - **Scope:** admin order list and detail, products list/create/update, merchandising banner studio, content badges, Product Studio create flow, commerce operations navigation (COD, settlements, fulfillment, returns, seller activity, inventory requests, delivery rates)
@@ -663,6 +663,39 @@ The original QC result remains **29/31**, with no new browser run or production
 deployment for this administrative closure. The prior decisions to keep
 fulfillment simulated and to accept/defer the reproducible image build and
 commerce IA remain in force.
+
+---
+
+## 2j. Follow-up bundle reopened and locally implemented (production not changed)
+
+The owner requested implementation of all three follow-ups and then chose
+**show the approved B2C fallback**, not an explicit UrbanBuild seller price.
+CHG-078 decision DEC-078-03 already specifies that an offer without B2B terms
+uses its own offer price; no B2B list, MOQ, tier or seller price is created.
+Governed implementation record: `client-projects/client101/changes/CHG-101.yaml`.
+
+| Item | Local implementation | Verification |
+|---|---|---|
+| Payment safety | `scripts/patch-mercur-admin.mjs` now leaves the native non-COD translation alone and suppresses native capture only for `pp_cod_cod`. Missing money/payment chunks fail the build patch instead of being skipped. Existing COD banner still says collect at delivery, do not capture. | Patch applied twice (second run idempotent); 3 unit/fixture tests pass, including a synthetic actionable non-COD case and a missing-chunk negative case. Production currently has 14 COD payments and no non-COD payment to verify live. |
+| Orders at 768px | `apps/admin/src/styles/orders-responsive.css` keeps Group ID, Order ID, Customer, Payment, Fulfillment and Order Total visible from 768–1199px; Store and Date remain on wider screens and in the order detail. | Read-only local-bundle preview at 768px and 1024px: table scroll width equals its client width (744/744 and 780/780); visually inspected screenshots show all six key columns with no clipped total or overlap. |
+| UrbanBuild B2B display | Product Studio now renders **₹1,771 · B2C fallback · no B2B terms** for the unconfigured UrbanBuild offer, rather than implying an explicit B2B price. PowerMax Depot's configured B2B price remains displayed separately. | Read-only production DB evidence: active UrbanBuild offer has no B2B snapshot; two existing snapshots belong to another active seller and a deleted older offer. Local-bundle preview shows fallback for UrbanBuild and configured price for PowerMax. No DB mutation. |
+
+Admin TypeScript check and static Vite build passed with the production COD
+build settings and `MERCUR_BACKEND_URL=https://ops.gobazarbee.com`. Local
+bundle preview used authenticated read-only production data; order #16 COD
+banner, absence of the native capture section, and amount ₹1,781.45 passed
+with **zero page/console errors**. Preview screenshots remain in the approved
+local temp evidence folder and are not committed because they contain customer
+information. Existing `studio-form.tsx` lint debt remains: 9 unrelated
+pre-existing errors and one dependency warning; the touched lines introduce
+no new lint failures.
+
+**Release gate:** This is a code proposal, **not** a production deployment.
+The production bundle is still `index-D_mk3ITC.js`. CHG-101 has no production
+release authorization. Rehearse the complete bundle on staging, obtain
+human production approval, publish one governed immutable image and repeat
+the major-flow smoke check. No order, payment, fulfillment, stock or price
+data may be changed as part of this follow-up.
 
 ---
 

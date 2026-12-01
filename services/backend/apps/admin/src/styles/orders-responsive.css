@@ -1,0 +1,17 @@
+/* Keep the order number, customer, both statuses and total on screen at tablet
+ * widths. Store and date remain available on larger screens and in order detail.
+ */
+@media (min-width: 768px) and (max-width: 1199px) {
+  [data-testid="orders-container"] table > thead > tr > :nth-child(3),
+  [data-testid="orders-container"] table > tbody > tr > :nth-child(3),
+  [data-testid="orders-container"] table > thead > tr > :nth-child(4),
+  [data-testid="orders-container"] table > tbody > tr > :nth-child(4) {
+    display: none;
+  }
+
+  [data-testid="orders-container"] table > thead > tr > th,
+  [data-testid="orders-container"] table > tbody > tr > td {
+    padding-left: 4px;
+    padding-right: 4px;
+  }
+}
