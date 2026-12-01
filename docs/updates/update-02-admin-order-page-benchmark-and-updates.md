@@ -1,7 +1,7 @@
 # Update 2 - Admin operations: order/product QC, commerce IA and Shopify benchmark
 
 - **Date:** 2026-12-01
-- **Status:** Closed/accepted - nav, order money and COD copy shipped; fulfillment remains simulated by owner decision; IA deferred; Sol 6 blocked
+- **Status:** Current-session GPT-6 Sol QC complete (29/31 assertions); shipped fixes verified; two follow-ups recorded; fulfillment simulated by owner decision; historical GPT-6.2 healthcare model request still unavailable
 - **Branch:** `feat/product-media-upload`
 - **Commits:** `3dd36a1` (order list + production badges + product create guard), `5b0f675` (order-group search), `9e6d5651` (products staging cleanup + B2C minor units)
 - **Scope:** admin order list and detail, products list/create/update, merchandising banner studio, content badges, Product Studio create flow, commerce operations navigation (COD, settlements, fulfillment, returns, seller activity, inventory requests, delivery rates)
@@ -75,7 +75,7 @@ accessibility.
 | Merchandising | Banner studio badge reads **Production** on `ops.gobazarbee.com`; editor opens normally | `Banner studio · Production`; Create banner opens |
 | Product Studio | Badge reads **Production**; Create button is disabled until title, category and a saved variant (seller, SKU, details) exist, with an explicit hint | `Before creating: add title, category, seller, SKU and details on every variant.` |
 | Product create | End-to-end API create tested (`201`, product + variant + offer), then the test product and offer were removed | `prod_01M8PYDBV63RS0S11VF0RQ5SRH` created and deleted |
-| Products page | Removed remaining staging copy; content/editorial badges are environment-aware; content preview defaults to same-origin instead of the staging API; B2C price now formatted in minor units | `₹1,771` B2C / `₹1,682` B2B; no visible `stag` text on product pages |
+| Products page | Removed remaining staging copy; content/editorial badges are environment-aware; content preview defaults to same-origin instead of the staging API; B2C price now formatted in minor units | B2C `₹1,771` on both offers; B2B `₹1,682` on PowerMax Depot and **Not set** on UrbanBuild Supply at current QC; no visible `stag` text on product pages |
 | Navigation | Commerce ops nav regrouped: Orders -> Fulfillment/Shipments/Returns; Inventory -> Inventory requests; Sellers -> Seller health; Finance -> COD collections/Settlements; Delivery rates moved into Settings; headings renamed | Bundle `index-B9lNLrgz.js`; nav, settings entry and headings verified in production |
 | Order money | Minor-unit formatting applied across the order list, detail, payments and activity; #16 verified at ₹1,771 line / ₹99 shipping / ₹1,781.45 total | Bundle `index-D_mk3ITC.js`; no 100× values remain on the order page |
 | COD capture | Native payment copy now says the payment is pending and COD is collected at delivery; the custom payment card note matches; capture remains disabled | `Payment #A49K2ZP is pending. COD is collected at delivery; do not capture.` |
@@ -118,8 +118,9 @@ Medusa stores INR in minor units here (`unit_amount_minor: 177100`), but the
 Product Studio formatted the Medusa price rows as major amounts:
 
 - Variant row and Pricing table B2C: **₹1,77,100** -> **₹1,771**
-- B2B: **₹1,682** (already correct)
-- Both seller offers (`2SPMZ-PM`, `2SPMZ-UB`) now show the same values.
+- B2B: **₹1,682** on `2SPMZ-PM`; current QC found `2SPMZ-UB` shows
+  **Not set** (section 2h). This was previously overstated as applying to both.
+- Both seller offers (`2SPMZ-PM`, `2SPMZ-UB`) show B2C **₹1,771**.
 
 The four B2C display call sites now use `inrMinor`; the price-editing input path
 is unchanged.
@@ -155,7 +156,9 @@ enabled; otherwise the admin and storefront disagree by 100x.
 ### Verification
 
 - No visible `stag` text on the products list, create page or any product tab.
-- Existing product shows `₹1,771` B2C and `₹1,682` B2B for both offers.
+- Existing product shows `₹1,771` B2C for both offers. Earlier verification
+  claimed `₹1,682` B2B for both; current QC shows that price on `2SPMZ-PM`
+  only, while `2SPMZ-UB` shows **Not set** (section 2h).
 - New product header reads **Production**; Create is disabled with
   `Before creating: add title, category, seller, SKU and details on every variant.`
 - No console errors; deployed bundle `index-oqduOcPl.js`; backup
@@ -420,11 +423,13 @@ remain open for implementation.
 | Direct routes | Pass | All eight routes load; headings match the new labels |
 | Orders list/search | Pass | Customer, Authorized and Not fulfilled columns; `16`, `jayeshdangra@gmail.com` and `#G14` return the right group |
 | Order detail | Pass | `#16` opens; line ₹1,771, shipping ₹99, total ₹1,781.45, authorized/outstanding ₹1,781.45; COD capture copy no longer says "ready to be captured" |
-| Product page | Pass | B2C ₹1,771 / B2B ₹1,682 for both offers; new product shows Production and disabled Create |
+| Product page | Partial after current-session QC | B2C ₹1,771 for both offers; B2B ₹1,682 on PowerMax Depot, **Not set** on UrbanBuild Supply (section 2h); new product shows Production and disabled Create |
 | Merchandising | Pass | Banner studio shows Production; Create banner opens the editor |
 | Console errors | Pass | No console errors across the checked pages |
-| Sol 6 review | Blocked | `model_not_found`: `gpt-6.2-sol-healthcare` is not supported with the Codex/ChatGPT account; base and `#high` variant both fail. Terra fallback used. |
+| Historical GPT-6.2 healthcare review | Blocked at the time | `model_not_found`: `gpt-6.2-sol-healthcare` is not supported with the Codex/ChatGPT account; base and `#high` variant both fail. Terra fallback used. Current-session GPT-6 Sol QC is in section 2h. |
 | External QC (DeepSeek V4 Pro) | Partial pass | Nav regroup correct; saved view, Seller health metrics and Catalog -> Inventory partial; P0-5 and image durability are blockers |
+| Children discoverability | Partial | Children render only when the parent is the active route; they are not visible from an unrelated page |
+| Delivery rates placement | Pass | Present in Settings at `/settings/delivery-rates`; `/delivery-rates` redirects there |
 
 Post-fix rerun after P0-5: orders list/search, product page, product create guard,
 merchandising editor, all eight moved routes and the console check still pass on
@@ -436,8 +441,6 @@ Medusa container is healthy, and the served admin is still
 `index-D_mk3ITC.js`. Order #16 money and COD copy, nav groups, Settings
 delivery-rates redirect and the COD collections page all re-verified with no
 console errors.
-| Children discoverability | Partial | Children render only when the parent is the active route; they are not visible from an unrelated page |
-| Delivery rates placement | Pass | Present in Settings at `/settings/delivery-rates`; `/delivery-rates` redirects there |
 
 ### Independent QC review (GPT-6.1 Terra; Sol 6 unavailable)
 
@@ -456,8 +459,9 @@ The independent review was therefore run with **GPT-6.1 Terra** on the supplied
 post-deploy evidence, not a live UI session. Its verdict: **partial pass** - the
 nav labels and grouping improved, but the saved view, Seller health metrics,
 Catalog -> Inventory hierarchy and order money remain incomplete. To complete
-the Sol 6 review, the workspace needs an OpenAI provider/auth mode that supports
-the Sol model (an API key or an account with access).
+the review on that **exact model ID**, the workspace needs a provider/auth
+mode that supports `gpt-6.2-sol-healthcare`. The current-session GPT-6 Sol
+review is recorded separately in section 2h.
 
 | Area | Terra result | Current status |
 |---|---|---|
@@ -587,6 +591,56 @@ The owner selected **B - keep fulfillment simulated**.
   P0-6 are deferred.
 - Revisit when real stock counts, carrier integration and seller fulfillment are
   ready for production.
+
+---
+
+## 2h. Current-session GPT-6 Sol implementation QC (2026-12-01 IST)
+
+**Reviewer:** the model running this session, GPT-6 Sol
+(`openai/gpt-6-sol`). This is a direct in-session review of source and the
+production admin, **not** a successful retry of the different model ID
+`gpt-6.2-sol-healthcare`, and not an independent external review.
+
+**Method:** read-only Playwright browser checks over the existing production
+admin tunnel, targeted source review, and visual inspection of the captured
+1440px order/product/banner screens and 768px Orders screen. No order, product,
+stock, settlement or shipment was written. The served bundle was
+`index-D_mk3ITC.js`; **29 of 31 assertions passed** and there were **zero
+browser console/page errors**. Script and screenshots live in the local
+`C:\Users\LENOVO\AppData\Local\Temp\opencode\qc-sol-current*` evidence
+folder (not committed: screenshots contain customer data).
+
+| Area | Verdict | Evidence / scope |
+|---|---|---|
+| Orders list, search and order #16 | Pass | Customer/statuses, ₹1,781.45 list total; `16`, customer email and `#G14` each return the intended single group; order line ₹1,771, shipping ₹99 and total/authorized/outstanding ₹1,781.45; no 100× values |
+| COD and simulated fulfillment | Pass for checked COD order | COD copy says collect at delivery / do not capture; no shipment booked. Fulfillment page explicitly says “Simulated data”. No production fulfillment writes tested or authorized |
+| Navigation and Settings | Pass | Orders, Inventory, Sellers and Finance children; all seven new/moved direct page headings; Settings delivery-rates link and legacy redirect |
+| Product Studio and merchandising | Pass with price exception | Production badges; product Create disabled until required data; banner editor opens as a modal; both seller offers show B2C ₹1,771 |
+| **B2B price on both offers** | **Fail: live data/documentation mismatch** | Product `prod_01M83ZRDM0JFFNPW095GMN22XG`: PowerMax Depot shows B2B ₹1,682, **UrbanBuild Supply shows “Not set”**. Earlier “both offers” claims referred to B2B too; the historical summaries are corrected here. Do not infer the missing price or silently set it; validate offer data and intended B2B policy first |
+| **768px Orders total visibility** | **Fail: accepted/deferred UI issue** | Document has no horizontal overflow, but the table itself scrolls: “Order Total” ends at x=989px outside the 768px viewport. Known accessibility/responsive follow-up in section 2f |
+
+**Source-review risks (not observed as a live non-COD/refund failure):**
+
+1. `scripts/patch-mercur-admin.mjs` replaces the shared native
+   `isReadyToBeCaptured` translation with unconditional COD wording
+   (lines 134-151). This may mislabel a *non-COD* authorized payment. Verify
+   a non-COD order and make the message provider-aware before claiming the
+   copy fix is universal.
+2. `apps/admin/src/components/order-preview/index.tsx` lines 184-191
+   assign `authorized = total` regardless of `payment_status` and calculate
+   outstanding without subtracting refunds. This QC only validates an
+   authorized, unrefunded COD order; canceled/refunded/partially paid states
+   need separate payment-state tests before using these cards for reconciliation.
+3. `scripts/patch-mercur-admin.mjs` conditionally skips missing money/COD
+   chunk files (lines 99-100, 137-138). A future package update could build
+   without those fixes rather than fail loudly. The current live bundle passes;
+   package upgrades need a fail-closed build check.
+
+**Verdict:** the shipped admin update passes the verified production paths
+with the two explicit exceptions above. The product B2B claim needs a data/
+policy follow-up; 768px accessibility remains accepted/deferred. This review
+does not authorize a production change or change the simulated-fulfillment
+decision.
 
 ---
 
@@ -727,12 +781,12 @@ not to clone Shopify.
 
 ## 9. Open decisions and approvals
 
-1. **Inventory flag:** approve `UPDATE offer SET manage_inventory=true` for 140
-   active offers. Without it, new orders cannot allocate.
-2. **Test orders:** leave the 16 pending orders, cancel them, or script a
-   re-allocation pass after the flag change.
-3. **Stock data:** replace the placeholder 100 with real counts before enabling
-   tracking, or accept the risk for a controlled pilot.
+1. **Inventory flag (deferred):** owner chose simulated fulfillment in
+   section 2g. Do not apply `manage_inventory=true` to the 140 active offers.
+2. **Test orders (deferred):** no cancellation or re-allocation pass as part
+   of this QC. Revisit only if real fulfillment is approved.
+3. **Stock data (deferred):** placeholder counts remain unsuitable for real
+   stock tracking. Replace them before revisiting production allocation.
 4. **Deployment (accepted):** the current admin is a container-level
    escape-hatch release. Future image builds must pass
    `MERCUR_BACKEND_URL=https://ops.gobazarbee.com`.
@@ -783,8 +837,9 @@ accepted/deferred per section 2f.
 
 ### Products page (2026-12-01)
 
-- Product `prod_01M83ZRDM0JFFNPW095GMN22XG`: B2C `₹1,771`, B2B `₹1,682` for both
-  seller offers after the minor-unit display fix.
+- Product `prod_01M83ZRDM0JFFNPW095GMN22XG`: B2C `₹1,771` for both
+  seller offers after the minor-unit display fix; B2B `₹1,682` for
+  PowerMax Depot and **Not set** for UrbanBuild Supply at current-session QC.
 - No visible `stag` text on the products list, create page or any product tab.
 - Content preview no longer defaults to `api-staging.pinakaplay.cloud` in the
   built bundle.
