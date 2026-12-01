@@ -1,6 +1,6 @@
 change_id: CHG-101
 revision: 1
-status: local-implemented-awaiting-production-authorization
+status: staging-rehearsed-awaiting-production-authorization
 request: >-
   Close the admin QC follow-ups for COD capture copy, tablet Orders visibility,
   and the unconfigured UrbanBuild B2B offer without inventing a seller price.
@@ -41,6 +41,19 @@ verification:
 - Admin TypeScript build and static bundle build with production COD settings pass
 - Read-only local-bundle preview against existing production data at 768px and 1024px
 - COD order and B2C fallback screenshots visually inspected with no browser errors
+staging_rehearsal:
+  environment: staging
+  release_under_test: index-BFXq73K3.js
+  source_commit: ffe3857a
+  previous_bundle_backup: dist.bak-chg101-20261201-110031
+  tablet_orders: pass-744-of-744-no-horizontal-scroll
+  cod_capture_hidden: pass-order-255
+  product_b2c_fallback: pass-7-of-7-offers
+  moved_routes: pass
+  changed_page_console_errors: 0
+  non_cod_live_sample: unavailable-staging-has-only-pp_cod_cod
+  order_search: staging-route-unpatched-not-representative
+  pre_existing_failure: settlement-statements-400
 release_gate:
 - Rehearse the complete bundle on staging before production publication
 - Obtain explicit human production release authorization

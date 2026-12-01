@@ -697,6 +697,30 @@ human production approval, publish one governed immutable image and repeat
 the major-flow smoke check. No order, payment, fulfillment, stock or price
 data may be changed as part of this follow-up.
 
+### Staging rehearsal (2026-12-01)
+
+The candidate admin bundle was built from commit `ffe3857a` with the staging
+backend URL and deployed only to the staging admin
+(`buildkart-hosted-pilot-medusa-api-1`), replacing staging's
+`index-DTjUygmF.js` with **`index-BFXq73K3.js`**. Staging's previous bundle is
+backed up in the container as `dist.bak-chg101-20261201-110031`.
+
+| Check | Result |
+|---|---|
+| Staging admin loads candidate | Pass: `/dashboard` serves `index-BFXq73K3.js`; login and Orders load |
+| 768px Orders | Pass: table client/scroll width 744/744; total header ends at 756px inside the 768px viewport; screenshot inspected |
+| COD order #255 | Pass: COD banner present, native capture section absent, ₹38.90 authorized/outstanding intact |
+| Product pricing fallback | Pass: staging product `prod_01M4EC9DSWE08EJD6RPAZSK56Z` shows **7/7 offers** with `B2C fallback · no B2B terms`; screenshot inspected |
+| Moved routes | Pass: Fulfillment, Shipments, Returns, Inventory requests, Seller health, Settlements and COD collections headings load |
+| Browser errors | Pass on changed pages: no console/page errors; one pre-existing staging 400 on `/admin/buildkart/settlement-statements?period=2026-12` |
+| Non-COD live payment | Not available: staging has exactly one order and one payment session, both `pp_cod_cod`. The non-COD behavior remains covered by the synthetic unit test only |
+| Staging order search | Not representative: the staging API image does not contain the production `matchesGroup` order-groups patch; search returns empty there. Production already has the patched route |
+
+Production remains unchanged and still serves `index-D_mk3ITC.js`. The
+candidate is ready for a production build with
+`MERCUR_BACKEND_URL=https://ops.gobazarbee.com` and the production COD settings
+after explicit human release approval.
+
 ---
 
 ## 3. Benchmark method
