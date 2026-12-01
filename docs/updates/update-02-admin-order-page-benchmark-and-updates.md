@@ -430,6 +430,12 @@ Post-fix rerun after P0-5: orders list/search, product page, product create guar
 merchandising editor, all eight moved routes and the console check still pass on
 bundle `index-bA5pNfjF.js`; the order page now shows ₹1,771 / ₹99 / ₹1,781.45
 and no 100× values.
+
+Post-restart/reconnect check (2026-12-02): the server stayed up (9 days), the
+Medusa container is healthy, and the served admin is still
+`index-D_mk3ITC.js`. Order #16 money and COD copy, nav groups, Settings
+delivery-rates redirect and the COD collections page all re-verified with no
+console errors.
 | Children discoverability | Partial | Children render only when the parent is the active route; they are not visible from an unrelated page |
 | Delivery rates placement | Pass | Present in Settings at `/settings/delivery-rates`; `/delivery-rates` redirects there |
 
