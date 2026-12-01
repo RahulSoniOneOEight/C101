@@ -1,6 +1,6 @@
 change_id: CHG-101
 revision: 1
-status: staging-rehearsed-awaiting-production-authorization
+status: production-deployed-verified
 request: >-
   Close the admin QC follow-ups for COD capture copy, tablet Orders visibility,
   and the unconfigured UrbanBuild B2B offer without inventing a seller price.
@@ -10,11 +10,16 @@ related:
 - CHG-099
 requested_by: human-requester
 approval_required: true
+approved_by: human-requester
+approved_at_utc: '2026-12-01'
+approval_source: chat-approve-production-release
+approval_scope: admin-order-qc-follow-ups-production-release
 implementation_authorized: true
 implementation_source: chat-all-three-admin-follow-ups
-production_release_authorized: false
+production_release_authorized: true
 lane: E
-environment: production-targeted-local-preview
+environment: production
+release_under_test: index-CrKGrsK_.js
 outcome: >-
   Native Medusa capture is unavailable for the COD payment provider, while
   non-COD payments retain the native capture message and normal eligibility
@@ -54,6 +59,25 @@ staging_rehearsal:
   non_cod_live_sample: unavailable-staging-has-only-pp_cod_cod
   order_search: staging-route-unpatched-not-representative
   pre_existing_failure: settlement-statements-400
+production_release:
+  deployed_at_utc: '2026-12-01T11:22:33Z'
+  release: index-CrKGrsK_.js
+  source_commit: ffe3857a
+  previous_bundle: index-D_mk3ITC.js
+  rollback_backup: dist.bak-chg101-20261201-112233
+  verification:
+    served_bundle: pass
+    cod_banner: pass-order-16
+    cod_capture_hidden: pass-order-16
+    cod_money: pass-1771-99-1781.45
+    tablet_orders: pass-744-of-744-no-horizontal-scroll
+    product_b2b_fallback: pass-urbanbuild
+    configured_b2b_price: pass-powermax-1682
+    orders_list_and_search: pass
+    orders_subnav: pass
+    changed_page_console_errors: 0
+  non_cod_live_sample: unavailable-production-has-only-pp_cod_cod
+  evidence: docs/updates/update-02-admin-order-page-benchmark-and-updates.md
 release_gate:
 - Rehearse the complete bundle on staging before production publication
 - Obtain explicit human production release authorization

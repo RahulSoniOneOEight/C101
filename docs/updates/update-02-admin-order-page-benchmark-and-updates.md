@@ -1,7 +1,7 @@
 # Update 2 - Admin operations: order/product QC, commerce IA and Shopify benchmark
 
 - **Date:** 2026-12-01
-- **Status:** Follow-up bundle locally implemented and QC'd; production release pending governed approval (section 2j). Prior production QC remains 29/31; fulfillment remains simulated.
+- **Status:** Closed - follow-up bundle released and verified on production (section 2k). Prior QC baseline remains 29/31; fulfillment remains simulated.
 - **Branch:** `feat/product-media-upload`
 - **Commits:** `3dd36a1` (order list + production badges + product create guard), `5b0f675` (order-group search), `9e6d5651` (products staging cleanup + B2C minor units)
 - **Scope:** admin order list and detail, products list/create/update, merchandising banner studio, content badges, Product Studio create flow, commerce operations navigation (COD, settlements, fulfillment, returns, seller activity, inventory requests, delivery rates)
@@ -716,10 +716,34 @@ backed up in the container as `dist.bak-chg101-20261201-110031`.
 | Non-COD live payment | Not available: staging has exactly one order and one payment session, both `pp_cod_cod`. The non-COD behavior remains covered by the synthetic unit test only |
 | Staging order search | Not representative: the staging API image does not contain the production `matchesGroup` order-groups patch; search returns empty there. Production already has the patched route |
 
-Production remains unchanged and still serves `index-D_mk3ITC.js`. The
-candidate is ready for a production build with
+The candidate was built for production with
 `MERCUR_BACKEND_URL=https://ops.gobazarbee.com` and the production COD settings
 after explicit human release approval.
+
+### Production release and verification (2026-12-01)
+
+The owner approved the production release in chat. The production admin bundle
+`index-D_mk3ITC.js` was replaced with **`index-CrKGrsK_.js`**; the previous
+bundle is retained in the container as
+`dist.bak-chg101-20261201-112233`.
+
+| Check | Result |
+|---|---|
+| Served bundle | Pass: `/dashboard` serves `index-CrKGrsK_.js`; internal `/dashboard` returns 200 |
+| COD order #16 | Pass: COD banner present, native capture section absent, line ₹1,771 / shipping ₹99 / total ₹1,781.45 |
+| 768px Orders | Pass: table client/scroll width 744/744; total header ends at 756px inside the viewport; screenshot inspected |
+| Orders list and search | Pass: #16 row shows customer, Authorized, Not fulfilled and ₹1,781.45; search `16` returns the right group |
+| Product B2B display | Pass: PowerMax B2B ₹1,682 remains; UrbanBuild shows ₹1,771 **B2C fallback · no B2B terms** |
+| Navigation | Pass: Orders subnav Fulfillment / Shipments / Returns intact |
+| Console/page errors | Pass: zero on changed pages |
+
+No order, payment, fulfillment, stock or seller-price data was changed by this
+release. Non-COD live behavior remains unit-tested only: production currently
+has 14 COD payment sessions and no non-COD sample. The synthetic test confirms
+non-COD payments keep native capture eligibility and the original message.
+
+Rollback: replace container `/app/apps/admin/dist` with
+`dist.bak-chg101-20261201-112233` and verify `index-D_mk3ITC.js`.
 
 ---
 
