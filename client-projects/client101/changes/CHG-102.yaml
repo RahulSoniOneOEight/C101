@@ -142,4 +142,5 @@ decisions:
     accounts and account-code mapping.
   decided_at_utc: '2026-12-01'
   source: finance-data-blocker
+account_mapping: docs/architecture/finance-tryton-account-mapping.md
 evidence: docs/updates/update-03-finance-flow-visual-qc-erpnext-benchmark.md
