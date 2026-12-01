@@ -21,7 +21,7 @@ implementation_authorized: true
 production_release_authorized: true
 lane: E
 environment: production
-release_under_test: index-BJo88K7v.js
+release_under_test: index-fBVXpGgY.js
 
 requirements:
 - id: P0-1
@@ -105,9 +105,9 @@ verification:
 
 production_release:
   deployed_at_utc: '2026-12-01T13:50:00Z'
-  release: index-BJo88K7v.js
-  previous_bundle: index-CrKGrsK_.js
-  admin_rollback_backup: dist.bak-p0p1-20261201-135615
+  release: index-fBVXpGgY.js
+  previous_bundle: index-BJo88K7v.js
+  admin_rollback_backup: dist.bak-p0p1-20261201-141206
   code_rollback_backup: /opt/buildkart-releases/chg101-admin-src/prod-backup-20261201-135050
   deployment_note: >-
     Container-level release: admin bundle replaced, Experience API source files
@@ -118,4 +118,5 @@ production_release:
   - Tryton chart of accounts and posting adapter
   - Seller payout execution
   - No production non-COD payment sample
+  - Maker-checker threshold approval for cash corrections and commission overrides
 evidence: docs/updates/update-03-finance-flow-visual-qc-erpnext-benchmark.md

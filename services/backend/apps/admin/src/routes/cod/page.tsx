@@ -131,6 +131,9 @@ export default function CodPage() {
   const [creating, setCreating] = useState(false);
   const [form, setForm] = useState<Record<string, string>>({});
   const [cashTarget, setCashTarget] = useState<Collection | null>(null);
+  const [cashEvents, setCashEvents] = useState<
+    Array<{ id: string; event_type: string; actor_user_id: string; created_at: string; payload: Record<string, unknown> }>
+  >([]);
   const [cashForm, setCashForm] = useState<CashForm>({
     status: "collected",
     amount: "",
@@ -265,8 +268,9 @@ export default function CodPage() {
     [collections],
   );
 
-  const openCash = (collection: Collection) => {
+  const openCash = async (collection: Collection) => {
     setCashTarget(collection);
+    setCashEvents([]);
     setCashForm({
       status: collection.status === "pending" ? "collected" : collection.status,
       amount: String(
@@ -277,6 +281,22 @@ export default function CodPage() {
     });
     setError("");
     setNotice("");
+    try {
+      const detail = (await client.admin.buildkart.orderGroups.$id.cod.query({
+        $id: collection.order_group_id,
+      })) as {
+        events?: Array<{
+          id: string;
+          event_type: string;
+          actor_user_id: string;
+          created_at: string;
+          payload: Record<string, unknown>;
+        }>;
+      };
+      setCashEvents(detail.events ?? []);
+    } catch {
+      setCashEvents([]);
+    }
   };
 
   const saveCash = async () => {
@@ -544,9 +564,28 @@ export default function CodPage() {
                       <Input value={cashForm.reason} onChange={(event) => setCashForm({ ...cashForm, reason: event.target.value })} placeholder="Collection or correction reason" />
                     </label>
                   </div>
-                  <div className="mt-3">
+                  <div className="mt-3 flex flex-wrap items-center gap-3">
                     <Button size="small" onClick={() => void saveCash()}>Save cash entry</Button>
+                    <Text size="xsmall" className="text-ui-fg-subtle">
+                      {cashEvents.length} audit event{cashEvents.length === 1 ? "" : "s"}
+                    </Text>
                   </div>
+                  {cashEvents.length > 0 ? (
+                    <div className="mt-3 rounded-lg border border-ui-border-base bg-ui-bg-base px-3 py-2">
+                      {cashEvents.slice(-4).map((event) => (
+                        <div key={event.id} className="flex flex-wrap justify-between gap-2 py-1 text-xs">
+                          <Text size="xsmall" weight="plus">{event.event_type}</Text>
+                          <Text size="xsmall" className="text-ui-fg-subtle">
+                            {event.actor_user_id} · {new Date(event.created_at).toLocaleString("en-IN")}
+                          </Text>
+                          <Text size="xsmall" className="text-ui-fg-subtle">
+                            {String(event.payload?.status ?? "")}
+                            {event.payload?.reason ? ` · ${String(event.payload.reason)}` : ""}
+                          </Text>
+                        </div>
+                      ))}
+                    </div>
+                  ) : null}
                 </div>
               ) : null}
 
@@ -596,7 +635,7 @@ export default function CodPage() {
                           <Table.Cell>{ageInDays(group?.created_at ?? collection.created_at)}</Table.Cell>
                           <Table.Cell>{collection.proof_ref ?? "—"}</Table.Cell>
                           <Table.Cell className="text-right">
-                            <Button size="small" variant="secondary" disabled={collection.status === "refused"} onClick={() => openCash(collection)}>
+                            <Button size="small" variant="secondary" disabled={collection.status === "refused"} onClick={() => void openCash(collection)}>
                               {collection.status === "pending" ? "Record cash" : "Correct"}
                             </Button>
                           </Table.Cell>
