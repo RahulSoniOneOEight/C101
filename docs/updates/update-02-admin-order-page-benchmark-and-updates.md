@@ -1,7 +1,7 @@
 # Update 2 - Admin operations: order/product QC, commerce IA and Shopify benchmark
 
 - **Date:** 2026-12-01
-- **Status:** Current-session GPT-6 Sol QC complete (29/31 assertions); shipped fixes verified; two follow-ups recorded; fulfillment simulated by owner decision; historical GPT-6.2 healthcare model request still unavailable
+- **Status:** Closed as accepted/deferred by owner after GPT-6 Sol QC (29/31 assertions; 2 known failures retained); shipped fixes verified; fulfillment simulated; historical GPT-6.2 healthcare model request still unavailable
 - **Branch:** `feat/product-media-upload`
 - **Commits:** `3dd36a1` (order list + production badges + product create guard), `5b0f675` (order-group search), `9e6d5651` (products staging cleanup + B2C minor units)
 - **Scope:** admin order list and detail, products list/create/update, merchandising banner studio, content badges, Product Studio create flow, commerce operations navigation (COD, settlements, fulfillment, returns, seller activity, inventory requests, delivery rates)
@@ -644,6 +644,28 @@ decision.
 
 ---
 
+## 2i. Closure of remaining QC next steps (owner direction)
+
+The owner asked to close the next steps after the current-session Sol review.
+**This closes this update's work queue as accepted/deferred; it does not turn
+failed or untested checks into passes, approve a missing price, or change live
+production behavior.**
+
+| Follow-up | Closure | Residual condition |
+|---|---|---|
+| UrbanBuild Supply B2B offer | Accepted/deferred | The offer still displays **Not set**. No price or policy was inferred or written. Confirm intended B2B eligibility and price before calling this offer complete. |
+| 768px Orders total visibility | Accepted/deferred | The total remains outside the initial viewport; horizontal table scrolling is needed. Accessibility/responsive follow-up remains separate. |
+| Shared COD message on non-COD payments | Accepted as untested risk; deferred | The shared translation is not provider-aware. Verify a non-COD payment and correct conditional copy before claiming the message works for all payment methods. |
+| Payment-summary edge states | Accepted as untested risk; deferred | Canceled/refunded/partially paid states were not validated; do not use the custom summary cards as reconciliation evidence for those states until tested against native payment data. |
+| Package-upgrade patch durability | Accepted as future build gate | Re-check version-pinned money/COD patches on the next image build; current production bundle is unchanged. |
+
+The original QC result remains **29/31**, with no new browser run or production
+deployment for this administrative closure. The prior decisions to keep
+fulfillment simulated and to accept/defer the reproducible image build and
+commerce IA remain in force.
+
+---
+
 ## 3. Benchmark method
 
 - 12 dimensions weighted to order operations (list clarity, search, filters,
@@ -795,6 +817,10 @@ not to clone Shopify.
 6. **Production allocation (decided 2026-12-02):** keep fulfillment simulated.
    No `manage_inventory` change and no allocation-publisher change. Revisit when
    real stock, carrier integration and seller fulfillment are ready.
+7. **QC exceptions (accepted/deferred):** the missing UrbanBuild Supply B2B
+   price and 768px Orders total visibility remain factual failures, not fixed
+   items. The non-COD/refund states and patch durability remain unverified
+   risks; see section 2i before expanding payment workflows or rebuilding.
 
 **Decided on 2026-12-01 (section 2d):** commerce IA choices are Orders saved
 view, Seller health and Catalog -> Inventory -> Requests. The first nav pass,
