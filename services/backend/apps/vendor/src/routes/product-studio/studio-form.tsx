@@ -2735,7 +2735,19 @@ export function ProductStudioForm({
               <Heading level="h1">
                 {productId ? "Edit product" : "New product"}
               </Heading>
-              <StatusBadge color="orange">Staging</StatusBadge>
+              <StatusBadge
+                color={
+                  typeof window !== "undefined" &&
+                  /staging|localhost|127\.0\.0\.1/.test(window.location.hostname)
+                    ? "orange"
+                    : "green"
+                }
+              >
+                {typeof window !== "undefined" &&
+                /staging|localhost|127\.0\.0\.1/.test(window.location.hostname)
+                  ? "Staging"
+                  : "Production"}
+              </StatusBadge>
               <StatusBadge
                 color={
                   !productId
@@ -4215,9 +4227,9 @@ export function ProductStudioForm({
 
                               {item?.platform ? (
                                 <p className="mt-3 text-xs text-ui-fg-subtle">
-                                  Staging ledger: {item.platform.available}{" "}
+                                  Fixture snapshot: {item.platform.available}{" "}
                                   available, {item.platform.reserved} reserved
-                                  (fixture data).
+                                  (test data, not Tryton stock).
                                 </p>
                               ) : null}
 

@@ -4829,6 +4829,47 @@ ${input.body}
   }
 
   // Seller-scoped shipment queue. Sellers only see and update their own shipments.
+  if (url.pathname === "/v1/seller/cod/collections" && req.method === "GET") {
+    const seller = await requireSeller(req);
+    if ("response" in seller) return seller.response;
+    const sellerId = seller.authorization.sellerId!;
+    const shipments = (await logistics.list(500)).filter(
+      (shipment) => shipment.sellerId === sellerId,
+    );
+    const shipmentByGroup = new Map(
+      shipments.map((shipment) => [shipment.orderGroupId, shipment]),
+    );
+    const collections = await codStore.listCollections([
+      "pending",
+      "collected",
+      "short",
+      "refused",
+    ]);
+    const items = [];
+    for (const collection of collections) {
+      const record = await correlation.getByOrderGroup(collection.order_group_id);
+      if (record?.payment_evidence?.payment_mode !== "cod") continue;
+      const lines = Array.isArray(record.medusa_order_group?.lines)
+        ? (record.medusa_order_group!.lines as Array<Record<string, unknown>>)
+        : [];
+      if (!lines.some((line) => line.seller_id === sellerId)) continue;
+      const shipment = shipmentByGroup.get(collection.order_group_id);
+      items.push({
+        ...collection,
+        shipment_id: shipment?.id ?? null,
+        shipment_status: shipment?.status ?? "not_booked",
+        order_total_minor: Number(record.medusa_order_group?.total ?? 0),
+      });
+    }
+    items.sort((left, right) => String(right.created_at).localeCompare(String(left.created_at)));
+    return json({
+      items,
+      seller_id: sellerId,
+      test_data: config.environment !== "production",
+      correlation_id: cid,
+    });
+  }
+
   if (url.pathname === "/v1/seller/shipments" && req.method === "GET") {
     const seller = await requireSeller(req);
     if ("response" in seller) return seller.response;
@@ -5444,11 +5485,17 @@ ${input.body}
         },
       });
     }
+    const receipts = await codStore.listReceipts({ sellerId, period });
+    const totalDue = duesTotals(entries);
+    const paid = receipts.reduce((total, receipt) => total + receipt.amount_minor, 0);
     return json({
       seller_id: sellerId,
       period,
       entries,
-      total_due_minor: duesTotals(entries),
+      receipts,
+      total_due_minor: totalDue,
+      paid_minor: paid,
+      balance_minor: Math.max(0, totalDue - paid),
       currency: "INR",
       tcs_pending: entries.some(
         (entry) => entry.kind === "tcs" && String(entry.note ?? "").startsWith("pending"),
@@ -8211,10 +8258,18 @@ ${input.body}
       expectedMinor,
     });
     if (req.method === "GET") {
+      const dues = await codStore.listDues({ sellerId, limit: 50 });
+      const receipts = await codStore.listReceipts({ sellerId });
+      const dueTotal = duesTotals(dues);
+      const paid = receipts.reduce((total, receipt) => total + receipt.amount_minor, 0);
       return json({
         collection,
         events: await codStore.listEvents(shipment.orderGroupId),
-        dues: await codStore.listDues({ sellerId, limit: 50 }),
+        dues,
+        receipts,
+        dues_total_minor: dueTotal,
+        dues_paid_minor: paid,
+        dues_balance_minor: Math.max(0, dueTotal - paid),
         seller_id: sellerId,
         test_data: config.environment !== "production",
         correlation_id: cid,
@@ -8265,10 +8320,18 @@ ${input.body}
             period: updated.collected_at,
           });
         }
+        const dues = await codStore.listDues({ sellerId, limit: 50 });
+        const receipts = await codStore.listReceipts({ sellerId });
+        const dueTotal = duesTotals(dues);
+        const paid = receipts.reduce((total, receipt) => total + receipt.amount_minor, 0);
         return json({
           collection: updated,
           events: await codStore.listEvents(shipment.orderGroupId),
-          dues: await codStore.listDues({ sellerId, limit: 50 }),
+          dues,
+          receipts,
+          dues_total_minor: dueTotal,
+          dues_paid_minor: paid,
+          dues_balance_minor: Math.max(0, dueTotal - paid),
           seller_id: sellerId,
           test_data: config.environment !== "production",
           correlation_id: cid,

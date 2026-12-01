@@ -51,7 +51,7 @@ export default function VendorReturnsPage() {
           <div>
             <div className="flex flex-wrap items-center gap-2">
               <Heading level="h1">Returns</Heading>
-              <StatusBadge color="orange">Simulated staging data</StatusBadge>
+              <StatusBadge color="orange">Simulated data</StatusBadge>
             </div>
             <Text size="small" className="mt-1 text-ui-fg-subtle">
               Return cases for your shipments. Operator review remains the

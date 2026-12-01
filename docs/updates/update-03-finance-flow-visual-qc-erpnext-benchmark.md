@@ -357,6 +357,31 @@ Visual/scope findings:
 **Verdict:** admin console and finance operations **pass**. No production write,
 money entry, receipt, approval or accounting move was created during QC.
 
+### 8.6 Seller portal COD and dues update (2026-12-02)
+
+The seller/vendor portal was updated to match the admin finance controls.
+
+| Area | Result |
+|---|---|
+| COD & dues route | New seller route at `/seller/cod`; visible in the sidebar |
+| COD queue | Seller-scoped collections with shipment state, expected, collected, proof and age |
+| Missing shipment | Production shows **3 PowerMax COD orders awaiting shipment booking**; capture is disabled until a shipment exists |
+| Dues statement | Commission, GST on commission, TCS, COD fee, adjustments, total, receipts, paid and balance; “not a tax invoice” |
+| Receipts/balance | Staging showed total ₹205.24, paid ₹58.16, balance ₹147.08 |
+| Cash capture | Full collection requires proof; short/refused require a reason; collected/short/refused are read-only after capture |
+| Copy | “Simulated staging data” removed; product studio shows **Production**; shipments/returns show **Simulated data** |
+| Tablet | Seller COD table 744/744 at 768px; no horizontal overflow for the current rows |
+| Console errors | **0** |
+| Production money writes | None |
+
+Production blocker: **no shipments exist**, so seller cash capture cannot start even
+though 14 COD collections are pending. The seller queue now states this explicitly.
+Booking shipments remains part of the deferred fulfillment decision; admin financial
+correction by order group remains available.
+
+Release: `index-ESAWJGIK.js`; vendor rollback
+`dist.bak-cod-20261201-213841`.
+
 ## 9. Limitations
 
 - The finance flow has **no collected COD cash in production**, so the statement detail, dues posting, settlement carry-forward and payout screens were not visually verified with real data.

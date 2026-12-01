@@ -1,0 +1,69 @@
+change_id: CHG-103
+revision: 1
+status: production-deployed-verified
+request: >-
+  Update the seller portal to match the admin finance controls: a COD cash queue,
+  seller dues statement with receipts and balance, safer cash capture and
+  production-clean copy.
+type: seller-portal-cod-dues
+related:
+- CHG-099
+- CHG-102
+requested_by: human-requester
+approval_required: true
+approved_by: human-requester
+approved_at_utc: '2026-12-02'
+approval_source: chat-seller-portal-update
+approval_scope: seller-portal-cod-dues-production-release
+implementation_authorized: true
+production_release_authorized: true
+lane: B
+environment: production
+release_under_test: index-ESAWJGIK.js
+outcome: >-
+  A seller can see COD orders and their cash state, understand why capture is
+  blocked without a shipment, review the dues statement with receipts and balance,
+  and capture cash only with proof and a valid transition. The seller portal is
+  read-only after capture; admin finance handles corrections.
+requirements:
+- id: R1
+  name: Seller COD queue
+  outcome: Seller sees only their COD collections, with shipment/order state, expected, collected, proof and age; no false empty state when shipments are missing.
+  status: deployed-verified
+- id: R2
+  name: Seller dues statement
+  outcome: Seller sees commission, GST on commission, TCS, COD fee, adjustments, total due, receipts, paid and balance; statement is explicitly not a tax invoice.
+  status: deployed-verified
+- id: R3
+  name: Safe cash capture
+  outcome: Full collection requires proof; short/refused require a reason; collected/short/refused are read-only for the seller after capture.
+  status: deployed-verified
+- id: R4
+  name: Production copy
+  outcome: Seller pages no longer say staging; product studio shows Production in production; simulated logistics is labelled Simulated data.
+  status: deployed-verified
+- id: R5
+  name: Navigation
+  outcome: COD & dues is visible in the seller sidebar and links to shipment capture where a shipment exists.
+  status: deployed-verified
+verification:
+  typecheck_vendor: pass
+  typecheck_experience_api: pass
+  staging_cod_page: pass-1-collection
+  staging_dues_receipts: pass-paid-5816-balance-14708
+  staging_capture_validation: pass-proof-required
+  staging_read_only_after_capture: pass
+  production_cod_queue: pass-3-orders-16898.79
+  production_awaiting_shipment: pass-3-orders
+  production_tablet: pass-744-of-744
+  production_console_errors: 0
+  production_money_writes: none
+production_release:
+  deployed_at_utc: '2026-12-02T21:38:41Z'
+  release: index-ESAWJGIK.js
+  previous_bundle: index-DbCDQWbi.js
+  vendor_rollback_backup: dist.bak-cod-20261201-213841
+  blockers:
+  - Seller cash capture requires a booked shipment; production has no shipments, so 3 PowerMax COD orders are waiting for shipment booking.
+  - Fulfillment remains simulated by owner decision; admin correction by order group remains available.
+evidence: docs/updates/update-03-finance-flow-visual-qc-erpnext-benchmark.md

@@ -1,5 +1,6 @@
 import { Button, Container, Heading, Input, StatusBadge, Text, Textarea } from "@medusajs/ui";
 import { useCallback, useEffect, useState } from "react";
+import { Link } from "react-router-dom";
 
 type Collection = {
   id: string;
@@ -26,6 +27,9 @@ type Payload = {
   collection?: Collection;
   events?: Array<Record<string, unknown>>;
   dues?: DuesEntry[];
+  dues_total_minor?: number;
+  dues_paid_minor?: number;
+  dues_balance_minor?: number;
   message?: string;
 };
 
@@ -74,6 +78,25 @@ export function CodCapture({ shipmentId }: { shipmentId: string }) {
 
   const save = async () => {
     if (!data?.collection) return;
+    const expected = data.collection.expected_minor;
+    const amountMinor =
+      status === "collected"
+        ? expected
+        : status === "refused"
+          ? 0
+          : Math.round(Number(amount) * 100);
+    if (status === "collected" && !proof.trim()) {
+      setError("A proof reference is required when cash is collected.");
+      return;
+    }
+    if (status === "short" && (amountMinor <= 0 || amountMinor >= expected)) {
+      setError("A short collection must be above zero and below the expected amount.");
+      return;
+    }
+    if (status !== "collected" && reason.trim().length < 3) {
+      setError("A reason is required for a short or refused collection.");
+      return;
+    }
     setBusy(true);
     setNotice("");
     try {
@@ -85,7 +108,7 @@ export function CodCapture({ shipmentId }: { shipmentId: string }) {
           headers: { "content-type": "application/json" },
           body: JSON.stringify({
             status,
-            amount_minor: Math.round(Number(amount) * 100),
+            amount_minor: amountMinor,
             proof_ref: proof.trim() || undefined,
             reason: reason.trim() || undefined,
             expected_version: data.collection.version,
@@ -122,7 +145,9 @@ export function CodCapture({ shipmentId }: { shipmentId: string }) {
   const collection = data?.collection;
   if (!collection) return null;
   const dues = data?.dues ?? [];
-  const duesTotal = dues.reduce((total, entry) => total + entry.amount_minor, 0);
+  const duesTotal = data?.dues_balance_minor ?? dues.reduce((total, entry) => total + entry.amount_minor, 0);
+  const duesPaid = data?.dues_paid_minor ?? 0;
+  const duesGross = data?.dues_total_minor ?? duesTotal;
   const tcsPending = dues.some(
     (entry) => entry.kind === "tcs" && (entry.note ?? "").startsWith("pending"),
   );
@@ -146,22 +171,53 @@ export function CodCapture({ shipmentId }: { shipmentId: string }) {
           <Text size="small">{collection.proof_ref ?? "—"}</Text>
           <Text size="xsmall" className="text-ui-fg-subtle">Collector</Text>
           <Text size="small">{collection.collector_kind ? label(collection.collector_kind) : "—"}</Text>
-          <Text size="xsmall" className="text-ui-fg-subtle">Seller dues this period</Text>
+          <Text size="xsmall" className="text-ui-fg-subtle">Seller dues balance</Text>
           <Text size="small" weight="plus">{money(duesTotal)}</Text>
+          <Text size="xsmall" className="text-ui-fg-muted">
+            Paid {money(duesPaid)} of {money(duesGross)}
+          </Text>
+          <Link to="/cod" className="text-xs font-medium text-ui-fg-interactive hover:underline">
+            View COD & dues
+          </Link>
           {tcsPending ? (
             <Text size="xsmall" className="text-ui-fg-error">
               TCS pending: one or more products have no GST rate.
             </Text>
           ) : null}
+          {(data?.events ?? []).length > 0 ? (
+            <div className="mt-2 rounded-lg border border-ui-border-base bg-ui-bg-subtle px-3 py-2">
+              <Text size="xsmall" weight="plus">Cash audit trail</Text>
+              {(data?.events ?? []).slice(-4).map((event, index) => (
+                <div key={String(event.id ?? index)} className="mt-1 text-xs">
+                  <Text size="xsmall">
+                    {String(event.event_type ?? "event")} ·{" "}
+                    {event.created_at
+                      ? new Date(String(event.created_at)).toLocaleString("en-IN")
+                      : ""}
+                  </Text>
+                </div>
+              ))}
+            </div>
+          ) : null}
         </div>
-        {collection.status !== "refused" ? (
+        {collection.status === "pending" ? (
           <div className="flex flex-col gap-3">
             <label className="flex flex-col gap-1">
               <Text size="xsmall" className="text-ui-fg-subtle">Result</Text>
               <select
                 className="h-8 rounded-md border border-ui-border-base bg-ui-bg-field px-2 text-sm"
                 value={status}
-                onChange={(event) => setStatus(event.target.value as typeof status)}
+                onChange={(event) => {
+                  const next = event.target.value as typeof status;
+                  setStatus(next);
+                  setAmount(
+                    next === "collected"
+                      ? (data.collection!.expected_minor / 100).toFixed(2)
+                      : next === "refused"
+                        ? "0"
+                        : amount,
+                  );
+                }}
               >
                 <option value="collected">Collected in full</option>
                 <option value="short">Short collection</option>
@@ -175,11 +231,12 @@ export function CodCapture({ shipmentId }: { shipmentId: string }) {
                 min="0"
                 step="0.01"
                 value={amount}
+                disabled={status !== "short"}
                 onChange={(event) => setAmount(event.target.value)}
               />
             </label>
             <label className="flex flex-col gap-1">
-              <Text size="xsmall" className="text-ui-fg-subtle">Proof reference</Text>
+              <Text size="xsmall" className="text-ui-fg-subtle">Proof reference (required for full collection)</Text>
               <Input
                 value={proof}
                 onChange={(event) => setProof(event.target.value)}
@@ -187,7 +244,7 @@ export function CodCapture({ shipmentId }: { shipmentId: string }) {
               />
             </label>
             <label className="flex flex-col gap-1">
-              <Text size="xsmall" className="text-ui-fg-subtle">Reason (short or refused)</Text>
+              <Text size="xsmall" className="text-ui-fg-subtle">Reason (required for short or refused)</Text>
               <Textarea
                 value={reason}
                 onChange={(event) => setReason(event.target.value)}
@@ -206,7 +263,11 @@ export function CodCapture({ shipmentId }: { shipmentId: string }) {
           </div>
         ) : (
           <Text size="small" className="text-ui-fg-subtle">
-            This delivery was refused. The order needs a seller credit note; no cash is due.
+            {collection.status === "collected"
+              ? "Cash collection is recorded. Contact BazaarBee finance for any correction; the seller portal is read-only after capture."
+              : collection.status === "short"
+                ? "A short collection is recorded. BazaarBee finance handles the adjustment and dues statement."
+                : "This delivery was refused. The order needs a seller credit note; no cash is due."}
           </Text>
         )}
       </div>

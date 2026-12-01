@@ -1017,10 +1017,14 @@ export type Routes = {
         stores: typeof import("@mercurjs/core/api/vendor/stores/route");
         uploads: typeof import("@mercurjs/core/api/vendor/uploads/route");
         buildkart: {
+            cod: {
+                collections: typeof import("../src/api/vendor/buildkart/cod/collections/route");
+            };
             deliveryRates: typeof import("../src/api/vendor/buildkart/delivery-rates/route") & {
                 $id: typeof import("../src/api/vendor/buildkart/delivery-rates/[id]/route");
                 bulk: typeof import("../src/api/vendor/buildkart/delivery-rates/bulk/route");
             };
+            dues: typeof import("../src/api/vendor/buildkart/dues/route");
             inventory: {
                 requests: typeof import("../src/api/vendor/buildkart/inventory/requests/route");
                 summary: typeof import("../src/api/vendor/buildkart/inventory/summary/route");

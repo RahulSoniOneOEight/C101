@@ -65,7 +65,7 @@ export default function VendorShipmentsPage() {
           <div>
             <div className="flex flex-wrap items-center gap-2">
               <Heading level="h1">Shipments</Heading>
-              <StatusBadge color="orange">Simulated staging data</StatusBadge>
+              <StatusBadge color="orange">Simulated data</StatusBadge>
             </div>
             <Text size="small" className="mt-1 text-ui-fg-subtle">
               Only your seller shipments are shown. Update pickup, transit,

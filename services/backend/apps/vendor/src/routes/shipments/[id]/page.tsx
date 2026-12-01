@@ -117,7 +117,7 @@ export default function VendorShipmentDetailPage() {
             <div>
               <div className="flex flex-wrap items-center gap-2">
                 <Heading level="h1">{shipment?.id ?? "Shipment"}</Heading>
-                <StatusBadge color="orange">Simulated staging data</StatusBadge>
+                <StatusBadge color="orange">Simulated data</StatusBadge>
                 {shipment ? (
                   <StatusBadge color={statusColor(shipment.status)}>
                     {label(shipment.status)}

@@ -114,7 +114,7 @@ export default function VendorReturnDetailPage() {
                 <Heading level="h1" className="break-all">
                   {record?.id ?? "Return case"}
                 </Heading>
-                <StatusBadge color="orange">Simulated staging data</StatusBadge>
+                <StatusBadge color="orange">Simulated data</StatusBadge>
                 {record ? (
                   <StatusBadge color={statusColor(record.status)}>
                     {label(record.status)}
