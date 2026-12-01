@@ -125,6 +125,21 @@ production_release:
     image build.
   blockers:
   - Tryton chart of accounts and posting adapter
-  - Seller payout execution
   - No production non-COD payment sample
+  - Seller payout execution descoped from this bundle
+decisions:
+- id: D1
+  decision: >-
+    Seller payout execution is explicitly descoped from CHG-102. It needs a
+    separate provider/bank integration and payout-account change contract; COD
+    dues recovery and marketplace finance controls are complete without it.
+  decided_at_utc: '2026-12-01'
+  source: engineering-scope-decision
+- id: D2
+  decision: >-
+    Tryton posting remains blocked, not descoped. A balanced journal export is
+    delivered, but actual posting requires finance/CA approval of the chart of
+    accounts and account-code mapping.
+  decided_at_utc: '2026-12-01'
+  source: finance-data-blocker
 evidence: docs/updates/update-03-finance-flow-visual-qc-erpnext-benchmark.md

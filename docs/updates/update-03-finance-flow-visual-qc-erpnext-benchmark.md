@@ -307,7 +307,7 @@ scope and verification.
 ### 8.4 Remaining blockers
 
 1. **Tryton posting is blocked.** Production Tryton has 0 accounts and 0 accounting moves. The balanced journal CSV is the controlled handoff; actual posting needs an approved chart of accounts and account mapping from finance/CA.
-2. **Seller payout execution is not implemented.** Payouts remain disabled and no payout account exists.
+2. **Seller payout execution is explicitly descoped from this bundle.** Payouts remain disabled and no payout account exists; it needs a separate provider/bank integration and change contract.
 3. **No live non-COD payment sample.** Non-COD capture remains covered by the synthetic unit test.
 4. **Container-level release.** Admin assets, Experience API source and Medusa source were updated in running containers. The committed source is the reproducible path for the next image build.
 
