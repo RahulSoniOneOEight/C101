@@ -319,6 +319,44 @@ scope and verification.
 
 ---
 
+### 8.5 Admin console and accounting QC (2026-12-01)
+
+Read-only production pass on bundle `index-CryL6ifD.js`.
+
+| Area | Result |
+|---|---|
+| Top-level console | Pass: Orders, Products, Inventory, Customers, Promotions, Sellers, Finance, Price lists, Merchandising, Editorial, Settings |
+| Finance routes | Pass: COD collections, Settlements, Commissions, Delivery rates, Fulfillment, Shipments, Returns, Inventory requests, Seller health |
+| COD queue | Pass: 14 collections, ₹1,07,561.74 pending, seller names, order #16, search, policy create form, dues empty state, approvals queue |
+| Settlements | Pass: Journal CSV, **Journal JSON**, GSTR-8 TCS, Close period, four-column KPI grid |
+| Order #16 | Pass: ₹1,771 / ₹99 / ₹1,781.45; COD banner; no capture action |
+| Product | Pass: ₹1,771 B2C, ₹1,682 B2B, B2C fallback label |
+| Navigation | Pass: Orders and Finance children present |
+| Tablet | Pass with note: Orders 744/744; COD table scrolls 845/744 and the action column is reachable, but the scroll affordance is not visually obvious |
+| Console errors | **0** |
+| Tryton accounting | Pass: 2 companies, 31 platform + 76 trading accounts, FY 2026-27 with 12 periods each, 6 journals, 12 taxes, 4 seller parties, **0 moves** |
+
+Test note: the only “failure” in the automated run was an assertion expecting the
+Settings → Commissions page `h1` to read “Commissions”; the page correctly reads
+**“Global Commission.”** This is not a UI defect.
+
+Visual/scope findings:
+
+- **COD at 768px:** the action column requires horizontal scrolling. It works, but
+  a sticky action column or a visible scroll cue would improve operability.
+- **Payouts:** empty state is honest (“No records / No payouts found”) but gives no
+  reason or next step. Payout execution remains descoped.
+- **Global commission:** the 0% warning is visible on COD and Commissions; the rate
+  itself is still a business decision.
+- **Settlements:** empty because all COD collections are pending; the receipt form
+  correctly stays hidden.
+- **Accounting console:** the admin has finance operations but no general-ledger,
+  trial-balance or journal browser; those remain in Tryton. Add read-only links if
+  operators need them.
+
+**Verdict:** admin console and finance operations **pass**. No production write,
+money entry, receipt, approval or accounting move was created during QC.
+
 ## 9. Limitations
 
 - The finance flow has **no collected COD cash in production**, so the statement detail, dues posting, settlement carry-forward and payout screens were not visually verified with real data.
