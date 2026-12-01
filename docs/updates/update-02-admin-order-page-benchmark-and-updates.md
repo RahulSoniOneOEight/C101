@@ -449,6 +449,9 @@ model_not_found: The 'gpt-6.2-sol-healthcare' model is not supported
 when using Codex with a ChatGPT account.
 ```
 
+Rechecked 2026-12-02: the same error is returned; the model is active in the
+catalog but not usable with the current Codex/ChatGPT auth mode.
+
 The independent review was therefore run with **GPT-6.1 Terra** on the supplied
 post-deploy evidence, not a live UI session. Its verdict: **partial pass** - the
 nav labels and grouping improved, but the saved view, Seller health metrics,
