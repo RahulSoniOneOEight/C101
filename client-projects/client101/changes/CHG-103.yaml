@@ -1,5 +1,5 @@
 change_id: CHG-103
-revision: 1
+revision: 2
 status: production-deployed-verified
 request: >-
   Update the seller portal to match the admin finance controls: a COD cash queue,
@@ -19,7 +19,7 @@ implementation_authorized: true
 production_release_authorized: true
 lane: B
 environment: production
-release_under_test: index-ESAWJGIK.js
+release_under_test: index-BZn08ETQ.js
 outcome: >-
   A seller can see COD orders and their cash state, understand why capture is
   blocked without a shipment, review the dues statement with receipts and balance,
@@ -53,17 +53,28 @@ verification:
   staging_dues_receipts: pass-paid-5816-balance-14708
   staging_capture_validation: pass-proof-required
   staging_read_only_after_capture: pass
+  production_seller_qc: pass-30-of-30-read-only
+  production_seller_routes: pass-12-routes
+  production_seller_isolation: pass-3-of-14-cod-collections
   production_cod_queue: pass-3-orders-16898.79
   production_awaiting_shipment: pass-3-orders
+  production_dues_empty_state: pass-zero-statement
+  production_dues_tcs_note: pass-hidden-when-empty
+  production_order_detail_fallback: pass-known-unshipped-404
+  production_console_js_errors: 0
   production_tablet: pass-744-of-744
-  production_console_errors: 0
+  production_mobile: pass-390-no-page-overflow
+  production_finance_snapshot: pass-14-pending-0-approvals-0-receipts-0-closes-0-dues-0-moves
   production_money_writes: none
 production_release:
-  deployed_at_utc: '2026-12-02T21:38:41Z'
-  release: index-ESAWJGIK.js
-  previous_bundle: index-DbCDQWbi.js
-  vendor_rollback_backup: dist.bak-cod-20261201-213841
+  deployed_at_utc: '2026-12-02T07:22:48Z'
+  release: index-BZn08ETQ.js
+  previous_bundle: index-ESAWJGIK.js
+  vendor_rollback_backup: dist.bak-cod-20261202-072248
+  notes:
+  - Rebuilt from the same seller release to hide the TCS explainer when the dues statement has no entries.
   blockers:
   - Seller cash capture requires a booked shipment; production has no shipments, so 3 PowerMax COD orders are waiting for shipment booking.
   - Fulfillment remains simulated by owner decision; admin correction by order group remains available.
+  - Seller order detail shows a handled fallback when no shipment projection exists; the API still returns 404 for that empty state.
 evidence: docs/updates/update-03-finance-flow-visual-qc-erpnext-benchmark.md

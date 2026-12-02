@@ -310,13 +310,15 @@ export default function SellerCodPage() {
                   Paid {money(dues.paid_minor ?? 0)} · Balance {money(dues.balance_minor ?? 0)}
                 </Text>
               </div>
-              <Text size="xsmall" className="text-ui-fg-subtle">
-                {dues.tcs_pending
-                  ? "TCS pending: one or more products have no GST rate."
-                  : dues.tcs_default_rate_applied
-                    ? "TCS used the governed 18% default GST rate."
-                    : "TCS used the product GST rate."}
-              </Text>
+              {entries.length > 0 ? (
+                <Text size="xsmall" className="text-ui-fg-subtle">
+                  {dues.tcs_pending
+                    ? "TCS pending: one or more products have no GST rate."
+                    : dues.tcs_default_rate_applied
+                      ? "TCS used the governed 18% default GST rate."
+                      : "TCS used the product GST rate."}
+                </Text>
+              ) : null}
             </div>
             {(dues.receipts ?? []).length > 0 ? (
               <div className="border-t border-ui-border-base px-6 py-4">

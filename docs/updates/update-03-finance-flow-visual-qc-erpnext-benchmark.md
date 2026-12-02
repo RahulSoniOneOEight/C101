@@ -364,27 +364,53 @@ The seller/vendor portal was updated to match the admin finance controls.
 | Area | Result |
 |---|---|
 | COD & dues route | New seller route at `/seller/cod`; visible in the sidebar |
-| COD queue | Seller-scoped collections with shipment state, expected, collected, proof and age |
+| COD queue | Seller-scoped collections with shipment state, expected, collected, proof and age; production shows only PowerMax's 3 of 14 collections |
 | Missing shipment | Production shows **3 PowerMax COD orders awaiting shipment booking**; capture is disabled until a shipment exists |
 | Dues statement | Commission, GST on commission, TCS, COD fee, adjustments, total, receipts, paid and balance; “not a tax invoice” |
-| Receipts/balance | Staging showed total ₹205.24, paid ₹58.16, balance ₹147.08 |
+| Receipts/balance | Production has no dues entries, receipts or balance; staging showed total ₹205.24, paid ₹58.16, balance ₹147.08 |
 | Cash capture | Full collection requires proof; short/refused require a reason; collected/short/refused are read-only after capture |
 | Copy | “Simulated staging data” removed; product studio shows **Production**; shipments/returns show **Simulated data** |
-| Tablet | Seller COD table 744/744 at 768px; no horizontal overflow for the current rows |
-| Console errors | **0** |
+| Routes | Orders, Products/Catalogue, Inventory, Customers, Promotions, Payouts, Reviews, Settings, COD & dues, Shipments, Returns and Delivery rates all load |
+| Tablet | Seller COD table 744/744 at 768px; no page overflow |
+| Mobile | Seller COD page 390/390 at 390px; table scrolls inside its container, page does not overflow |
+| Console errors | **0 JavaScript errors**; one handled 404 for an order with no shipment projection |
 | Production money writes | None |
+
+#### Production seller QC (2026-12-02, read-only)
+
+Ran against the live vendor bundle `index-BZn08ETQ.js` as **PowerMax Depot**
+(`powermax@mercur.dev`): **30/30 checks passed**.
+
+- Seller isolation: the COD workspace showed 3 collections and ₹16,898.79, not
+  the admin total of 14 collections.
+- All three collections showed **awaiting shipment booking**, `No shipment`, and
+  the capture panel stayed disabled with the explanation “Cash capture is
+  disabled until a shipment is booked.”
+- Dues tab: zero commission, GST, TCS, COD fee, adjustments, total, paid and
+  balance; the empty state and “not a tax invoice” note rendered. The TCS
+  explainer is now hidden when there are no statement entries.
+- Product/Catalogue: “Create a product” and the Product Studio journey rendered;
+  no staging copy. Shipments: “Simulated data” and the empty state rendered.
+- Order detail loaded for order `#16`; its delivery section showed the handled
+  fallback “No Seller-scoped shipment projection is available for this order
+  yet” because no shipment exists. The only HTTP 404 was that projection
+  request; there were no JavaScript page errors.
+- Finance snapshot after QC was unchanged: **14 pending COD collections, 0
+  approvals, 0 dues receipts, 0 period closes, 0 order dues, 0 ledger entries
+  and 0 Tryton moves**.
 
 Production blocker: **no shipments exist**, so seller cash capture cannot start even
 though 14 COD collections are pending. The seller queue now states this explicitly.
 Booking shipments remains part of the deferred fulfillment decision; admin financial
 correction by order group remains available.
 
-Release: `index-ESAWJGIK.js`; vendor rollback
-`dist.bak-cod-20261201-213841`.
+Release: `index-BZn08ETQ.js` (rebuilt to hide the empty-statement TCS note); vendor
+rollback `dist.bak-cod-20261202-072248`. The earlier release was `index-ESAWJGIK.js`.
 
 ## 9. Limitations
 
 - The finance flow has **no collected COD cash in production**, so the statement detail, dues posting, settlement carry-forward and payout screens were not visually verified with real data.
+- The seller order detail requests a delivery/returns projection. For an order with no shipment the experience API returns a handled 404 and the widget shows a fallback; no seller action is blocked, but a future API change should return an empty projection instead.
 - No non-COD payment session exists in production; non-COD capture behavior remains unit-tested only.
 - ERPNext is a benchmark, not the selected ERP. BazarBee's selected ERP is Tryton; recommendations are framed as posting/reconciliation patterns, not a platform switch.
 - Tax and posting recommendations require CA/finance sign-off; this document is not tax advice.
