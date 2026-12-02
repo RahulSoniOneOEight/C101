@@ -70,6 +70,7 @@ production_release:
   deployed_at_utc: '2026-12-02T07:22:48Z'
   release: index-BZn08ETQ.js
   previous_bundle: index-ESAWJGIK.js
+  source_commit: db043d25
   vendor_rollback_backup: dist.bak-cod-20261202-072248
   notes:
   - Rebuilt from the same seller release to hide the TCS explainer when the dues statement has no entries.

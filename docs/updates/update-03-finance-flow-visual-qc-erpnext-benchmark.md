@@ -410,6 +410,7 @@ rollback `dist.bak-cod-20261202-072248`. The earlier release was `index-ESAWJGIK
 ## 9. Limitations
 
 - The finance flow has **no collected COD cash in production**, so the statement detail, dues posting, settlement carry-forward and payout screens were not visually verified with real data.
+- PowerMax has **no products in production**, so the Product Studio entry page and production copy were verified, but no product edit form was available to exercise.
 - The seller order detail requests a delivery/returns projection. For an order with no shipment the experience API returns a handled 404 and the widget shows a fallback; no seller action is blocked, but a future API change should return an empty projection instead.
 - No non-COD payment session exists in production; non-COD capture behavior remains unit-tested only.
 - ERPNext is a benchmark, not the selected ERP. BazarBee's selected ERP is Tryton; recommendations are framed as posting/reconciliation patterns, not a platform switch.
