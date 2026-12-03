@@ -30,6 +30,7 @@ import { OpsSessionStore } from "./auth/ops-session.js";
 import { CloudflareAccessGroupSync } from "./auth/ops-cloudflare-sync.js";
 import { MedusaAdminInvites } from "./auth/medusa-invites.js";
 import { decodeOpsEncryptionKey, OpsStaffStore, type OpsStaff, type OpsStaffRole } from "./auth/ops-staff.js";
+import { needsSecondApproval, superadminChangeError } from "./auth/ops-staff-policy.js";
 import {
   issueFormToken,
   opsEnrollPage,
@@ -711,38 +712,6 @@ function opsActorJsonError(
   return problem(404, "not-found");
 }
 
-function lastActiveSuperadmin(staff: OpsStaff[], email: string): boolean {
-  const active = staff.filter(
-    (person) => person.status === "active" && person.roles.includes("super_admin"),
-  );
-  return active.length <= 1 && active.some((person) => person.email === email);
-}
-
-async function superadminChangeGuard(
-  action: "roles" | "status",
-  actorEmail: string,
-  targetEmail: string,
-  roles?: readonly string[],
-  status?: string,
-): Promise<string | null> {
-  if (!opsContext) return "Ops identity is not configured.";
-  const all = await opsContext.staff.list();
-  if (!all.some((person) => person.email === targetEmail)) {
-    return "Staff user not found.";
-  }
-  const removesSuperadmin =
-    (action === "roles" && !roles?.includes("super_admin")) ||
-    (action === "status" && status === "disabled");
-  if (!removesSuperadmin) return null;
-  if (targetEmail === actorEmail) {
-    return "You cannot disable yourself or remove your own super_admin role.";
-  }
-  if (lastActiveSuperadmin(all, targetEmail)) {
-    return "The last active superadmin cannot be disabled or demoted.";
-  }
-  return null;
-}
-
 async function syncOpsStaff(person: OpsStaff): Promise<string | null> {
   if (!opsContext?.groupSync) return null;
   const result = await opsContext.groupSync.syncUser({
@@ -799,22 +768,6 @@ async function renderStaffPage(
 
 function requestedRoles(payload: Record<string, unknown>): OpsStaffRole[] {
   return Array.isArray(payload.roles) ? (payload.roles.map(String) as OpsStaffRole[]) : [];
-}
-
-/**
- * Superadmin create, role changes, disable/enable and TOTP reset need a different active
- * superadmin. Promoting a non-superadmin to superadmin is also sensitive.
- */
-function needsSecondApproval(
-  action: "create" | "roles" | "status" | "reset_totp",
-  target: OpsStaff | null,
-  roles: readonly string[] = [],
-): boolean {
-  if (action === "create") return roles.includes("super_admin");
-  if (!target) return false;
-  if (target.roles.includes("super_admin")) return true;
-  if (action === "roles") return roles.includes("super_admin");
-  return false;
 }
 
 /**
@@ -3964,15 +3917,22 @@ async function handle(req: Request, url: URL, cid: string): Promise<Response> {
           });
           return back("message", `Second approval required: request ${request.id} is pending.`);
         }
-        const guard = await superadminChangeGuard("roles", auth.actor.email, email, roles);
-        if (guard) return back("error", guard);
-        const updated = await opsContext.staff.setRoles(
+        const result = await opsContext.staff.setRoles(
           email,
           nextRoles,
           auth.actor.email,
           reason,
+          (staffSnapshot) =>
+            superadminChangeError({
+              action: "roles",
+              actorEmail: auth.actor.email,
+              targetEmail: email,
+              roles: nextRoles,
+              staff: staffSnapshot,
+            }),
         );
-        if (!updated) return back("error", "Staff user not found.");
+        if (!result.ok) return back("error", result.message);
+        const updated = result.staff;
         const warning = await syncOpsStaff(updated);
         if (warning) return back("error", warning);
         return back("message", `Roles updated for ${updated.email} and synced.`);
@@ -3993,21 +3953,22 @@ async function handle(req: Request, url: URL, cid: string): Promise<Response> {
           });
           return back("message", `Second approval required: request ${request.id} is pending.`);
         }
-        const guard = await superadminChangeGuard(
-          "status",
-          auth.actor.email,
-          email,
-          undefined,
-          nextStatus,
-        );
-        if (guard) return back("error", guard);
-        const updated = await opsContext.staff.setStatus(
+        const result = await opsContext.staff.setStatus(
           email,
           nextStatus,
           auth.actor.email,
           reason,
+          (staffSnapshot) =>
+            superadminChangeError({
+              action: "status",
+              actorEmail: auth.actor.email,
+              targetEmail: email,
+              status: nextStatus,
+              staff: staffSnapshot,
+            }),
         );
-        if (!updated) return back("error", "Staff user not found.");
+        if (!result.ok) return back("error", result.message);
+        const updated = result.staff;
         const warning = await syncOpsStaff(updated);
         if (warning) return back("error", warning);
         return back("message", `${updated.email} is now ${updated.status} and synced.`);
@@ -4114,26 +4075,25 @@ async function handle(req: Request, url: URL, cid: string): Promise<Response> {
       }
       if (request.action === "roles") {
         const roles = requestedRoles(request.payload);
-        const guard = await superadminChangeGuard(
-          "roles",
-          auth.actor.email,
-          request.targetEmail,
-          roles,
-        );
-        if (guard) {
-          await opsContext.staff.markRequestFailed(request.id, guard);
-          return back("error", guard);
-        }
-        const updated = await opsContext.staff.setRoles(
+        const result = await opsContext.staff.setRoles(
           request.targetEmail,
           roles,
           auth.actor.email,
           baseReason,
+          (staffSnapshot) =>
+            superadminChangeError({
+              action: "roles",
+              actorEmail: auth.actor.email,
+              targetEmail: request.targetEmail,
+              roles,
+              staff: staffSnapshot,
+            }),
         );
-        if (!updated) {
-          await opsContext.staff.markRequestFailed(request.id, "Staff user not found.");
-          return back("error", "Staff user not found.");
+        if (!result.ok) {
+          await opsContext.staff.markRequestFailed(request.id, result.message);
+          return back("error", result.message);
         }
+        const updated = result.staff;
         const warning = await syncOpsStaff(updated);
         if (warning) return back("error", warning);
         return back("message", `Approved: roles updated for ${updated.email}.`);
@@ -4149,27 +4109,25 @@ async function handle(req: Request, url: URL, cid: string): Promise<Response> {
           await opsContext.staff.markRequestFailed(request.id, "Invalid status in request.");
           return back("error", "Invalid status in request.");
         }
-        const guard = await superadminChangeGuard(
-          "status",
-          auth.actor.email,
-          request.targetEmail,
-          undefined,
-          nextStatus,
-        );
-        if (guard) {
-          await opsContext.staff.markRequestFailed(request.id, guard);
-          return back("error", guard);
-        }
-        const updated = await opsContext.staff.setStatus(
+        const result = await opsContext.staff.setStatus(
           request.targetEmail,
           nextStatus,
           auth.actor.email,
           baseReason,
+          (staffSnapshot) =>
+            superadminChangeError({
+              action: "status",
+              actorEmail: auth.actor.email,
+              targetEmail: request.targetEmail,
+              status: nextStatus,
+              staff: staffSnapshot,
+            }),
         );
-        if (!updated) {
-          await opsContext.staff.markRequestFailed(request.id, "Staff user not found.");
-          return back("error", "Staff user not found.");
+        if (!result.ok) {
+          await opsContext.staff.markRequestFailed(request.id, result.message);
+          return back("error", result.message);
         }
+        const updated = result.staff;
         const warning = await syncOpsStaff(updated);
         if (warning) return back("error", warning);
         return back("message", `Approved: ${updated.email} is now ${updated.status}.`);
@@ -4299,16 +4257,27 @@ async function handle(req: Request, url: URL, cid: string): Promise<Response> {
       });
       return json({ request }, 202);
     }
-    const guard = await superadminChangeGuard("roles", auth.actor.email, email, roles);
-    if (guard) return problem(409, "superadmin-guard", guard);
     try {
-      const updated = await opsContext.staff.setRoles(
+      const result = await opsContext.staff.setRoles(
         email,
         roles as OpsStaffRole[],
         auth.actor.email,
         reason,
+        (staffSnapshot) =>
+          superadminChangeError({
+            action: "roles",
+            actorEmail: auth.actor.email,
+            targetEmail: email,
+            roles,
+            staff: staffSnapshot,
+          }),
       );
-      if (!updated) return problem(404, "not-found");
+      if (!result.ok) {
+        return result.reason === "not-found"
+          ? problem(404, "not-found")
+          : problem(409, "superadmin-guard", result.message);
+      }
+      const updated = result.staff;
       const warning = await syncOpsStaff(updated);
       return json({ staff: updated, sync_warning: warning });
     } catch (error) {
@@ -4345,10 +4314,26 @@ async function handle(req: Request, url: URL, cid: string): Promise<Response> {
       });
       return json({ request }, 202);
     }
-    const guard = await superadminChangeGuard("status", auth.actor.email, email, undefined, status);
-    if (guard) return problem(409, "superadmin-guard", guard);
-    const updated = await opsContext.staff.setStatus(email, status, auth.actor.email, reason);
-    if (!updated) return problem(404, "not-found");
+    const result = await opsContext.staff.setStatus(
+      email,
+      status,
+      auth.actor.email,
+      reason,
+      (staffSnapshot) =>
+        superadminChangeError({
+          action: "status",
+          actorEmail: auth.actor.email,
+          targetEmail: email,
+          status,
+          staff: staffSnapshot,
+        }),
+    );
+    if (!result.ok) {
+      return result.reason === "not-found"
+        ? problem(404, "not-found")
+        : problem(409, "superadmin-guard", result.message);
+    }
+    const updated = result.staff;
     const warning = await syncOpsStaff(updated);
     return json({ staff: updated, sync_warning: warning });
   }

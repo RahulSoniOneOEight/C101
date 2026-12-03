@@ -61,11 +61,12 @@ try {
   console.log("PASS invite adds the email to the real Staff group");
 
   const moved = await store.setRoles(email, ["finance_operator"], actor, "live sync role move");
-  assert.ok(moved);
+  assert.ok(moved.ok, moved.ok ? "" : moved.message);
+  const movedStaff = moved.staff;
   const movedSync = await sync.syncUser({
-    email: moved.email,
-    roles: moved.roles,
-    status: moved.status,
+    email: movedStaff.email,
+    roles: movedStaff.roles,
+    status: movedStaff.status,
   });
   assert.equal(movedSync.ok, true, movedSync.errors.join("; "));
   assert.equal(await groupHas(config.cloudflareAccessErpGroupId as string, email), true);
@@ -73,11 +74,12 @@ try {
   console.log("PASS role change moves the email from Staff to ERP");
 
   const disabled = await store.setStatus(email, "disabled", actor, "live sync disable");
-  assert.ok(disabled);
+  assert.ok(disabled.ok, disabled.ok ? "" : disabled.message);
+  const disabledStaff = disabled.staff;
   const removed = await sync.syncUser({
-    email: disabled.email,
-    roles: disabled.roles,
-    status: disabled.status,
+    email: disabledStaff.email,
+    roles: disabledStaff.roles,
+    status: disabledStaff.status,
   });
   assert.equal(removed.ok, true, removed.errors.join("; "));
   assert.equal(await groupHas(config.cloudflareAccessErpGroupId as string, email), false);

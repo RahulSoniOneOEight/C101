@@ -161,11 +161,13 @@ try {
     actor,
     "role change test",
   );
-  assert.deepEqual(rerolled?.roles, ["marketplace_operator", "support_operator"]);
+  assert.ok(rerolled.ok);
+  assert.deepEqual(rerolled.ok && rerolled.staff.roles, ["marketplace_operator", "support_operator"]);
 
   const disabled = await store.setStatus(email, "disabled", actor, "disable test");
-  assert.equal(disabled?.status, "disabled");
-  assert.ok(disabled?.disabledAt);
+  assert.ok(disabled.ok);
+  assert.equal(disabled.ok && disabled.staff.status, "disabled");
+  assert.ok(disabled.ok && disabled.staff.disabledAt);
 
   const audit = await store.auditTrail(email);
   assert.ok(audit.length >= 6, `expected audit rows, got ${audit.length}`);

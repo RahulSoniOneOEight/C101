@@ -85,6 +85,20 @@ export interface OpsStaff {
   disabledBy: string | null;
 }
 
+/**
+ * Result of a guarded directory mutation. `refused` carries the policy message to show the actor;
+ * `not-found` means the target disappeared before the transaction locked the directory.
+ */
+export type OpsStaffMutation =
+  | { ok: true; staff: OpsStaff; before: OpsStaff }
+  | { ok: false; reason: "not-found" | "refused"; message: string };
+
+/**
+ * Evaluated against the locked directory snapshot, immediately before the write. Returns a refusal
+ * message to abort the mutation, or null to proceed.
+ */
+export type OpsStaffMutationGuard = (staff: readonly OpsStaff[]) => string | null;
+
 interface OpsStaffRow {
   id: string;
   email: string;
@@ -342,30 +356,72 @@ export class OpsStaffStore {
     return (result.rows as OpsStaffRow[]).map(toStaff);
   }
 
+  /**
+   * Runs one directory mutation inside a transaction that locks the directory, so concurrent
+   * changes cannot both observe a state that is safe on its own but unsafe together (for example
+   * two superadmins demoting each other at the same time).
+   *
+   * The guard is evaluated on the locked snapshot, immediately before the write.
+   */
+  private async mutate(
+    email: string,
+    guard: OpsStaffMutationGuard | undefined,
+    write: (client: pg.PoolClient, target: OpsStaff) => Promise<OpsStaff>,
+  ): Promise<OpsStaffMutation> {
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      const locked = await client.query("SELECT * FROM ops_staff ORDER BY created_at ASC FOR UPDATE");
+      const people = (locked.rows as OpsStaffRow[]).map(toStaff);
+      const target = people.find(
+        (person) => person.email.toLowerCase() === email.trim().toLowerCase(),
+      );
+      if (!target) {
+        await client.query("COMMIT");
+        return { ok: false, reason: "not-found", message: "Staff user not found." };
+      }
+      const refusal = guard ? guard(people) : null;
+      if (refusal) {
+        await client.query("ROLLBACK");
+        return { ok: false, reason: "refused", message: refusal };
+      }
+      const staff = await write(client, target);
+      await client.query("COMMIT");
+      return { ok: true, staff, before: target };
+    } catch (error) {
+      await client.query("ROLLBACK").catch(() => undefined);
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
   async setRoles(
     email: string,
     roles: readonly OpsStaffRole[],
     actorEmail: string,
     reason: string,
-  ): Promise<OpsStaff | null> {
+    guard?: OpsStaffMutationGuard,
+  ): Promise<OpsStaffMutation> {
     await this.ready;
-    const existing = await this.get(email);
-    if (!existing) return null;
     const next = normalizeRoles(roles);
-    const result = await this.pool.query(
-      "UPDATE ops_staff SET roles = $2 WHERE id = $1 RETURNING *",
-      [existing.id, next],
-    );
-    const staff = toStaff(result.rows[0] as OpsStaffRow);
+    const outcome = await this.mutate(email, guard, async (client, target) => {
+      const result = await client.query(
+        "UPDATE ops_staff SET roles = $2 WHERE id = $1 RETURNING *",
+        [target.id, next],
+      );
+      return toStaff(result.rows[0] as OpsStaffRow);
+    });
+    if (!outcome.ok) return outcome;
     await this.audit(
-      staff.id,
+      outcome.staff.id,
       actorEmail.trim().toLowerCase(),
       "staff.roles_changed",
       reason.trim() || null,
-      { roles: existing.roles },
-      { roles: staff.roles },
+      { roles: outcome.before.roles },
+      { roles: outcome.staff.roles },
     );
-    return staff;
+    return outcome;
   }
 
   async setStatus(
@@ -373,32 +429,34 @@ export class OpsStaffStore {
     status: OpsStaffStatus,
     actorEmail: string,
     reason: string,
-  ): Promise<OpsStaff | null> {
+    guard?: OpsStaffMutationGuard,
+  ): Promise<OpsStaffMutation> {
     await this.ready;
     if (!statusSet.has(status)) throw new Error(`Unknown staff status: ${status}`);
-    const existing = await this.get(email);
-    if (!existing) return null;
-    const result = await this.pool.query(
-      `UPDATE ops_staff
-          SET status = $2,
-              disabled_at = CASE WHEN $2 = 'disabled' THEN now() ELSE NULL END,
-              disabled_by = CASE WHEN $2 = 'disabled' THEN $3 ELSE NULL END,
-              failed_attempts = CASE WHEN $2 = 'disabled' THEN 0 ELSE failed_attempts END,
-              locked_until = CASE WHEN $2 = 'disabled' THEN NULL ELSE locked_until END
-        WHERE id = $1
-        RETURNING *`,
-      [existing.id, status, actorEmail.trim().toLowerCase()],
-    );
-    const staff = toStaff(result.rows[0] as OpsStaffRow);
+    const outcome = await this.mutate(email, guard, async (client, target) => {
+      const result = await client.query(
+        `UPDATE ops_staff
+            SET status = $2,
+                disabled_at = CASE WHEN $2 = 'disabled' THEN now() ELSE NULL END,
+                disabled_by = CASE WHEN $2 = 'disabled' THEN $3 ELSE NULL END,
+                failed_attempts = CASE WHEN $2 = 'disabled' THEN 0 ELSE failed_attempts END,
+                locked_until = CASE WHEN $2 = 'disabled' THEN NULL ELSE locked_until END
+          WHERE id = $1
+          RETURNING *`,
+        [target.id, status, actorEmail.trim().toLowerCase()],
+      );
+      return toStaff(result.rows[0] as OpsStaffRow);
+    });
+    if (!outcome.ok) return outcome;
     await this.audit(
-      staff.id,
+      outcome.staff.id,
       actorEmail.trim().toLowerCase(),
       status === "disabled" ? "staff.disabled" : "staff.status_changed",
       reason.trim() || null,
-      { status: existing.status },
-      { status: staff.status },
+      { status: outcome.before.status },
+      { status: outcome.staff.status },
     );
-    return staff;
+    return outcome;
   }
 
   async beginEnrollment(email: string, secret: string): Promise<boolean> {
