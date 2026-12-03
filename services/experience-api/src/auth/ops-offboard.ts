@@ -1,0 +1,213 @@
+import { RedisClient } from "bun";
+import pg from "pg";
+import type { OpsStaffStore } from "./ops-staff.js";
+import type { CloudflareAccessGroupSync } from "./ops-cloudflare-sync.js";
+import type { MedusaAdminInvites } from "./medusa-invites.js";
+
+/**
+ * Removing a person's access, as one action.
+ *
+ * Disabling the directory row is the control that closes the door — the gate re-reads the row on
+ * every request — but it leaves four other things that also grant access: a Mercur password, a
+ * pending set-password link, the enrolled authenticator, and any live session. Doing those by hand
+ * is how ex-staff keep working logins.
+ *
+ * Steps run in this order on purpose: close the door first, then destroy what could re-open it.
+ * Every step is reported individually, so a partial run is visible rather than reported as done.
+ */
+
+export interface OffboardStep {
+  label: string;
+  ok: boolean;
+  detail: string;
+}
+
+export interface OpsOffboardOptions {
+  staff: Pick<OpsStaffStore, "setStatus" | "resetEnrollment" | "get">;
+  groupSync: CloudflareAccessGroupSync | null;
+  invites: MedusaAdminInvites | null;
+  commerceDatabaseUrl: string;
+  redisUrl: string;
+  log?: (event: Record<string, unknown>) => void;
+}
+
+const OPS_SESSION_PREFIX = "bazarbee:ops-realm:session:";
+const MEDUSA_SESSION_PREFIX = "sess:";
+
+export class OpsOffboard {
+  private readonly pool: pg.Pool;
+  private readonly redis: RedisClient;
+  private readonly ready: Promise<void>;
+  private readonly log: (event: Record<string, unknown>) => void;
+
+  constructor(private readonly options: OpsOffboardOptions) {
+    this.pool = new pg.Pool({ connectionString: options.commerceDatabaseUrl, max: 2 });
+    this.redis = new RedisClient(options.redisUrl, {
+      connectionTimeout: 5000,
+      maxRetries: 3,
+      enableOfflineQueue: false,
+    });
+    this.ready = this.redis.connect();
+    this.log = options.log ?? ((event) => console.info(JSON.stringify(event)));
+  }
+
+  private async revokeInvites(email: string): Promise<OffboardStep> {
+    if (!this.options.invites) {
+      return { label: "pending invites", ok: false, detail: "invite automation is not configured" };
+    }
+    const result = await this.pool.query(
+      "SELECT id FROM invite WHERE lower(email) = lower($1) AND accepted = false AND deleted_at IS NULL",
+      [email],
+    );
+    const ids = result.rows.map((row) => (row as { id: string }).id);
+    const failures: string[] = [];
+    for (const id of ids) {
+      try {
+        await this.options.invites.revokeInvite(id);
+      } catch (error) {
+        failures.push((error as Error).message);
+      }
+    }
+    const remaining = await this.pool.query(
+      "SELECT count(*)::int AS n FROM invite WHERE lower(email) = lower($1) AND accepted = false AND deleted_at IS NULL",
+      [email],
+    );
+    const left = (remaining.rows[0] as { n: number }).n;
+    return {
+      label: "pending invites",
+      ok: left === 0,
+      detail: left === 0 ? `revoked ${ids.length}` : `${left} still pending: ${failures.join("; ")}`,
+    };
+  }
+
+  /**
+   * Soft-deletes the Mercur account: the row and its identities get `deleted_at`, so they stop
+   * authenticating while orders and audit entries they created keep a valid author reference.
+   */
+  private async softDeleteUser(email: string): Promise<{ step: OffboardStep; userId: string | null }> {
+    const found = await this.pool.query(
+      'SELECT id FROM "user" WHERE lower(email) = lower($1) AND deleted_at IS NULL',
+      [email],
+    );
+    const userId = (found.rows[0] as { id: string } | undefined)?.id ?? null;
+    if (!userId) {
+      return { step: { label: "mercur account", ok: true, detail: "no active account" }, userId: null };
+    }
+    const identities = await this.pool.query(
+      "SELECT auth_identity_id FROM provider_identity WHERE lower(entity_id) = lower($1) AND deleted_at IS NULL",
+      [email],
+    );
+    const authIds = identities.rows.map((row) => (row as { auth_identity_id: string }).auth_identity_id);
+
+    await this.pool.query('UPDATE "user" SET deleted_at = now() WHERE id = $1', [userId]);
+    await this.pool.query(
+      "UPDATE provider_identity SET deleted_at = now() WHERE lower(entity_id) = lower($1) AND deleted_at IS NULL",
+      [email],
+    );
+    if (authIds.length > 0) {
+      await this.pool.query("UPDATE auth_identity SET deleted_at = now() WHERE id = ANY($1::text[])", [
+        authIds,
+      ]);
+    }
+    return {
+      step: {
+        label: "mercur account",
+        ok: true,
+        detail: `soft-deleted (${authIds.length} identity)`,
+      },
+      userId,
+    };
+  }
+
+  private async purgeSessions(email: string, userId: string | null): Promise<OffboardStep> {
+    await this.ready;
+    let removed = 0;
+    const opsKeys = await this.redis.keys(`${OPS_SESSION_PREFIX}*`);
+    for (const key of opsKeys) {
+      const raw = await this.redis.get(key);
+      if (!raw) continue;
+      try {
+        const parsed = JSON.parse(raw) as { email?: string };
+        if ((parsed.email ?? "").toLowerCase() === email) {
+          await this.redis.del(key);
+          removed += 1;
+        }
+      } catch {
+        // A malformed session is not this person's; leave it for the session store to expire.
+      }
+    }
+    if (userId) {
+      const medusaKeys = await this.redis.keys(`${MEDUSA_SESSION_PREFIX}*`);
+      for (const key of medusaKeys) {
+        const raw = await this.redis.get(key);
+        if (!raw) continue;
+        try {
+          const parsed = JSON.parse(raw) as { auth_context?: { actor_id?: string } };
+          if (parsed.auth_context?.actor_id === userId) {
+            await this.redis.del(key);
+            removed += 1;
+          }
+        } catch {
+          // ignore non-session values under the prefix
+        }
+      }
+    }
+    return { label: "live sessions", ok: true, detail: `removed ${removed}` };
+  }
+
+  /** Runs the full removal and returns one line per step, for display and for the audit record. */
+  async run(email: string, actorEmail: string, reason: string): Promise<OffboardStep[]> {
+    const target = email.trim().toLowerCase();
+    const steps: OffboardStep[] = [];
+
+    const disabled = await this.options.staff.setStatus(target, "disabled", actorEmail, reason);
+    steps.push({
+      label: "directory",
+      ok: disabled.ok,
+      detail: disabled.ok ? "disabled" : disabled.message,
+    });
+    if (!disabled.ok) return steps;
+
+    if (this.options.groupSync) {
+      const synced = await this.options.groupSync.syncUser({
+        email: target,
+        roles: [],
+        status: "disabled",
+      });
+      steps.push({
+        label: "cloudflare groups",
+        ok: synced.ok,
+        detail: synced.ok ? `removed from ${synced.changed.length} group(s)` : synced.errors.join("; "),
+      });
+    } else {
+      steps.push({ label: "cloudflare groups", ok: false, detail: "group sync is not configured" });
+    }
+
+    steps.push(await this.revokeInvites(target));
+
+    let userId: string | null = null;
+    try {
+      const deleted = await this.softDeleteUser(target);
+      steps.push(deleted.step);
+      userId = deleted.userId;
+    } catch (error) {
+      steps.push({ label: "mercur account", ok: false, detail: (error as Error).message });
+    }
+
+    const reset = await this.options.staff.resetEnrollment(target, actorEmail, reason);
+    steps.push({
+      label: "authenticator",
+      ok: Boolean(reset) && !reset?.totpEnrolled,
+      detail: reset ? "secret and recovery codes cleared" : "could not clear enrolment",
+    });
+
+    try {
+      steps.push(await this.purgeSessions(target, userId));
+    } catch (error) {
+      steps.push({ label: "live sessions", ok: false, detail: (error as Error).message });
+    }
+
+    this.log({ event: "ops.offboard", email: target, actor: actorEmail, ok: steps.every((s) => s.ok) });
+    return steps;
+  }
+}

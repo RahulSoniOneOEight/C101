@@ -30,6 +30,7 @@ import { OpsSessionStore } from "./auth/ops-session.js";
 import { CloudflareAccessGroupSync } from "./auth/ops-cloudflare-sync.js";
 import { MedusaAdminInvites } from "./auth/medusa-invites.js";
 import { MedusaSso } from "./auth/medusa-sso.js";
+import { OpsOffboard } from "./auth/ops-offboard.js";
 import { decodeOpsEncryptionKey, OpsStaffStore, type OpsStaff, type OpsStaffRole } from "./auth/ops-staff.js";
 import { needsSecondApproval, superadminChangeError } from "./auth/ops-staff-policy.js";
 import {
@@ -239,7 +240,16 @@ const opsContext = (() => {
         })
       : null;
   if (medusaSso) console.info("[ops-sso] passwordless console entry enabled");
-  return { staff, sessions, verifier, gate, formKey, groupSync, medusaInvites, medusaSso };
+  const offboard = config.commerceDatabaseUrl
+    ? new OpsOffboard({
+        staff,
+        groupSync,
+        invites: medusaInvites,
+        commerceDatabaseUrl: config.commerceDatabaseUrl,
+        redisUrl: config.redisUrl,
+      })
+    : null;
+  return { staff, sessions, verifier, gate, formKey, groupSync, medusaInvites, medusaSso, offboard };
 })();
 
 if (opsContext?.groupSync) {
@@ -792,6 +802,7 @@ async function renderStaffPage(
     inviteUrl?: string;
     inviteEmail?: string;
     inviteWarning?: string;
+    report?: { label: string; ok: boolean; detail: string }[];
   } = {},
 ): Promise<Response> {
   if (!opsContext) return opsActorHtmlError("not-configured");
@@ -3925,6 +3936,7 @@ async function handle(req: Request, url: URL, cid: string): Promise<Response> {
     let name = "";
     let status = "";
     let csrfToken = "";
+    let confirmEmail = "";
     let roles: string[] = [];
     try {
       const form = await req.formData();
@@ -3934,6 +3946,7 @@ async function handle(req: Request, url: URL, cid: string): Promise<Response> {
       name = String(form.get("name") ?? "").trim();
       status = String(form.get("status") ?? "");
       csrfToken = String(form.get("csrf") ?? "");
+      confirmEmail = String(form.get("confirm") ?? "").trim().toLowerCase();
       roles = form.getAll("roles").map(String);
     } catch {
       return problem(400, "invalid-request-body", "Expected a form body.");
@@ -4000,6 +4013,24 @@ async function handle(req: Request, url: URL, cid: string): Promise<Response> {
           message: `Invited ${created.email} and synced the Access group.`,
           inviteWarning:
             "Mercur invite automation is not configured; create the user in Mercur manually.",
+        });
+      }
+      if (action === "offboard") {
+        if (!opsContext?.offboard) {
+          return back("error", "Access removal is not configured in this environment.");
+        }
+        if (confirmEmail !== email) {
+          return back("error", "Type the person's email address to confirm the removal.");
+        }
+        const target = await opsContext.staff.get(email);
+        if (!target) return back("error", "Staff user not found.");
+        const report = await opsContext.offboard.run(email, auth.actor.email, reason);
+        const complete = report.every((step) => step.ok);
+        return renderStaffPage(auth.actor, {
+          message: complete
+            ? `Access removed for ${email}.`
+            : `Access removal for ${email} did not complete every step.`,
+          report,
         });
       }
       if (action === "roles") {

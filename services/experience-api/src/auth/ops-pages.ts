@@ -279,6 +279,14 @@ function staffRow(person: OpsStaff, csrf: string): string {
           <input type="text" name="reason" placeholder="Reason (required)" required />
           <button type="submit">Reset TOTP</button>
         </form>
+        <form method="post" action="/ops/staff">
+          <input type="hidden" name="action" value="offboard" />
+          <input type="hidden" name="email" value="${escapeHtml(person.email)}" />
+          <input type="hidden" name="csrf" value="${escapeHtml(csrf)}" />
+          <input type="text" name="confirm" placeholder="Type the email to confirm" required />
+          <input type="text" name="reason" placeholder="Reason (required)" required />
+          <button type="submit">Remove access</button>
+        </form>
         <p style="margin:.4rem 0 0"><a href="/ops/staff/audit?email=${encodeURIComponent(person.email)}">Audit trail</a></p>
       </details>
     </td>
@@ -331,6 +339,7 @@ export function opsStaffPage(options: {
   inviteUrl?: string;
   inviteEmail?: string;
   inviteWarning?: string;
+  report?: { label: string; ok: boolean; detail: string }[];
 }): string {
   const rows = options.staff.map((person) => staffRow(person, options.csrf)).join("");
   const approvals = options.requests
@@ -343,6 +352,28 @@ export function opsStaffPage(options: {
         reach the operator surfaces after TOTP enrolment.</p>
      ${options.message ? `<div class="banner ok">${escapeHtml(options.message)}</div>` : ""}
      ${options.error ? `<div class="banner err">${escapeHtml(options.error)}</div>` : ""}
+     ${
+       options.report && options.report.length > 0
+         ? `<div class="banner ${options.report.every((step) => step.ok) ? "ok" : "err"}">
+              <strong>Access removal</strong>
+              <ul style="margin:.4rem 0 0;padding-left:1.1rem">
+                ${options.report
+                  .map(
+                    (step) =>
+                      `<li>${escapeHtml(step.label)}: ${escapeHtml(step.detail)} ${
+                        step.ok ? "&#10003;" : "&#10007;"
+                      }</li>`,
+                  )
+                  .join("")}
+              </ul>
+              ${
+                options.report.every((step) => step.ok)
+                  ? ""
+                  : "<p>Some steps did not complete. Re-run the removal for this person.</p>"
+              }
+            </div>`
+         : ""
+     }
      ${
        options.inviteWarning
          ? `<div class="banner err">${escapeHtml(options.inviteWarning)}</div>`
