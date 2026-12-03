@@ -87,6 +87,7 @@ import {
 import { PilotAuthStore } from "./auth/dummy-otp.js";
 import { EmailAuthStore } from "./auth/email-auth.js";
 import { ResendEmailSender, type EmailMessage } from "./email/sender.js";
+import { buildOpsInviteEmail } from "./email/ops-invite.js";
 import {
   hasAnyRole,
   loadPilotAuthorizations,
@@ -752,14 +753,6 @@ async function createMercurInvite(email: string): Promise<MercurInviteResult> {
   }
 }
 
-function escapeForEmail(value: string): string {
-  return value
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
-}
-
 /**
  * Emails the set-password link to an invited operator.
  *
@@ -776,42 +769,14 @@ async function sendStaffInviteEmail(input: {
   if (!emailSender) {
     return "Email delivery is not configured, so the invite link was not sent. Copy it below.";
   }
-  const name = (input.name ?? "").trim();
-  const greeting = name ? `Hello ${name},` : "Hello,";
-  const portal = `${config.publicOpsBaseUrl}/dashboard/`;
-  const steps = [
-    `1. Open ${portal} and sign in with this email address. Cloudflare emails you a 6-digit code.`,
-    "2. Set up an authenticator app when asked - scan the QR code and enter the 6-digit code.",
-    "3. Keep the recovery codes shown at the end. They are the only way back in if you lose the phone.",
-    `4. Set your console password here: ${input.inviteUrl}`,
-  ];
-  const text = [
-    greeting,
-    "",
-    "You have been given access to the BazarBee admin console.",
-    "",
-    ...steps,
-    "",
-    `The password link expires in about a day. If it has expired, ask a superadmin for a new one.`,
-  ].join("\n");
-  const html = [
-    `<p>${escapeForEmail(greeting)}</p>`,
-    "<p>You have been given access to the BazarBee admin console.</p>",
-    "<ol>",
-    `<li>Open <a href="${escapeForEmail(portal)}">${escapeForEmail(portal)}</a> and sign in with this email address. Cloudflare emails you a 6-digit code.</li>`,
-    "<li>Set up an authenticator app when asked &mdash; scan the QR code and enter the 6-digit code.</li>",
-    "<li>Keep the recovery codes shown at the end. They are the only way back in if you lose the phone.</li>",
-    `<li><a href="${escapeForEmail(input.inviteUrl)}">Set your console password</a></li>`,
-    "</ol>",
-    "<p>The password link expires in about a day. If it has expired, ask a superadmin for a new one.</p>",
-  ].join("");
+  const message = buildOpsInviteEmail({
+    email: input.email,
+    name: input.name,
+    inviteUrl: input.inviteUrl,
+    portalUrl: `${config.publicOpsBaseUrl}/dashboard/`,
+  });
   try {
-    await emailSender.send({
-      to: input.email,
-      subject: "Your BazarBee admin access",
-      text,
-      html,
-    });
+    await emailSender.send({ to: input.email, ...message });
     return null;
   } catch (error) {
     console.error("[ops-invite] invite email failed:", input.email, (error as Error).message);
