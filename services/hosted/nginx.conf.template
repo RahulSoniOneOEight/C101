@@ -198,6 +198,14 @@ http {
       proxy_pass http://experience_api;
     }
 
+    # Operator host root: send staff to the admin console instead of a bare 404. The seller
+    # portal lives at /seller/ and is linked from the console.
+    location = / {
+      if ($host = $PUBLIC_OPS_HOSTNAME) { return 302 /dashboard/; }
+      if ($host != $PUBLIC_APP_HOSTNAME) { return 404; }
+      proxy_pass http://web_app;
+    }
+
     # Web storefront. Reachable ONLY on the app hostname. The customer (API) and operator hosts
     # keep 404 at / so neither can accidentally serve or cache the storefront.
     location / {
