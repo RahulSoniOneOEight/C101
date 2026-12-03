@@ -98,6 +98,7 @@ http {
       # redirect to an HTML page.
       set $bz_console_entry 0;
       if ($uri ~ ^/dashboard(/|$)) { set $bz_console_entry 1; }
+      if ($http_accept !~* text/html) { set $bz_console_entry 0; }
       if ($cookie_connect_sid != "") { set $bz_console_entry 0; }
       if ($bz_console_entry = 1) { return 302 /ops/sso?next=$request_uri; }
 
