@@ -54,6 +54,13 @@ export interface Config {
   trytonUsername: string;
   trytonPassword: string;
   experienceDatabaseUrl: string;
+  /**
+   * Commerce database (`buildkart`) that holds Medusa's admin users. Only needed for passwordless
+   * console entry; absent means the console keeps its password form.
+   */
+  commerceDatabaseUrl?: string;
+  /** Medusa's COOKIE_SECRET, used to sign the `connect.sid` cookie for console entry. */
+  medusaCookieSecret?: string;
   redisUrl: string;
   natsUrl: string;
   natsUser?: string;
@@ -399,6 +406,8 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     experienceDatabaseUrl:
       env.EXPERIENCE_DATABASE_URL ??
       "postgres://buildkart:buildkart@localhost:5433/buildkart_experience",
+    commerceDatabaseUrl: env.COMMERCE_DATABASE_URL?.trim() || undefined,
+    medusaCookieSecret: env.MEDUSA_COOKIE_SECRET?.trim() || undefined,
     redisUrl: env.REDIS_URL ?? "redis://localhost:6379",
     natsUrl: nats.url,
     natsUser: nats.user,

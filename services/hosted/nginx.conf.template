@@ -92,6 +92,15 @@ http {
     # Admin console and Medusa admin API: require the BazarBee TOTP session.
     location ~ ^/(dashboard|admin)(/|$) {
       if ($host != $PUBLIC_OPS_HOSTNAME) { return 404; }
+
+      # Passwordless console entry. With an operator session but no Mercur session yet, mint one at
+      # /ops/sso and come back. Asset and API paths are left alone so an in-app XHR never gets a
+      # redirect to an HTML page.
+      set $bz_console_entry 0;
+      if ($uri ~ ^/dashboard(/|$)) { set $bz_console_entry 1; }
+      if ($cookie_connect_sid != "") { set $bz_console_entry 0; }
+      if ($bz_console_entry = 1) { return 302 /ops/sso?next=$request_uri; }
+
       auth_request /__ops_gate;
       error_page 401 = @ops_login_redirect;
       error_page 403 423 = @ops_denied;

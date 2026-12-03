@@ -29,6 +29,7 @@ import { OpsGate, OPS_SESSION_COOKIE, readCookie } from "./auth/ops-gate.js";
 import { OpsSessionStore } from "./auth/ops-session.js";
 import { CloudflareAccessGroupSync } from "./auth/ops-cloudflare-sync.js";
 import { MedusaAdminInvites } from "./auth/medusa-invites.js";
+import { MedusaSso } from "./auth/medusa-sso.js";
 import { decodeOpsEncryptionKey, OpsStaffStore, type OpsStaff, type OpsStaffRole } from "./auth/ops-staff.js";
 import { needsSecondApproval, superadminChangeError } from "./auth/ops-staff-policy.js";
 import {
@@ -228,7 +229,16 @@ const opsContext = (() => {
       })
     : null;
   if (medusaInvites) console.info("[ops-invite] Mercur invite automation enabled");
-  return { staff, sessions, verifier, gate, formKey, groupSync, medusaInvites };
+  const medusaSso =
+    config.commerceDatabaseUrl && config.medusaCookieSecret
+      ? new MedusaSso({
+          commerceDatabaseUrl: config.commerceDatabaseUrl,
+          redisUrl: config.redisUrl,
+          cookieSecret: config.medusaCookieSecret,
+        })
+      : null;
+  if (medusaSso) console.info("[ops-sso] passwordless console entry enabled");
+  return { staff, sessions, verifier, gate, formKey, groupSync, medusaInvites, medusaSso };
 })();
 
 if (opsContext?.groupSync) {
@@ -3511,6 +3521,55 @@ async function handle(req: Request, url: URL, cid: string): Promise<Response> {
       headers.set("x-ops-shadow-reason", decision.shadow.reason);
     }
     return new Response(null, { status: decision.status, headers });
+  }
+
+  // GET /ops/sso — passwordless entry into the Mercur console for an authenticated operator.
+  // Reached only after the ops gate has accepted the Cloudflare identity and TOTP session; nginx
+  // sends browsers here when /dashboard is requested without a console session.
+  if (url.pathname === "/ops/sso" && req.method === "GET") {
+    const sso = opsContext?.medusaSso ?? null;
+    if (!opsContext || !sso) return opsRedirect("/dashboard/login");
+
+    const identity = await opsIdentity(req);
+    if (!identity) return opsRedirect("/ops/login?next=/dashboard/");
+
+    const session = await opsContext.sessions.resolveSession(
+      readCookie(req.headers.get("cookie"), OPS_SESSION_COOKIE),
+    );
+    if (!session || session.email !== identity.email) {
+      return opsRedirect("/ops/login?next=/dashboard/");
+    }
+
+    const staff = await opsContext.staff.get(identity.email);
+    if (!staff || staff.status !== "active") {
+      return opsHtml(
+        opsNoticePage({
+          title: "No access",
+          message: "This account is not an active operator. Ask a superadmin to check the directory.",
+        }),
+        403,
+      );
+    }
+
+    const minted = await sso.mintForEmail(staff.email);
+    if (!minted) {
+      return opsHtml(
+        opsNoticePage({
+          title: "No Mercur account yet",
+          message:
+            "Your operator identity is valid, but there is no Mercur admin account for this email. Accept your invite first, then reload.",
+        }),
+        403,
+      );
+    }
+
+    const requested = url.searchParams.get("next") ?? "/dashboard/";
+    const next =
+      requested.startsWith("/") && !requested.startsWith("//") ? requested : "/dashboard/";
+    return opsRedirect(
+      next,
+      `connect.sid=${minted.cookieValue}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${minted.expiresInSeconds}`,
+    );
   }
 
   // GET /ops/login — TOTP step for a staff user already verified by Cloudflare Access.
