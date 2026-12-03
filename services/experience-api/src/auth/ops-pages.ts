@@ -10,6 +10,14 @@ import { OPS_STAFF_ROLES, type OpsStaff, type OpsStaffRequest } from "./ops-staf
 
 const FORM_TTL_SECONDS = 10 * 60;
 
+/**
+ * Which environment these pages are served from. The badge used to be hardcoded to "staging", which
+ * made production look like staging on the very screen where a wrong-environment TOTP enrolment is
+ * most likely — the lockout that follows looks like a broken authenticator, not a wrong environment.
+ */
+const OPS_ENVIRONMENT_LABEL =
+  process.env.BUILDKART_ENVIRONMENT === "production" ? "Ops · production" : "Ops · staging";
+
 export function issueFormToken(email: string, key: Buffer, nowMs = Date.now()): string {
   const expires = Math.floor(nowMs / 1000) + FORM_TTL_SECONDS;
   const mac = createHmac("sha256", key)
@@ -129,7 +137,7 @@ function layout(title: string, body: string, options: { wide?: boolean } = {}): 
 </head>
 <body>
 <main${options.wide ? ' class="wide"' : ""}>
-  <div class="brand"><strong>BazarBee</strong><span class="badge">Ops · staging</span></div>
+  <div class="brand"><strong>BazarBee</strong><span class="badge">${OPS_ENVIRONMENT_LABEL}</span></div>
   ${body}
 </main>
 </body>
