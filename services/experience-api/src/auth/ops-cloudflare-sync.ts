@@ -48,6 +48,12 @@ export interface CloudflareAccessGroupSyncOptions {
 const STAFF_ROLES = new Set(["super_admin", "marketplace_operator", "support_operator"]);
 const ERP_ROLES = new Set(["finance_operator", "erp_operator"]);
 
+/**
+ * Placeholder member for a group with nobody in it. Cloudflare refuses to store an empty include
+ * list, and the domain is deliberately unroutable so no identity can ever match it.
+ */
+const EMPTY_GROUP_SENTINEL = "no-access@invalid";
+
 function emailOf(entry: AccessGroupInclude): string {
   const email = (entry.email as { email?: unknown } | undefined)?.email;
   return typeof email === "string" ? email.trim().toLowerCase() : "";
@@ -115,9 +121,14 @@ export class CloudflareAccessGroupSync {
   }
 
   private async putGroup(group: AccessGroup): Promise<void> {
+    // Cloudflare rejects a group whose include list is empty ("include field should not be empty"),
+    // so an emptied group keeps a rule that no operator can match. Membership is effectively empty,
+    // which is what disabling the last member of a group is supposed to mean.
+    const include =
+      group.include.length > 0 ? group.include : [{ email: { email: EMPTY_GROUP_SENTINEL } }];
     await this.request("PUT", `/accounts/${this.accountId}/access/groups/${group.id}`, {
       name: group.name,
-      include: group.include,
+      include,
       exclude: group.exclude ?? [],
       require: group.require ?? [],
     });
@@ -134,19 +145,19 @@ export class CloudflareAccessGroupSync {
 
   private applyMembership(group: AccessGroup, email: string, wanted: boolean): boolean {
     const normalized = email.trim().toLowerCase();
-    const include = [...group.include];
+    // A sentinel from a previously emptied group is not a member; drop it on the next write.
+    const include = group.include.filter((entry) => emailOf(entry) !== EMPTY_GROUP_SENTINEL);
     const index = include.findIndex((entry) => emailOf(entry) === normalized);
+    let changed = include.length !== group.include.length;
     if (wanted && index === -1) {
       include.push({ email: { email: normalized } });
-      group.include = include;
-      return true;
-    }
-    if (!wanted && index !== -1) {
+      changed = true;
+    } else if (!wanted && index !== -1) {
       include.splice(index, 1);
-      group.include = include;
-      return true;
+      changed = true;
     }
-    return false;
+    if (changed) group.include = include;
+    return changed;
   }
 
   async syncUser(person: OpsSyncPerson): Promise<OpsSyncResult> {
@@ -192,8 +203,8 @@ export class CloudflareAccessGroupSync {
       for (const groupId of [this.staffGroupId, this.erpGroupId]) {
         try {
           const group = await this.getGroup(groupId);
-          const include = [...group.include];
-          let mutated = false;
+          const include = group.include.filter((entry) => emailOf(entry) !== EMPTY_GROUP_SENTINEL);
+          let mutated = include.length !== group.include.length;
           for (let index = include.length - 1; index >= 0; index -= 1) {
             const email = emailOf(include[index]);
             if (!email) continue;

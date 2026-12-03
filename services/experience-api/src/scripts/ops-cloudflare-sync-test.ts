@@ -150,5 +150,19 @@ assert.ok(result.errors.length > 0);
 assert.equal(JSON.stringify(state), before, "a failed sync leaves the group unchanged");
 console.log("PASS API failure is reported and does not mutate local state");
 
+// Cloudflare refuses a group whose include list is empty, so removing the last member must leave a
+// rule that matches nobody instead of sending [].
+state.erp.include = [{ email: { email: "only@example.com" } }];
+result = await sync.syncUser(person("only@example.com", ["support_operator"], "active"));
+assert.equal(result.ok, true);
+assert.deepEqual(emails("erp"), ["no-access@invalid"]);
+console.log("PASS removing the last member empties the group without an empty include list");
+
+// The placeholder is dropped as soon as the group has a real member again.
+result = await sync.syncUser(person("newfin@example.com", ["finance_operator"], "active"));
+assert.equal(result.ok, true);
+assert.deepEqual(emails("erp"), ["newfin@example.com"]);
+console.log("PASS the placeholder is replaced by the next real member");
+
 assert.ok(putCount >= 4);
 console.log("ALL OPS CLOUDFLARE SYNC CHECKS PASSED");
