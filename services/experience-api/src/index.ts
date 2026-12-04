@@ -3925,8 +3925,8 @@ async function handle(req: Request, url: URL, cid: string): Promise<Response> {
       staff.email,
       result.step,
     );
-    if (!confirmed) return opsRedirect("/ops/login");
-    return opsHtml(opsRecoveryPage({ codes: recoveryCodes }));
+    if (!confirmed) return opsRedirect(`/ops/login?next=${encodeURIComponent(next)}`);
+    return opsHtml(opsRecoveryPage({ codes: recoveryCodes, next }));
   }
 
   // GET /ops/staff - superadmin staff directory.
