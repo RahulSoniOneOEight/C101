@@ -1,9 +1,13 @@
 /**
  * The email an invited operator receives.
  *
- * Kept separate from the request handlers so the exact message can be rendered and asserted without
- * a session, a database, or a mail provider — the invite flow is the one place where a wrong
- * instruction costs a person an hour and a support call.
+ * This is the instruction sheet for the whole onboarding: Cloudflare sign-in, authenticator
+ * enrolment, recovery codes, then the console password. It is written as an ordered list because
+ * the person has no other source — the steps run across three screens that look nothing like each
+ * other, and a wrong order produces "codes always rejected" or "no Mercur account yet".
+ *
+ * Kept separate from the request handlers so the exact wording can be rendered and asserted without
+ * a session, a database, or a mail provider.
  */
 
 export interface OpsInviteEmailInput {
@@ -33,32 +37,59 @@ export function buildOpsInviteEmail(input: OpsInviteEmailInput): OpsInviteEmail 
   const portal = input.portalUrl;
 
   const steps = [
-    `Open ${portal} and sign in with this email address. Cloudflare emails you a 6-digit code.`,
-    "Set up an authenticator app when asked - scan the QR code and enter the 6-digit code.",
-    "Keep the recovery codes shown at the end. They are the only way back in if you lose the phone.",
-    `Set your console password here: ${input.inviteUrl}`,
+    `Open ${portal} and enter this email address on the Cloudflare sign-in page. Cloudflare emails you a 6-digit code; enter it.`,
+    "You will land on the account setup page. Check the badge in the corner says \"Ops · production\", scan the QR code with an authenticator app (Google Authenticator, 1Password, Authy), and enter the 6-digit code the app shows.",
+    "Save the recovery codes shown on that page. They are the only way back in if you lose your phone - keep them somewhere you can reach without the phone.",
+    `Come back to this email and open your password link: ${input.inviteUrl} - choose a password for the console.`,
+    `Return to ${portal}, enter the 6-digit code, then your email address and the password you just set. You are in.`,
   ];
 
   const text = [
     greeting,
     "",
-    "You have been given access to the BazarBee admin console.",
+    "You now have access to the BazarBee admin console.",
+    "",
+    "Before you start you need: access to this email address, a phone with an authenticator app, and about five minutes without interruptions.",
     "",
     ...steps.map((step, index) => `${index + 1}. ${step}`),
     "",
-    "The password link expires in about a day. If it has expired, ask a superadmin for a new one.",
+    "After today you will not need the password again: open the console link, sign in with Cloudflare, enter the 6-digit code, and you are in.",
+    "",
+    "Notes:",
+    `- The password link above expires in about a day. If it has expired, ask the person who invited you for a new one.`,
+    "- If the setup page says codes are wrong every time, your authenticator entry was probably created for a different environment. Ask for the invite to be re-sent.",
+    "- If you see a 6-digit code request before you have set up the authenticator, follow the steps in order from the top.",
+    "",
+    "If anything does not work, reply to the person who invited you.",
   ].join("\n");
 
   const html = [
     `<p>${escapeHtml(greeting)}</p>`,
-    "<p>You have been given access to the BazarBee admin console.</p>",
+    "<p>You now have access to the BazarBee admin console.</p>",
+    "<p>Before you start you need: access to this email address, a phone with an authenticator app, " +
+      "and about five minutes without interruptions.</p>",
     "<ol>",
-    `<li>Open <a href="${escapeHtml(portal)}">${escapeHtml(portal)}</a> and sign in with this email address. Cloudflare emails you a 6-digit code.</li>`,
-    "<li>Set up an authenticator app when asked &mdash; scan the QR code and enter the 6-digit code.</li>",
-    "<li>Keep the recovery codes shown at the end. They are the only way back in if you lose the phone.</li>",
-    `<li><a href="${escapeHtml(input.inviteUrl)}">Set your console password</a></li>`,
+    `<li>Open <a href="${escapeHtml(portal)}">${escapeHtml(portal)}</a> and enter this email address on the Cloudflare sign-in page. Cloudflare emails you a 6-digit code; enter it.</li>`,
+    "<li>You will land on the account setup page. Check the badge in the corner says " +
+      "<strong>Ops &middot; production</strong>, scan the QR code with an authenticator app " +
+      "(Google Authenticator, 1Password, Authy), and enter the 6-digit code the app shows.</li>",
+    "<li>Save the <strong>recovery codes</strong> shown on that page. They are the only way back in " +
+      "if you lose your phone &mdash; keep them somewhere you can reach without the phone.</li>",
+    `<li>Come back to this email and <a href="${escapeHtml(input.inviteUrl)}">set your console password</a> &mdash; choose a password for the console.</li>`,
+    `<li>Return to <a href="${escapeHtml(portal)}">${escapeHtml(portal)}</a>, enter the 6-digit code, then your email address and the password you just set. You are in.</li>`,
     "</ol>",
-    "<p>The password link expires in about a day. If it has expired, ask a superadmin for a new one.</p>",
+    "<p>After today you will not need the password again: open the console link, sign in with " +
+      "Cloudflare, enter the 6-digit code, and you are in.</p>",
+    "<p><strong>Notes</strong></p>",
+    "<ul>",
+    "<li>The password link above expires in about a day. If it has expired, ask the person who " +
+      "invited you for a new one.</li>",
+    "<li>If the setup page says codes are wrong every time, your authenticator entry was probably " +
+      "created for a different environment. Ask for the invite to be re-sent.</li>",
+    "<li>If you see a 6-digit code request before you have set up the authenticator, follow the " +
+      "steps in order from the top.</li>",
+    "</ul>",
+    "<p>If anything does not work, reply to the person who invited you.</p>",
   ].join("");
 
   return { subject: "Your BazarBee admin access", text, html };
