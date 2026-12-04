@@ -110,6 +110,9 @@ http {
       if ($uri ~ ^/dashboard/(login|invite)) { set $bz_console_entry 0; }
       if ($http_accept !~* text/html) { set $bz_console_entry 0; }
       if ($bz_console_cookie = 1) { set $bz_console_entry 0; }
+      # One bounce is enough: if the session cookie did not stick, fall through to the login form
+      # instead of redirecting forever.
+      if ($arg_sso = 1) { set $bz_console_entry 0; }
       if ($bz_console_entry = 1) { return 302 /ops/sso?next=$request_uri; }
 
       auth_request /__ops_gate;

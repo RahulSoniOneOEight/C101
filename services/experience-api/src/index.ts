@@ -782,7 +782,9 @@ async function sendStaffInviteEmail(input: {
   const message = buildOpsInviteEmail({
     email: input.email,
     name: input.name,
-    inviteUrl: input.inviteUrl,
+    // Stable link: the token is looked up server-side for the signed-in identity, so redirects,
+    // expiry of the URL and copy-paste cannot break it.
+    inviteUrl: `${config.publicOpsBaseUrl}/ops/invite`,
     portalUrl: `${config.publicOpsBaseUrl}/dashboard/`,
   });
   try {
@@ -3615,10 +3617,55 @@ async function handle(req: Request, url: URL, cid: string): Promise<Response> {
     const requested = url.searchParams.get("next") ?? "/dashboard/";
     const next =
       requested.startsWith("/") && !requested.startsWith("//") ? requested : "/dashboard/";
+    // Mark the bounce so nginx does not redirect again if the browser refused the cookie. Without
+    // this, a blocked or dropped connect.sid loops /dashboard <-> /ops/sso forever.
+    const marked = new URL(next, "https://ops.invalid");
+    marked.searchParams.set("sso", "1");
     return opsRedirect(
-      next,
+      `${marked.pathname}${marked.search}`,
       `connect.sid=${minted.cookieValue}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${minted.expiresInSeconds}`,
     );
+  }
+
+  // GET /ops/invite — stable entry for the set-password step. Looks up the pending invite for the
+  // gate-verified identity instead of carrying a token in a URL that redirects can strip.
+  if (url.pathname === "/ops/invite" && req.method === "GET") {
+    const sso = opsContext?.medusaSso ?? null;
+    if (!opsContext || !sso) return opsRedirect("/dashboard/login");
+
+    const identity = await opsIdentity(req);
+    if (!identity) return opsRedirect("/ops/login?next=/ops/invite");
+
+    const session = await opsContext.sessions.resolveSession(
+      readCookie(req.headers.get("cookie"), OPS_SESSION_COOKIE),
+    );
+    if (!session || session.email !== identity.email) {
+      return opsRedirect("/ops/login?next=/ops/invite");
+    }
+
+    const staff = await opsContext.staff.get(identity.email);
+    if (!staff || staff.status !== "active") {
+      return opsHtml(
+        opsNoticePage({
+          title: "No access",
+          message: "This account is not an active operator. Ask a superadmin to check the directory.",
+        }),
+        403,
+      );
+    }
+
+    const token = await sso.pendingInviteToken(staff.email);
+    if (!token) {
+      return opsHtml(
+        opsNoticePage({
+          title: "No open invite",
+          message:
+            "There is no open invite for this email. Ask a superadmin to send a new one, then open this link again.",
+        }),
+        403,
+      );
+    }
+    return opsRedirect(`/dashboard/invite?token=${encodeURIComponent(token)}`);
   }
 
   // GET /ops/login — TOTP step for a staff user already verified by Cloudflare Access.
