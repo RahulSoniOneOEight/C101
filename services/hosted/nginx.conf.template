@@ -32,6 +32,13 @@ http {
     "10" 1;
   }
 
+  # nginx turns $cookie_* names into underscores, so a dotted cookie like connect.sid cannot be read
+  # that way (the variable would look for "connect_sid"). Match the header directly instead.
+  map $http_cookie $bz_console_cookie {
+    default 0;
+    "~*(^|;\s*)connect\.sid=" 1;
+  }
+
   upstream experience_api { server experience-api:9020; }
   upstream medusa_api { server medusa-api:9010; }
   upstream tryton_api { server tryton:8000; }
@@ -98,8 +105,11 @@ http {
       # redirect to an HTML page.
       set $bz_console_entry 0;
       if ($uri ~ ^/dashboard(/|$)) { set $bz_console_entry 1; }
+      # Login and invite pages must stay reachable: an invitee has no console session yet, and a
+      # failed mint must fall back to the password form instead of looping.
+      if ($uri ~ ^/dashboard/(login|invite)) { set $bz_console_entry 0; }
       if ($http_accept !~* text/html) { set $bz_console_entry 0; }
-      if ($cookie_connect_sid != "") { set $bz_console_entry 0; }
+      if ($bz_console_cookie = 1) { set $bz_console_entry 0; }
       if ($bz_console_entry = 1) { return 302 /ops/sso?next=$request_uri; }
 
       auth_request /__ops_gate;
