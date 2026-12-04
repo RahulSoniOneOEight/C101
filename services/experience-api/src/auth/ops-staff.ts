@@ -309,6 +309,23 @@ export class OpsStaffStore {
     );
   }
 
+  /**
+   * Records an action that spans several mutations, such as a full access removal, so one audit row
+   * names the actor, the reason and everything that was done.
+   */
+  async recordEvent(
+    email: string,
+    actorEmail: string,
+    action: string,
+    reason: string | null,
+    detail: unknown,
+  ): Promise<void> {
+    await this.ready;
+    const staff = await this.get(email);
+    if (!staff) return;
+    await this.audit(staff.id, actorEmail.trim().toLowerCase(), action, reason, null, detail);
+  }
+
   async create(input: CreateOpsStaffInput): Promise<OpsStaff> {
     await this.ready;
     const email = normalizeEmail(input.email);

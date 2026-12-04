@@ -130,6 +130,16 @@ const userRow = await commerce.query(
 );
 checks.onboardMercurAccountCreated = (userRow.rowCount ?? 0) === 1;
 
+// ---------- lockout guard ----------
+// A removal must obey the same rules as disabling: refusing here must not touch anything.
+const refused = await offboard.run(email, email, "QC: self removal attempt", (people) => {
+  const target = people.find((person) => person.email === email);
+  return target?.email === email ? "You cannot remove yourself." : null;
+});
+checks.guardRefusesSelfRemoval = refused.length === 1 && refused[0].ok === false;
+const stillThere = await staff.get(email);
+checks.guardLeavesRowUntouched = stillThere?.status !== "disabled";
+
 // ---------- remove ----------
 const steps = await offboard.run(email, "qc@ops.local", "QC: lifecycle removal");
 removal.steps = steps;
@@ -156,6 +166,44 @@ checks.removedNoPendingInvites = (invitesLeft.rows[0] as { n: number }).n === 0;
 checks.removedMercurAccount = (activeUser.rows[0] as { n: number }).n === 0;
 checks.removedMercurIdentity = (activeIdentity.rows[0] as { n: number }).n === 0;
 checks.removedAuthenticator = afterRow ? !afterRow.totpEnrolled : false;
+
+// ---------- audit record ----------
+const experience = new pg.Pool({ connectionString: env.EXPERIENCE_DATABASE_URL });
+const offboardAudit = await experience.query(
+  "SELECT count(*)::int AS n FROM ops_staff_audit a JOIN ops_staff s ON s.id = a.staff_id WHERE s.email = $1 AND a.action = 'staff.offboarded'",
+  [email],
+);
+checks.removalAuditRecorded = (offboardAudit.rows[0] as { n: number }).n >= 1;
+
+// ---------- reinstate (re-hire) ----------
+const restored = await offboard.reinstate(email, "qc@ops.local", "QC: reinstate");
+const enabled = await staff.setStatus(email, "active", "qc@ops.local", "QC: reinstate enable");
+const regrouped = await sync.syncUser({ email, roles: created.roles, status: "active" });
+const userBack = await commerce.query(
+  'SELECT count(*)::int AS n FROM "user" WHERE lower(email) = lower($1) AND deleted_at IS NULL',
+  [email],
+);
+const identityBack = await commerce.query(
+  "SELECT count(*)::int AS n FROM provider_identity WHERE lower(entity_id) = lower($1) AND deleted_at IS NULL",
+  [email],
+);
+const reinstateAudit = await experience.query(
+  "SELECT count(*)::int AS n FROM ops_staff_audit a JOIN ops_staff s ON s.id = a.staff_id WHERE s.email = $1 AND a.action = 'staff.reinstated'",
+  [email],
+);
+checks.reinstateStepsOk = restored.steps.every((step) => step.ok);
+checks.reinstateRowActive = enabled.ok;
+checks.reinstateGroupMembership = regrouped.ok && (await groupEmails(env.CLOUDFLARE_ACCESS_STAFF_GROUP_ID)).includes(email);
+checks.reinstateMercurAccount = (userBack.rows[0] as { n: number }).n === 1;
+checks.reinstateMercurIdentity = (identityBack.rows[0] as { n: number }).n === 1;
+checks.reinstateAuditRecorded = (reinstateAudit.rows[0] as { n: number }).n >= 1;
+
+// ---------- leave the environment clean ----------
+const finalRemoval = await offboard.run(email, "qc@ops.local", "QC: final cleanup");
+checks.cleanupStepsOk = finalRemoval.every((step) => step.ok);
+const finalRow = await staff.get(email);
+checks.cleanupDisabled = finalRow?.status === "disabled";
+await experience.end();
 
 const pass = Object.values(checks).every(Boolean);
 console.log(JSON.stringify({ email, onboarding, removal, checks, pass }, null, 1));

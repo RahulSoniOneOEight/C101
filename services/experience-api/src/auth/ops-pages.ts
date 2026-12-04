@@ -287,6 +287,13 @@ function staffRow(person: OpsStaff, csrf: string): string {
           <input type="text" name="reason" placeholder="Reason (required)" required />
           <button type="submit">Remove access</button>
         </form>
+        <form method="post" action="/ops/staff">
+          <input type="hidden" name="action" value="reinstate" />
+          <input type="hidden" name="email" value="${escapeHtml(person.email)}" />
+          <input type="hidden" name="csrf" value="${escapeHtml(csrf)}" />
+          <input type="text" name="reason" placeholder="Reason (required)" required />
+          <button type="submit">Restore access</button>
+        </form>
         <p style="margin:.4rem 0 0"><a href="/ops/staff/audit?email=${encodeURIComponent(person.email)}">Audit trail</a></p>
       </details>
     </td>

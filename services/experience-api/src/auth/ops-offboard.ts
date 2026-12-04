@@ -1,6 +1,6 @@
 import { RedisClient } from "bun";
 import pg from "pg";
-import type { OpsStaffStore } from "./ops-staff.js";
+import type { OpsStaff, OpsStaffStore } from "./ops-staff.js";
 import type { CloudflareAccessGroupSync } from "./ops-cloudflare-sync.js";
 import type { MedusaAdminInvites } from "./medusa-invites.js";
 
@@ -23,13 +23,16 @@ export interface OffboardStep {
 }
 
 export interface OpsOffboardOptions {
-  staff: Pick<OpsStaffStore, "setStatus" | "resetEnrollment" | "get">;
+  staff: Pick<OpsStaffStore, "setStatus" | "resetEnrollment" | "get" | "list" | "recordEvent">;
   groupSync: CloudflareAccessGroupSync | null;
   invites: MedusaAdminInvites | null;
   commerceDatabaseUrl: string;
   redisUrl: string;
   log?: (event: Record<string, unknown>) => void;
 }
+
+/** Decides whether a removal may proceed. Returns a refusal message, or null to allow it. */
+export type OpsRemovalGuard = (staff: readonly OpsStaff[]) => string | null;
 
 const OPS_SESSION_PREFIX = "bazarbee:ops-realm:session:";
 const MEDUSA_SESSION_PREFIX = "sess:";
@@ -156,8 +159,21 @@ export class OpsOffboard {
   }
 
   /** Runs the full removal and returns one line per step, for display and for the audit record. */
-  async run(email: string, actorEmail: string, reason: string): Promise<OffboardStep[]> {
+  async run(
+    email: string,
+    actorEmail: string,
+    reason: string,
+    guard?: OpsRemovalGuard,
+  ): Promise<OffboardStep[]> {
     const target = email.trim().toLowerCase();
+
+    // Removal is the destructive twin of "disable", so it obeys the same rules: nobody removes
+    // themselves, and the last active superadmin cannot be removed.
+    if (guard) {
+      const refusal = guard(await this.options.staff.list());
+      if (refusal) return [{ label: "lockout guard", ok: false, detail: refusal }];
+    }
+
     const steps: OffboardStep[] = [];
 
     const disabled = await this.options.staff.setStatus(target, "disabled", actorEmail, reason);
@@ -207,7 +223,71 @@ export class OpsOffboard {
       steps.push({ label: "live sessions", ok: false, detail: (error as Error).message });
     }
 
+    await this.options.staff.recordEvent(target, actorEmail, "staff.offboarded", reason, {
+      steps: steps.map((step) => ({ label: step.label, ok: step.ok, detail: step.detail })),
+    });
+
     this.log({ event: "ops.offboard", email: target, actor: actorEmail, ok: steps.every((s) => s.ok) });
     return steps;
+  }
+
+  /**
+   * Puts a removed person back. A soft-deleted account is restored with its identities, so their
+   * orders and history keep their author; someone who never had an account gets a fresh invite.
+   *
+   * This is the other half of removal: without it, a re-hire has no path back through the UI.
+   */
+  async reinstate(
+    email: string,
+    actorEmail: string,
+    reason: string,
+  ): Promise<{ steps: OffboardStep[]; inviteUrl: string | null }> {
+    const target = email.trim().toLowerCase();
+    const steps: OffboardStep[] = [];
+    let inviteUrl: string | null = null;
+
+    const active = await this.pool.query(
+      'SELECT id FROM "user" WHERE lower(email) = lower($1) AND deleted_at IS NULL LIMIT 1',
+      [target],
+    );
+    const softDeleted = await this.pool.query(
+      'SELECT id FROM "user" WHERE lower(email) = lower($1) AND deleted_at IS NOT NULL LIMIT 1',
+      [target],
+    );
+
+    if ((active.rowCount ?? 0) > 0) {
+      steps.push({ label: "mercur account", ok: true, detail: "already active" });
+    } else if ((softDeleted.rowCount ?? 0) > 0) {
+      const userId = (softDeleted.rows[0] as { id: string }).id;
+      const identities = await this.pool.query(
+        "SELECT auth_identity_id AS id FROM provider_identity WHERE lower(entity_id) = lower($1)",
+        [target],
+      );
+      const authIds = identities.rows.map((row) => (row as { id: string }).id);
+      await this.pool.query('UPDATE "user" SET deleted_at = NULL WHERE id = $1', [userId]);
+      await this.pool.query(
+        "UPDATE provider_identity SET deleted_at = NULL WHERE lower(entity_id) = lower($1)",
+        [target],
+      );
+      if (authIds.length > 0) {
+        await this.pool.query("UPDATE auth_identity SET deleted_at = NULL WHERE id = ANY($1::text[])", [
+          authIds,
+        ]);
+      }
+      steps.push({ label: "mercur account", ok: true, detail: `restored (${authIds.length} identity)` });
+    } else if (this.options.invites) {
+      try {
+        const invite = await this.options.invites.createInvite(target);
+        inviteUrl = invite.url;
+        steps.push({ label: "mercur account", ok: true, detail: `invite created (${invite.id})` });
+      } catch (error) {
+        steps.push({ label: "mercur account", ok: false, detail: (error as Error).message });
+      }
+    } else {
+      steps.push({ label: "mercur account", ok: false, detail: "invite automation is not configured" });
+    }
+
+    await this.options.staff.recordEvent(target, actorEmail, "staff.reinstated", reason, { steps });
+    return { steps, inviteUrl };
   }
 }

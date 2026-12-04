@@ -4024,13 +4024,53 @@ async function handle(req: Request, url: URL, cid: string): Promise<Response> {
         }
         const target = await opsContext.staff.get(email);
         if (!target) return back("error", "Staff user not found.");
-        const report = await opsContext.offboard.run(email, auth.actor.email, reason);
+        const report = await opsContext.offboard.run(
+          email,
+          auth.actor.email,
+          reason,
+          // Removal must obey the same lockout rules as disabling: no self-removal, and never the
+          // last active superadmin.
+          (people) =>
+            superadminChangeError({
+              action: "status",
+              actorEmail: auth.actor.email,
+              targetEmail: email,
+              status: "disabled",
+              staff: people,
+            }),
+        );
         const complete = report.every((step) => step.ok);
         return renderStaffPage(auth.actor, {
           message: complete
             ? `Access removed for ${email}.`
             : `Access removal for ${email} did not complete every step.`,
           report,
+        });
+      }
+      if (action === "reinstate") {
+        if (!opsContext?.offboard) {
+          return back("error", "Access management is not configured in this environment.");
+        }
+        const target = await opsContext.staff.get(email);
+        if (!target) return back("error", "Staff user not found.");
+        const enabled = await opsContext.staff.setStatus(email, "active", auth.actor.email, reason);
+        if (!enabled.ok) return back("error", enabled.message);
+        const warning = await syncOpsStaff(enabled.staff);
+        if (warning) return back("error", warning);
+        const restored = await opsContext.offboard.reinstate(email, auth.actor.email, reason);
+        let emailWarning: string | null = null;
+        if (restored.inviteUrl) {
+          emailWarning = await sendStaffInviteEmail({
+            email,
+            name: target.name,
+            inviteUrl: restored.inviteUrl,
+          });
+        }
+        return renderStaffPage(auth.actor, {
+          message: emailWarning
+            ? `Restored ${email} and synced the Access group. ${emailWarning}`
+            : `Restored ${email} and synced the Access group.`,
+          report: restored.steps,
         });
       }
       if (action === "roles") {
