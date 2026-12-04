@@ -352,7 +352,8 @@ export function opsStaffPage(options: {
     .join("");
   return layout(
     "Staff",
-    `<h1>Staff directory</h1>
+    `<p><a href="/dashboard/">&#8592; Back to console</a></p>
+     <h1>Staff directory</h1>
      <p>Signed in as <strong>${escapeHtml(options.actorEmail)}</strong>. This list controls who can
         reach the operator surfaces after TOTP enrolment.</p>
      ${options.message ? `<div class="banner ok">${escapeHtml(options.message)}</div>` : ""}
