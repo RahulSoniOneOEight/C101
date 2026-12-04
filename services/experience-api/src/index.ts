@@ -3596,11 +3596,17 @@ async function handle(req: Request, url: URL, cid: string): Promise<Response> {
 
     const minted = await sso.mintForEmail(staff.email);
     if (!minted) {
+      // No Mercur account yet is the normal state for an invitee: enrolment comes first, the
+      // password second. Send them to their pending invite instead of dead-ending on a notice.
+      const token = await sso.pendingInviteToken(staff.email);
+      if (token) {
+        return opsRedirect(`/dashboard/invite?token=${encodeURIComponent(token)}`);
+      }
       return opsHtml(
         opsNoticePage({
           title: "No Mercur account yet",
           message:
-            "Your operator identity is valid, but there is no Mercur admin account for this email. Accept your invite first, then reload.",
+            "Your operator identity is valid, but there is no Mercur admin account for this email and no open invite. Ask a superadmin to send you an invite.",
         }),
         403,
       );

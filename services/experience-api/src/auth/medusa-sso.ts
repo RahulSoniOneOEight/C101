@@ -91,6 +91,23 @@ export class MedusaSso {
       .replace(/=+$/, "");
   }
 
+  /** Returns a usable invite token for this address, or null when there is none. */
+  async pendingInviteToken(email: string): Promise<string | null> {
+    const result = await this.pool.query(
+      `SELECT token
+         FROM invite
+        WHERE lower(email) = lower($1)
+          AND accepted = false
+          AND deleted_at IS NULL
+          AND (expires_at IS NULL OR expires_at > now())
+        ORDER BY created_at DESC
+        LIMIT 1`,
+      [email.trim()],
+    );
+    const row = result.rows[0] as { token: string } | undefined;
+    return row?.token ?? null;
+  }
+
   /** Returns null when the person has no usable Mercur account yet. */
   async mintForEmail(email: string): Promise<MedusaSsoSession | null> {
     const user = await this.lookup(email);
