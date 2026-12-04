@@ -67,6 +67,9 @@ http {
     # Unauthenticated gated requests go to the TOTP page. The login handler redirects an
     # unenrolled user onward to /ops/enroll.
     location @ops_login_redirect {
+      # Old invite links carry ?token=..., which $uri drops. Point the invite path at the stable
+      # entry that resolves the token server-side instead of losing it.
+      if ($uri ~ ^/dashboard/invite) { return 302 https://$host/ops/login?next=/ops/invite; }
       return 302 https://$host/ops/login?next=$uri;
     }
 
