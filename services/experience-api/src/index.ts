@@ -3936,7 +3936,6 @@ async function handle(req: Request, url: URL, cid: string): Promise<Response> {
     let name = "";
     let status = "";
     let csrfToken = "";
-    let confirmEmail = "";
     let roles: string[] = [];
     try {
       const form = await req.formData();
@@ -3946,7 +3945,6 @@ async function handle(req: Request, url: URL, cid: string): Promise<Response> {
       name = String(form.get("name") ?? "").trim();
       status = String(form.get("status") ?? "");
       csrfToken = String(form.get("csrf") ?? "");
-      confirmEmail = String(form.get("confirm") ?? "").trim().toLowerCase();
       roles = form.getAll("roles").map(String);
     } catch {
       return problem(400, "invalid-request-body", "Expected a form body.");
@@ -3960,9 +3958,9 @@ async function handle(req: Request, url: URL, cid: string): Promise<Response> {
         403,
       );
     }
-    if (!reason) {
-      return opsRedirect(`/ops/staff?error=${encodeURIComponent("A reason is required.")}`);
-    }
+    // The row already identifies the person, and the actor is recorded by the audit trail, so a
+    // typed reason only slowed things down. Keep a default instead of blocking the action.
+    reason = reason || "Changed from the staff directory";
     const back = (kind: "message" | "error", text: string) =>
       opsRedirect(`/ops/staff?${kind}=${encodeURIComponent(text)}`);
     try {
@@ -4025,9 +4023,6 @@ async function handle(req: Request, url: URL, cid: string): Promise<Response> {
       if (action === "offboard") {
         if (!opsContext?.offboard) {
           return back("error", "Access removal is not configured in this environment.");
-        }
-        if (confirmEmail !== email) {
-          return back("error", "Type the person's email address to confirm the removal.");
         }
         const target = await opsContext.staff.get(email);
         if (!target) return back("error", "Staff user not found.");

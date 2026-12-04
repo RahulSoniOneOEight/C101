@@ -261,7 +261,6 @@ function staffRow(person: OpsStaff, csrf: string): string {
           <input type="hidden" name="email" value="${escapeHtml(person.email)}" />
           <input type="hidden" name="csrf" value="${escapeHtml(csrf)}" />
           <div>${roleChecks(person.roles)}</div>
-          <input type="text" name="reason" placeholder="Reason (required)" required />
           <button type="submit">Update roles</button>
         </form>
         <form method="post" action="/ops/staff">
@@ -269,29 +268,26 @@ function staffRow(person: OpsStaff, csrf: string): string {
           <input type="hidden" name="email" value="${escapeHtml(person.email)}" />
           <input type="hidden" name="status" value="${nextStatus}" />
           <input type="hidden" name="csrf" value="${escapeHtml(csrf)}" />
-          <input type="text" name="reason" placeholder="Reason (required)" required />
           <button type="submit">${statusLabel}</button>
         </form>
-        <form method="post" action="/ops/staff">
+        <form method="post" action="/ops/staff"
+              onsubmit="return confirm('Reset the authenticator for ${escapeHtml(person.email)}? They will have to enrol again.')">
           <input type="hidden" name="action" value="reset-totp" />
           <input type="hidden" name="email" value="${escapeHtml(person.email)}" />
           <input type="hidden" name="csrf" value="${escapeHtml(csrf)}" />
-          <input type="text" name="reason" placeholder="Reason (required)" required />
           <button type="submit">Reset TOTP</button>
         </form>
-        <form method="post" action="/ops/staff">
+        <form method="post" action="/ops/staff"
+              onsubmit="return confirm('Remove all access for ${escapeHtml(person.email)}? Their account is kept and can be restored.')">
           <input type="hidden" name="action" value="offboard" />
           <input type="hidden" name="email" value="${escapeHtml(person.email)}" />
           <input type="hidden" name="csrf" value="${escapeHtml(csrf)}" />
-          <input type="text" name="confirm" placeholder="Type the email to confirm" required />
-          <input type="text" name="reason" placeholder="Reason (required)" required />
           <button type="submit">Remove access</button>
         </form>
         <form method="post" action="/ops/staff">
           <input type="hidden" name="action" value="reinstate" />
           <input type="hidden" name="email" value="${escapeHtml(person.email)}" />
           <input type="hidden" name="csrf" value="${escapeHtml(csrf)}" />
-          <input type="text" name="reason" placeholder="Reason (required)" required />
           <button type="submit">Restore access</button>
         </form>
         <p style="margin:.4rem 0 0"><a href="/ops/staff/audit?email=${encodeURIComponent(person.email)}">Audit trail</a></p>
@@ -415,8 +411,6 @@ export function opsStaffPage(options: {
          <input id="name" name="name" type="text" autocomplete="off" />
          <label>Roles</label>
          <div>${roleChecks(["support_operator"])}</div>
-         <label for="reason">Reason</label>
-         <input id="reason" name="reason" type="text" required />
          <button type="submit">Invite</button>
        </form>
      </div>
