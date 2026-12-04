@@ -3653,7 +3653,11 @@ async function handle(req: Request, url: URL, cid: string): Promise<Response> {
       );
     }
     const next = safeOpsNext(url.searchParams.get("next"));
-    if (!staff.totpEnrolled) return opsRedirect("/ops/enroll");
+    if (!staff.totpEnrolled) {
+      // Carry the destination through enrolment, otherwise a deep link (an invite, for example) is
+      // lost and the person restarts at /dashboard.
+      return opsRedirect(`/ops/enroll?next=${encodeURIComponent(next)}`);
+    }
     const existing = await opsContext.sessions.resolveSession(
       readCookie(req.headers.get("cookie"), OPS_SESSION_COOKIE),
     );
@@ -3690,7 +3694,11 @@ async function handle(req: Request, url: URL, cid: string): Promise<Response> {
         403,
       );
     }
-    if (staff.totpEnrolled) return opsRedirect("/ops/login");
+    if (staff.totpEnrolled) {
+      const next = safeOpsNext(url.searchParams.get("next"));
+      return opsRedirect(`/ops/login?next=${encodeURIComponent(next)}`);
+    }
+    const enrollNext = safeOpsNext(url.searchParams.get("next"));
     let state = await opsContext.staff.getTotpState(staff.email);
     if (!state?.secret) {
       const secret = generateTotpSecret();
@@ -3713,6 +3721,7 @@ async function handle(req: Request, url: URL, cid: string): Promise<Response> {
         csrf: issueFormToken(staff.email, opsContext.formKey),
         secret: state.secret,
         uri: otpauthUri(state.secret, staff.email),
+        next: enrollNext,
       }),
     );
   }
@@ -3785,7 +3794,7 @@ async function handle(req: Request, url: URL, cid: string): Promise<Response> {
       );
     }
     const state = await opsContext.staff.getTotpState(staff.email);
-    if (!state?.secret) return opsRedirect("/ops/enroll");
+    if (!state?.secret) return opsRedirect(`/ops/enroll?next=${encodeURIComponent(next)}`);
 
     let success = false;
     let replay = false;
@@ -3858,10 +3867,12 @@ async function handle(req: Request, url: URL, cid: string): Promise<Response> {
     }
     let code = "";
     let csrfToken = "";
+    let nextRaw = "";
     try {
       const form = await req.formData();
       code = String(form.get("code") ?? "").trim();
       csrfToken = String(form.get("csrf") ?? "");
+      nextRaw = String(form.get("next") ?? "");
     } catch {
       return problem(400, "invalid-request-body", "Expected a form body.");
     }
@@ -3880,9 +3891,10 @@ async function handle(req: Request, url: URL, cid: string): Promise<Response> {
         403,
       );
     }
-    if (staff.totpEnrolled) return opsRedirect("/ops/login");
+    const next = safeOpsNext(nextRaw);
+    if (staff.totpEnrolled) return opsRedirect(`/ops/login?next=${encodeURIComponent(next)}`);
     const state = await opsContext.staff.getTotpState(staff.email);
-    if (!state?.secret) return opsRedirect("/ops/enroll");
+    if (!state?.secret) return opsRedirect(`/ops/enroll?next=${encodeURIComponent(next)}`);
     const result = verifyTotp(state.secret, code, null);
     if (!result.valid) {
       const failure = await opsContext.staff.registerFailure(staff.email);

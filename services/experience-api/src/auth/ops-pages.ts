@@ -175,6 +175,7 @@ export function opsEnrollPage(options: {
   secret: string;
   uri: string;
   error?: string;
+  next?: string;
 }): string {
   const grouped = options.secret.replace(/(.{4})/g, "$1 ").trim();
   return layout(
@@ -188,6 +189,7 @@ export function opsEnrollPage(options: {
      <p style="margin-top:.7rem"><a href="${escapeHtml(options.uri)}">Open in an authenticator app</a></p>
      <form method="post" action="/v1/ops/totp/enroll">
        <input type="hidden" name="csrf" value="${escapeHtml(options.csrf)}" />
+       <input type="hidden" name="next" value="${escapeHtml(options.next ?? "/dashboard")}" />
        <label for="code">Six-digit code</label>
        <input id="code" name="code" inputmode="numeric" autocomplete="one-time-code"
               autofocus required />
@@ -197,7 +199,7 @@ export function opsEnrollPage(options: {
   );
 }
 
-export function opsRecoveryPage(options: { codes: string[] }): string {
+export function opsRecoveryPage(options: { codes: string[]; next?: string }): string {
   return layout(
     "Recovery codes",
     `<h1>Save your recovery codes</h1>
@@ -206,7 +208,7 @@ export function opsRecoveryPage(options: { codes: string[] }): string {
        .map((code) => `<span>${escapeHtml(code)}</span>`)
        .join("")}</div>
      <p style="margin-top:1rem">Store them offline, then continue to sign in.</p>
-     <p><a href="/ops/login">Continue to sign in</a></p>`,
+     <p><a href="/ops/login?next=${encodeURIComponent(options.next ?? "/dashboard")}">Continue to sign in</a></p>`,
   );
 }
 
