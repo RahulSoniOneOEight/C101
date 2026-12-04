@@ -376,7 +376,7 @@ export function opsStaffPage(options: {
               ${
                 options.report.every((step) => step.ok)
                   ? ""
-                  : "<p>Some steps did not complete. Re-run the removal for this person.</p>"
+                  : "<p>Some steps did not complete. Running the action again is safe: the steps that succeeded are no-ops.</p>"
               }
             </div>`
          : ""

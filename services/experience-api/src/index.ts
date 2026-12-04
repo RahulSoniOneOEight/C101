@@ -3985,34 +3985,41 @@ async function handle(req: Request, url: URL, cid: string): Promise<Response> {
           actorEmail: auth.actor.email,
           reason,
         });
+        // Each step reports itself. A failed group sync used to return here and skip the invite,
+        // which left a row nobody could log in with and a retry that failed as a duplicate.
+        const steps: { label: string; ok: boolean; detail: string }[] = [
+          { label: "directory", ok: true, detail: `created (${created.status})` },
+        ];
         const syncWarning = await syncOpsStaff(created);
-        if (syncWarning) return renderStaffPage(auth.actor, { error: syncWarning });
+        steps.push({
+          label: "cloudflare groups",
+          ok: !syncWarning,
+          detail: syncWarning ?? "synced",
+        });
         const mercur = await createMercurInvite(created.email);
+        steps.push({
+          label: "mercur invite",
+          ok: mercur.status === "created",
+          detail:
+            mercur.status === "created"
+              ? mercur.id
+              : mercur.status === "failed"
+                ? mercur.error
+                : "invite automation is not configured",
+        });
         if (mercur.status === "created") {
           const emailWarning = await sendStaffInviteEmail({
             email: created.email,
             name: created.name,
             inviteUrl: mercur.url,
           });
-          return renderStaffPage(auth.actor, {
-            message: emailWarning
-              ? `Invited ${created.email} and synced the Access group.`
-              : `Invited ${created.email}, emailed the setup link and synced the Access group.`,
-            inviteWarning: emailWarning ?? undefined,
-            inviteEmail: created.email,
-            inviteUrl: mercur.url,
-          });
-        }
-        if (mercur.status === "failed") {
-          return renderStaffPage(auth.actor, {
-            message: `Invited ${created.email} and synced the Access group.`,
-            inviteWarning: `Mercur invite failed: ${mercur.error}. Create the user in Mercur manually.`,
-          });
+          steps.push({ label: "invite email", ok: !emailWarning, detail: emailWarning ?? "sent" });
         }
         return renderStaffPage(auth.actor, {
-          message: `Invited ${created.email} and synced the Access group.`,
-          inviteWarning:
-            "Mercur invite automation is not configured; create the user in Mercur manually.",
+          message: `Invited ${created.email}.`,
+          report: steps,
+          inviteEmail: created.email,
+          inviteUrl: mercur.status === "created" ? mercur.url : undefined,
         });
       }
       if (action === "offboard") {

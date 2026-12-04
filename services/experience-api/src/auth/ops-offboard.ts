@@ -168,21 +168,29 @@ export class OpsOffboard {
     const target = email.trim().toLowerCase();
 
     // Removal is the destructive twin of "disable", so it obeys the same rules: nobody removes
-    // themselves, and the last active superadmin cannot be removed.
-    if (guard) {
-      const refusal = guard(await this.options.staff.list());
-      if (refusal) return [{ label: "lockout guard", ok: false, detail: refusal }];
+    // themselves, and the last active superadmin cannot be removed. The guard runs inside the
+    // store's locked transaction, so two concurrent removals cannot both pass a check that was
+    // true before either wrote.
+    const disabled = await this.options.staff.setStatus(
+      target,
+      "disabled",
+      actorEmail,
+      reason,
+      guard,
+    );
+    if (!disabled.ok) {
+      return [
+        {
+          label: disabled.reason === "refused" ? "lockout guard" : "directory",
+          ok: false,
+          detail: disabled.message,
+        },
+      ];
     }
 
-    const steps: OffboardStep[] = [];
-
-    const disabled = await this.options.staff.setStatus(target, "disabled", actorEmail, reason);
-    steps.push({
-      label: "directory",
-      ok: disabled.ok,
-      detail: disabled.ok ? "disabled" : disabled.message,
-    });
-    if (!disabled.ok) return steps;
+    const steps: OffboardStep[] = [
+      { label: "directory", ok: true, detail: "disabled" },
+    ];
 
     if (this.options.groupSync) {
       const synced = await this.options.groupSync.syncUser({
