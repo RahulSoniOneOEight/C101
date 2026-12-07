@@ -40,7 +40,13 @@ const MEDUSA_SESSION_PREFIX = "sess:";
 export class OpsOffboard {
   private readonly pool: pg.Pool;
   private readonly redis: RedisClient;
-  private readonly ready: Promise<void>;
+  private ready: Promise<void> | null = null;
+
+  /** Redis is only needed to purge live sessions, so connect on first use. */
+  private async ensureRedis(): Promise<void> {
+    if (!this.ready) this.ready = this.redis.connect();
+    await this.ready;
+  }
   private readonly log: (event: Record<string, unknown>) => void;
 
   constructor(private readonly options: OpsOffboardOptions) {
@@ -50,7 +56,6 @@ export class OpsOffboard {
       maxRetries: 3,
       enableOfflineQueue: false,
     });
-    this.ready = this.redis.connect();
     this.log = options.log ?? ((event) => console.info(JSON.stringify(event)));
   }
 
@@ -123,7 +128,7 @@ export class OpsOffboard {
   }
 
   private async purgeSessions(email: string, userId: string | null): Promise<OffboardStep> {
-    await this.ready;
+    await this.ensureRedis();
     let removed = 0;
     const opsKeys = await this.redis.keys(`${OPS_SESSION_PREFIX}*`);
     for (const key of opsKeys) {
