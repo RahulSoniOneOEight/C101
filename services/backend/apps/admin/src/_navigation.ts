@@ -7,6 +7,14 @@ import { defineNavigationConfig } from "@mercurjs/dashboard-sdk";
  * declare their own `nested` target in their page config; this file controls the
  * parent labels and top-level order. Arbitrary section headings (a standalone
  * "Finance" group with its own landing page) still need a nav-renderer change.
+ *
+ * Vocabulary — one word per thing, everywhere in the console:
+ *   Sellers      the shops that list products (never "stores"; the orders column is relabelled
+ *                through src/i18n/en.json for the same reason)
+ *   Finance      the section in the navigation that holds money-in and money-out
+ *   COD collections  cash taken at the door
+ *   Settlements  the statements that explain a COD period; a record, not a payment
+ *   Payouts      money actually moved to a seller
  */
 export default defineNavigationConfig({
   items: [

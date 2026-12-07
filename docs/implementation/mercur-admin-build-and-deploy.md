@@ -37,6 +37,20 @@ The Dockerfile runs **four** patch scripts before compiling:
 Each fails the build loudly if its anchor is gone, so a Mercur upgrade cannot quietly ship an
 unpatched console.
 
+## Vocabulary
+
+One word per thing, so a screen, a menu item and a report cannot disagree:
+
+| Term | Means | Where |
+|------|-------|-------|
+| **Sellers** | the shops that list products | nav (was "Stores"), orders column (relabelled via `src/i18n/en.json`) |
+| **Finance** | the navigation section holding money in and money out | nav |
+| **COD collections** | cash taken at the door | Finance → COD collections |
+| **Settlements** | statements that explain a COD period; a record, not a payment | Finance → Settlements |
+| **Payouts** | money actually moved to a seller | not run from this console |
+
+`apps/admin/src/_navigation.ts` carries the same table next to the labels it governs.
+
 `apps/admin/vite.config.ts` splits vendor code (react, router, query, the UI kit, icons, radix) into
 their own cacheable chunks; the entry chunk is 6.2 MB (1.44 MB gzip) instead of 6.9 MB (1.64 MB).
 

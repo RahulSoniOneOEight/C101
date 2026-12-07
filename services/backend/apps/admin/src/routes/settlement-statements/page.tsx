@@ -351,6 +351,11 @@ export default function SettlementStatementsPage() {
                 applied, GST on commission, TCS and any COD fee. Amounts are due
                 from the seller; Bazarbee never holds the goods money.
               </Text>
+              <Text size="small" className="mt-2 max-w-3xl text-ui-fg-subtle">
+                A settlement is a statement, not a payment: it explains a period and
+                what each seller owes. Moving the money is a payout, and that is not
+                run from this console.
+              </Text>
             </div>
           </div>
           <div className="grid grid-cols-1 gap-4 px-6 py-4 fin-grid-4">

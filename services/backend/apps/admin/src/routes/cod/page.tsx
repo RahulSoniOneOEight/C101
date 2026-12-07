@@ -513,7 +513,8 @@ export default function CodPage() {
             <div>
               <Heading level="h1">COD collections</Heading>
               <Text size="small" className="text-ui-fg-subtle">
-                Seller opt-in, cash capture, dues and TCS.
+                Cash taken at the door, the seller opt-in policy, and the dues it
+                creates. Settlements explain each period; payouts move the money.
               </Text>
             </div>
             <div className="flex flex-wrap gap-2">

@@ -10,5 +10,15 @@
   "errorBoundary": {
     "retry": "Try again",
     "supportHint": "If it keeps failing, copy the message above into a support request. It names the failing step."
+  },
+  "fields": {
+    "store": "Seller"
+  },
+  "orders": {
+    "fields": {
+      "vendor": "Seller",
+      "vendorsCount_one": "{{count}} seller",
+      "vendorsCount_other": "{{count}} sellers"
+    }
   }
 }

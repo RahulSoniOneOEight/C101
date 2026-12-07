@@ -80,24 +80,24 @@ function OrderStoreAssignmentWidget() {
     <Container className="p-0">
       <div className="flex flex-col gap-3 px-6 py-4">
         <div>
-          <Heading level="h2">Store</Heading>
+          <Heading level="h2">Seller</Heading>
           <Text size="small" className="mt-1 text-ui-fg-subtle">
             {current
               ? `This order belongs to ${current.name}.`
-              : "No seller is attached. Orders created in the admin have no cart, so nothing recorded which store they belong to — the orders list shows 0 stores until one is chosen."}
+              : "No seller is attached. Orders created in the admin have no cart, so nothing recorded which seller they belong to — the orders list shows 0 sellers until one is chosen."}
           </Text>
         </div>
 
         {link.isError ? (
           <Text size="small" className="text-ui-fg-error">
-            Could not read the store for this order. Reload the page to try again.
+            Could not read the seller for this order. Reload the page to try again.
           </Text>
         ) : null}
 
         <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
           <Select value={selected} onValueChange={setSelected}>
             <Select.Trigger className="sm:max-w-xs">
-              <Select.Value placeholder={current ? current.name : "Choose a store"} />
+              <Select.Value placeholder={current ? current.name : "Choose a seller"} />
             </Select.Trigger>
             <Select.Content>
               {options.map((seller) => (
@@ -112,7 +112,7 @@ function OrderStoreAssignmentWidget() {
             disabled={!selected || save.isPending || selected === current?.id}
             onClick={() => save.mutate(selected)}
           >
-            {save.isPending ? "Saving…" : "Attach store"}
+            {save.isPending ? "Saving…" : "Attach seller"}
           </Button>
         </div>
 
@@ -123,7 +123,7 @@ function OrderStoreAssignmentWidget() {
         ) : null}
         {save.isSuccess ? (
           <Text size="small" className="text-ui-fg-subtle">
-            Store updated. The orders list now counts this order against that store.
+            Seller updated. The orders list now counts this order against that seller.
           </Text>
         ) : null}
       </div>
