@@ -111,6 +111,7 @@
   border-radius: 0.375rem;
   text-align: left;
   font-size: 0.875rem;
+  overflow: hidden;
 }
 
 .ops-search-row:hover,
@@ -126,7 +127,11 @@
 }
 
 .ops-search-row-detail {
-  flex-shrink: 0;
+  flex-shrink: 1;
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-size: 0.75rem;
   color: rgb(107 114 128);
 }
