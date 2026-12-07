@@ -13,6 +13,10 @@ const backend = __BACKEND_URL__.replace(/\/$/, "");
  *
  * Navigation uses a full page load rather than the router: this component lives outside the app's
  * router, and a record link is not worth pulling the router context up through the shell for.
+ *
+ * Layout comes from `styles/orders-responsive.css` (.ops-search-*), not utility classes: the shared
+ * stylesheet only contains the utilities the packed UI library already uses, so an unusual one is
+ * silently missing and the overlay would not dim or centre.
  */
 
 type OrderHit = {
@@ -58,23 +62,17 @@ function Row({
   onClick: () => void;
 }) {
   return (
-    <button
-      type="button"
-      onClick={onClick}
-      className="flex w-full items-start justify-between gap-3 rounded-md px-3 py-2 text-left hover:bg-ui-bg-subtle-hover focus:bg-ui-bg-subtle-hover focus:outline-none"
-    >
-      <span className="truncate text-sm text-ui-fg-base">{label}</span>
-      {detail ? <span className="shrink-0 text-xs text-ui-fg-subtle">{detail}</span> : null}
+    <button type="button" onClick={onClick} className="ops-search-row">
+      <span className="ops-search-row-label">{label}</span>
+      {detail ? <span className="ops-search-row-detail">{detail}</span> : null}
     </button>
   );
 }
 
 function Group({ title, children }: { title: string; children: React.ReactNode }) {
   return (
-    <div className="flex flex-col gap-1">
-      <div className="px-3 pt-2 text-xs font-medium uppercase tracking-wide text-ui-fg-muted">
-        {title}
-      </div>
+    <div>
+      <div className="ops-search-group-label">{title}</div>
       {children}
     </div>
   );
@@ -146,37 +144,33 @@ export default function OpsSearch() {
     results.orders.length + results.products.length + results.customers.length;
 
   return (
-    <div
-      className="fixed inset-0 z-[100] flex items-start justify-center bg-black/40 p-4 pt-24"
-      onClick={() => setOpen(false)}
-      role="presentation"
-    >
+    <div className="ops-search-overlay" onClick={() => setOpen(false)} role="presentation">
       <div
         role="dialog"
         aria-modal="true"
         aria-label="Search records"
-        className="w-full max-w-xl overflow-hidden rounded-lg border border-ui-border-base bg-ui-bg-base shadow-elevation-modal"
+        className="ops-search-dialog"
         onClick={(event) => event.stopPropagation()}
       >
-        <div className="border-b border-ui-border-base px-4 py-3">
+        <div className="ops-search-header">
           <input
             ref={inputRef}
             value={term}
             onChange={(event) => setTerm(event.target.value)}
             placeholder="Search orders, products and customers"
-            className="w-full bg-transparent text-sm text-ui-fg-base outline-none placeholder:text-ui-fg-muted"
+            className="ops-search-input"
             aria-label="Search records"
           />
         </div>
-        <div className="max-h-[60vh] overflow-y-auto p-2">
+        <div className="ops-search-body">
           {term.trim().length < 2 ? (
-            <p className="px-3 py-4 text-sm text-ui-fg-subtle">
+            <p className="ops-search-note">
               Type at least two characters — an order number, a customer email or a product name.
             </p>
           ) : loading && total === 0 ? (
-            <p className="px-3 py-4 text-sm text-ui-fg-subtle">Searching…</p>
+            <p className="ops-search-note">Searching…</p>
           ) : total === 0 ? (
-            <p className="px-3 py-4 text-sm text-ui-fg-subtle">
+            <p className="ops-search-note">
               Nothing matches “{term.trim()}”. Orders are matched on number and email, products on
               title and handle, customers on email and name.
             </p>
@@ -223,9 +217,11 @@ export default function OpsSearch() {
             </>
           )}
         </div>
-        <div className="flex items-center justify-between border-t border-ui-border-base px-4 py-2 text-xs text-ui-fg-muted">
+        <div className="ops-search-footer">
           <span>Esc to close</span>
-          <span>{loading ? "Searching…" : total > 0 ? `${total} result${total === 1 ? "" : "s"}` : ""}</span>
+          <span>
+            {loading ? "Searching…" : total > 0 ? `${total} result${total === 1 ? "" : "s"}` : ""}
+          </span>
         </div>
       </div>
     </div>
