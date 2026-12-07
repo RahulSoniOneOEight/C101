@@ -214,7 +214,7 @@ export default function SellerActivityPage() {
             </Text>
             <Text size="small" className="mt-1 text-ui-fg-subtle">
               This is the activity feed. SLA, catalog completeness and COD dues
-              are reviewed on Stores and Finance until the health metrics ship.
+              are reviewed on Sellers and Finance until the health metrics ship.
             </Text>
           </div>
           <StatusBadge color="grey">

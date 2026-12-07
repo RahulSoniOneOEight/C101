@@ -6,5 +6,9 @@
     "title": "Custom Fields",
     "description": "Manage your custom fields and configurations",
     "noFields": "No custom fields configured yet"
+  },
+  "errorBoundary": {
+    "retry": "Try again",
+    "supportHint": "If it keeps failing, copy the message above into a support request. It names the failing step."
   }
 }

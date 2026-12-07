@@ -25,3 +25,22 @@
     padding-right: 4px;
   }
 }
+
+/* Below 768px the tables are wider than the screen. Left alone they stretch the page and the
+ * operator ends up scrolling the whole console sideways to reach a column. Making the table its
+ * own scroll container keeps the page still and lets the table move on its own. */
+@media (max-width: 767px) {
+  table {
+    display: block;
+    max-width: 100%;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  table > thead,
+  table > tbody {
+    display: table;
+    width: 100%;
+    min-width: 34rem;
+  }
+}
