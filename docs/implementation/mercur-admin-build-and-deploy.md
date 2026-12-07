@@ -1,0 +1,89 @@
+# Building and deploying the admin console
+
+**Scope:** `services/backend` (Medusa + Mercur admin + seller panel).
+**Why this file exists:** the admin bundle was deployed by `docker cp` into a running container for
+weeks. A container recreate silently reverted it, and the next rebuild shipped a bundle that could
+not log in. Both failures came from build arguments that were tribal knowledge. They are recorded
+here.
+
+## 1. Build
+
+```bash
+cd services/backend
+docker build -t bazarbee-prod-medusa:<tag> \
+  --build-arg BUILDKART_ENVIRONMENT=production \
+  --build-arg PAYMENT_ADAPTER_MODE=cod \
+  --build-arg ALLOW_COD_ONLY_PRODUCTION=true \
+  --build-arg MERCUR_BACKEND_URL=https://ops.gobazarbee.com \
+  .
+```
+
+### Why each argument matters
+
+| Argument | Value | What breaks otherwise |
+|---|---|---|
+| `MERCUR_BACKEND_URL` | **`https://ops.gobazarbee.com`** | The panel calls this origin for `/auth` and `/admin`. `api.gobazarbee.com` only serves `/v1/*`; nginx returns 404 for `/auth` and `/admin` there, and a cross-origin 404 surfaces in the browser as **"Failed to fetch"** on login. |
+| `PAYMENT_ADAPTER_MODE` | `cod` | `provider` requires `RAZORPAY_KEY_ID`/`_SECRET` **at build time** and fails the `@acme/api` step. Production is COD-only. The runtime mode is set separately by compose. |
+| `ALLOW_COD_ONLY_PRODUCTION` | `true` | The payment runtime guard refuses a COD-only production build without it. |
+| `BUILDKART_ENVIRONMENT` | `production` | Defaults to `staging`; affects runtime guards baked at build time. |
+
+The Dockerfile runs **two** patch scripts before compiling:
+
+- `scripts/patch-mercur-admin.mjs` — order-list customer fallback, minor-unit money formatting, COD capture guard
+- `scripts/patch-mercur-order-search.mjs` — order search
+
+Skipping them is not a build error. It produces a console that shows `₹178,145.00` instead of
+`₹1,781.45` and `-` instead of customer emails. **A local `npm run build --workspace @acme/admin` is
+not equivalent** — it also fails to register SPA routes, so `/dashboard/login` 404s.
+
+## 2. Deploy
+
+```bash
+cd /opt/bazarbee-production
+cp -p .env .env.bak-medusa-$(date -u +%Y%m%dT%H%M%SZ)
+sed -i 's|^PROD_MEDUSA_IMAGE=.*|PROD_MEDUSA_IMAGE=bazarbee-prod-medusa:<tag>|' .env
+docker compose -f docker-compose.production.yml up -d --no-deps medusa-api medusa-worker
+```
+
+Both services share `PROD_MEDUSA_IMAGE`; recreate them together so they do not drift.
+
+The seller panel is built into the same image. Rebuilding it changes its asset hash — it is not a
+separate release, and `index-*.js` in `/app/apps/vendor/dist/assets` will differ after each build.
+
+## 3. Verify
+
+```bash
+# 1. login page renders (not the SPA's own 404)
+curl -s https://ops.gobazarbee.com/dashboard/login -o /dev/null -w '%{http_code}\n'   # 302 behind CF
+
+# 2. same-origin auth answers (through the origin, with the edge header)
+curl -s -o /dev/null -w '%{http_code}\n' -X POST http://172.16.7.13:8080/auth/user/emailpass \
+  -H 'Host: ops.gobazarbee.com' -H "X-Bazarbee-Edge: $EDGE" \
+  -H 'content-type: application/json' \
+  --data '{"email":"<admin>","password":"<password>"}'          # expect 200
+```
+
+Then, in a browser, log in: the console must land on `/dashboard/orders` with:
+- order totals in rupees (`₹1,781.45`, not `₹178,145.00`)
+- customer emails in the Customer column, not `-`
+- `Settings → Users` rendering, with the "Operator access" notice
+
+## 4. Rollback
+
+```bash
+sed -i 's|^PROD_MEDUSA_IMAGE=.*|PROD_MEDUSA_IMAGE=<previous tag>|' /opt/bazarbee-production/.env
+docker compose -f docker-compose.production.yml up -d --no-deps medusa-api medusa-worker
+```
+
+Do **not** roll back by copying a `dist/` into the container. That is the pattern this file exists to
+retire: the copy is invisible to the image, dies on the next recreate, and the failure looks like a
+mystery regression weeks later.
+
+## 5. Known coupling
+
+`medusa-api` and `medusa-worker` share one image tag. `experience-api` and `event-workers` share
+another (`PROD_EXPERIENCE_IMAGE`). After any recreate, check all four:
+
+```bash
+docker ps --format '{{.Names}}\t{{.Image}}\t{{.Status}}' | grep -E 'medusa|experience'
+```
