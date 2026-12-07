@@ -18,6 +18,7 @@ RUN bun install --frozen-lockfile
 # version-pinned patch before the panels are built.
 RUN node scripts/patch-mercur-admin.mjs
 RUN node scripts/patch-mercur-order-search.mjs
+RUN node scripts/patch-mercur-order-groups-payments.mjs
 
 # The panels MUST be built before the API, because the API's bundle-dashboards step copies them into
 # the Medusa artifact.
