@@ -19,6 +19,13 @@ http {
 
   # Origin lock for the operator host. Cloudflare adds X-Bazarbee-Edge for ops.gobazarbee.com; a
   # direct request to the origin with a spoofed Host header does not carry it and is rejected.
+  # nginx turns $cookie_* names into underscores, so a dotted cookie like connect.sid cannot be
+  # read that way (the variable would look for "connect_sid"). Match the header directly.
+  map $http_cookie $bz_console_cookie {
+    default 0;
+    "~*(^|;\s*)connect\.sid=" 1;
+  }
+
   map $host $edge_ops_host {
     default 0;
     "$PUBLIC_OPS_HOSTNAME" 1;
@@ -32,17 +39,14 @@ http {
     "10" 1;
   }
 
-  # nginx turns $cookie_* names into underscores, so a dotted cookie like connect.sid cannot be read
-  # that way (the variable would look for "connect_sid"). Match the header directly instead.
-  map $http_cookie $bz_console_cookie {
-    default 0;
-    "~*(^|;\s*)connect\.sid=" 1;
-  }
+  # Docker embedded DNS. valid=10s means a recreated container is picked up
+  # within seconds instead of leaving nginx pinned to a dead IP (502).
+  resolver 127.0.0.11 valid=10s ipv6=off;
 
-  upstream experience_api { server experience-api:9020; }
-  upstream medusa_api { server medusa-api:9010; }
-  upstream tryton_api { server tryton:8000; }
-  upstream web_app { server web:3000; }
+  upstream experience_api { zone experience_api 64k; server experience-api:9020 resolve; }
+  upstream medusa_api { zone medusa_api 64k; server medusa-api:9010 resolve; }
+  upstream tryton_api { zone tryton_api 64k; server tryton:8000 resolve; }
+  upstream web_app { zone web_app 64k; server web:3000 resolve; }
 
   server {
     listen 8080 default_server;
@@ -100,6 +104,22 @@ http {
     location = /auth/email {
       if ($host != $PUBLIC_APP_HOSTNAME) { return 404; }
       proxy_pass http://web_app;
+    }
+
+    # CSV import and product image upload: up to 12 MB and up to a minute of
+    # work (500 rows). They need their own limits; the generic admin location
+    # below keeps the 30s default. The auth gate is repeated deliberately: a
+    # regex location does not inherit another location's auth_request.
+    location ~ ^/admin/buildkart/(product-import|product-images|product-image-update)$ {
+      if ($host != $PUBLIC_OPS_HOSTNAME) { return 404; }
+      auth_request /__ops_gate;
+      error_page 401 = @ops_login_redirect;
+      error_page 403 423 = @ops_denied;
+      client_max_body_size 12m;
+      client_body_timeout 300s;
+      proxy_read_timeout 600s;
+      proxy_send_timeout 600s;
+      proxy_pass http://medusa_api;
     }
 
     # Admin console and Medusa admin API: require the BazarBee TOTP session.
