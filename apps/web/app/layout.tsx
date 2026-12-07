@@ -146,7 +146,7 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
         </main>
         <ChatDrawer signedIn={signedIn} />
         <CartConflictToast />
-        <SiteFooter />
+        <SiteFooter categories={categories} />
         <script
           type="application/ld+json"
           dangerouslySetInnerHTML={{ __html: JSON.stringify(siteJsonLd) }}

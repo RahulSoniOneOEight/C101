@@ -153,7 +153,11 @@ export function SiteHeader({
   );
 }
 
-export function SiteFooter() {
+export function SiteFooter({
+  categories = [],
+}: {
+  categories?: Array<{ id: string; label: string; slug: string }>;
+}) {
   return (
     <footer className="site-footer">
       <div className="footer-inner">
@@ -170,9 +174,14 @@ export function SiteFooter() {
           <h4>Shop</h4>
           <Link href="/">All products</Link>
           <Link href="/discover">Discover aisles</Link>
-          <Link href="/search?cat=building">Building materials</Link>
-          <Link href="/search?cat=tools">Tools &amp; hardware</Link>
-          <Link href="/search?cat=paint">Paint &amp; finishes</Link>
+          {categories.map((category) => (
+            <Link
+              key={category.id}
+              href={`/search?cat=${encodeURIComponent(category.slug)}`}
+            >
+              {category.label}
+            </Link>
+          ))}
         </div>
         <div className="footer-col">
           <h4>Account</h4>
