@@ -805,18 +805,25 @@ async function renderStaffPage(
     inviteEmail?: string;
     inviteWarning?: string;
     report?: { label: string; ok: boolean; detail: string }[];
+    undo?: { email: string; status: "active" | "disabled" };
+    inviteAnother?: boolean;
+    auditEmail?: string;
   } = {},
 ): Promise<Response> {
   if (!opsContext) return opsActorHtmlError("not-configured");
   const staff = await opsContext.staff.list();
   const requests = await opsContext.staff.listPendingRequests();
+  const csrf = issueFormToken(actor.email, opsContext.formKey);
   return opsHtml(
     opsStaffPage({
       actorEmail: actor.email,
       staff,
       requests,
-      csrf: issueFormToken(actor.email, opsContext.formKey),
+      csrf,
       ...options,
+      // The reversal form needs the same signed token the rest of the page carries, so the option
+      // stays small at the call site and the token is never stale.
+      undo: options.undo ? { ...options.undo, csrf } : undefined,
     }),
   );
 }
@@ -4081,6 +4088,7 @@ async function handle(req: Request, url: URL, cid: string): Promise<Response> {
         return renderStaffPage(auth.actor, {
           message: `Invited ${created.email}.`,
           report: steps,
+          inviteAnother: true,
           inviteEmail: created.email,
           inviteUrl: mercur.status === "created" ? mercur.url : undefined,
         });
@@ -4208,7 +4216,18 @@ async function handle(req: Request, url: URL, cid: string): Promise<Response> {
         const updated = result.staff;
         const warning = await syncOpsStaff(updated);
         if (warning) return back("error", warning);
-        return back("message", `${updated.email} is now ${updated.status} and synced.`);
+        // A disable or re-enable is one click and easy to get wrong from a long list, so the result
+        // page offers the reversal instead of asking the operator to hunt for the right row.
+        return renderStaffPage(auth.actor, {
+          message: `${updated.email} is now ${updated.status} and synced.`,
+          undo:
+            updated.status !== target.status
+              ? {
+                  email: updated.email,
+                  status: target.status === "disabled" ? "disabled" : "active",
+                }
+              : undefined,
+        });
       }
       if (action === "reset-totp") {
         const target = await opsContext.staff.get(email);
@@ -4225,7 +4244,12 @@ async function handle(req: Request, url: URL, cid: string): Promise<Response> {
         }
         const updated = await opsContext.staff.resetEnrollment(email, auth.actor.email, reason);
         if (!updated) return back("error", "Staff user not found.");
-        return back("message", `TOTP reset for ${updated.email}; they must enrol again.`);
+        // A reset cannot be undone — the old secret is gone — so the page proves what happened and
+        // points at the trail rather than leaving the operator to trust a one-line banner.
+        return renderStaffPage(auth.actor, {
+          message: `TOTP reset for ${updated.email}; they must enrol again.`,
+          auditEmail: updated.email,
+        });
       }
       return problem(400, "unknown-action", "Unknown staff action.");
     } catch (error) {

@@ -345,6 +345,12 @@ export function opsStaffPage(options: {
   inviteEmail?: string;
   inviteWarning?: string;
   report?: { label: string; ok: boolean; detail: string }[];
+  /** One-click reversal shown after an account status change. */
+  undo?: { email: string; status: "active" | "disabled"; csrf: string };
+  /** Shown after a successful invite so the operator can add the next person. */
+  inviteAnother?: boolean;
+  /** Links to the audit trail for that person after a change that cannot be undone. */
+  auditEmail?: string;
 }): string {
   const rows = options.staff.map((person) => staffRow(person, options.csrf)).join("");
   const approvals = options.requests
@@ -358,6 +364,35 @@ export function opsStaffPage(options: {
         reach the operator surfaces after TOTP enrolment.</p>
      ${options.message ? `<div class="banner ok">${escapeHtml(options.message)}</div>` : ""}
      ${options.error ? `<div class="banner err">${escapeHtml(options.error)}</div>` : ""}
+     ${
+       options.undo
+         ? `<form method="post" action="/ops/staff" class="banner ok"
+                  style="display:flex;gap:.6rem;align-items:center;justify-content:space-between">
+              <span><strong>Done.</strong> ${escapeHtml(options.undo.email)} is now
+                ${escapeHtml(options.undo.status === "disabled" ? "disabled" : "active")}. Wrong person?</span>
+              <span>
+                <input type="hidden" name="action" value="status" />
+                <input type="hidden" name="email" value="${escapeHtml(options.undo.email)}" />
+                <input type="hidden" name="status" value="${escapeHtml(options.undo.status)}" />
+                <input type="hidden" name="csrf" value="${escapeHtml(options.undo.csrf)}" />
+                <button type="submit" style="width:auto;margin:0;padding:.35rem .7rem;font-size:.78rem">Undo</button>
+              </span>
+            </form>`
+         : ""
+     }
+     ${
+       options.inviteAnother
+         ? `<div class="banner ok"><strong>Invite sent.</strong>
+              <a href="#invite">Invite another person</a></div>`
+         : ""
+     }
+     ${
+       options.auditEmail
+         ? `<div class="banner ok"><strong>Done.</strong>
+              <a href="/ops/staff/audit?email=${encodeURIComponent(options.auditEmail)}">See every
+              change for this person</a></div>`
+         : ""
+     }
      ${
        options.report && options.report.length > 0
          ? `<div class="banner ${options.report.every((step) => step.ok) ? "ok" : "err"}">
@@ -403,7 +438,7 @@ export function opsStaffPage(options: {
           <code>ops:staff:bootstrap</code> before relying on this workflow.</p>
        ${approvals || '<p class="muted">No pending requests.</p>'}
      </div>
-     <div class="invite">
+     <div class="invite" id="invite">
        <strong>Invite staff</strong>
        <form method="post" action="/ops/staff">
          <input type="hidden" name="action" value="invite" />
