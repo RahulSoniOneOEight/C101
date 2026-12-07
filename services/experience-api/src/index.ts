@@ -374,8 +374,82 @@ async function getOffersCached(
 }
 const collections = new CollectionResolver(medusa);
 
+type CatalogueCountsPayload = {
+  total: number;
+  brand_count: number;
+  categories: Record<string, number>;
+};
+
 /** Short-lived shared cache for the homepage category-count projection. */
-let catalogueCountsCache: { at: number; payload: unknown } | null = null;
+let catalogueCountsCache: { at: number; payload: CatalogueCountsPayload } | null = null;
+let catalogueCountsInFlight: Promise<CatalogueCountsPayload> | null = null;
+
+/**
+ * Product counts per category, with children rolled into their parents.
+ *
+ * Shared by /v1/catalogue/counts and by the content presentation, which hides
+ * aisles that hold no product. The in-flight promise stops the homepage from
+ * composing the same projection twice when both endpoints load together.
+ */
+async function loadCatalogueCounts(): Promise<CatalogueCountsPayload> {
+  const now = Date.now();
+  if (catalogueCountsCache && now - catalogueCountsCache.at < 60_000) {
+    return catalogueCountsCache.payload;
+  }
+  if (catalogueCountsInFlight) return catalogueCountsInFlight;
+  catalogueCountsInFlight = (async () => {
+    const origin = `http://127.0.0.1:${process.env.PORT ?? "9020"}`;
+    const all: Array<{
+      categories?: Array<{ id: string }>;
+      best_price?: { seller_name?: string } | null;
+    }> = [];
+    for (let offset = 0; offset < 5000; offset += 250) {
+      const response = await fetch(
+        `${origin}/v1/products?limit=250&offset=${offset}`,
+      );
+      if (!response.ok) break;
+      const data = (await response.json()) as { products?: typeof all };
+      const batch = data.products ?? [];
+      all.push(...batch);
+      if (batch.length < 250) break;
+    }
+    const counts: Record<string, number> = {};
+    const brands = new Set<string>();
+    for (const product of all) {
+      for (const category of product.categories ?? []) {
+        counts[category.id] = (counts[category.id] ?? 0) + 1;
+      }
+      const brand = product.best_price?.seller_name;
+      if (brand) brands.add(brand);
+    }
+
+    // Roll child counts into their parents, matching the category pages.
+    try {
+      const tree = await medusa.listProductCategories(300);
+      const parentOf = new Map(
+        tree.map((category) => [category.id, category.parent_category_id ?? null]),
+      );
+      const direct = { ...counts };
+      for (const [id, value] of Object.entries(direct)) {
+        let parent = parentOf.get(id) ?? null;
+        while (parent) {
+          counts[parent] = (counts[parent] ?? 0) + value;
+          parent = parentOf.get(parent) ?? null;
+        }
+      }
+    } catch {
+      // Counts still work without the rollup.
+    }
+    return { total: all.length, brand_count: brands.size, categories: counts };
+  })();
+  try {
+    const payload = await catalogueCountsInFlight;
+    catalogueCountsCache = { at: Date.now(), payload };
+    return payload;
+  } finally {
+    catalogueCountsInFlight = null;
+  }
+}
 
 /**
  * Category identity, cached for a minute.
@@ -7593,7 +7667,7 @@ ${input.body}
         medusa.listProductCategories(),
         cmsContent.resolveCategoryBanners(channel, locale),
       ]);
-      const roots = medusaCategories
+      let roots = medusaCategories
         .filter(
           (category) =>
             !category.parent_category_id &&
@@ -7606,6 +7680,21 @@ ${input.body}
           name: category.name,
           handle: category.handle ?? null,
         }));
+
+      // The catalogue owns the aisle list. A root with no products, directly or
+      // through its children, is an empty aisle: it used to render as a filter
+      // chip that led to zero results. Hide it, but only when the count
+      // projection actually produced something, so an outage cannot blank the nav.
+      try {
+        const counts = await loadCatalogueCounts();
+        const stocked = roots.filter(
+          (category) => (counts.categories[category.id] ?? 0) > 0,
+        );
+        if (stocked.length > 0) roots = stocked;
+      } catch {
+        // Keep every root when counts are unavailable.
+      }
+
       categories = composeStorefrontCategories(
         roots,
         editorialResolution.items,
@@ -9462,60 +9551,8 @@ ${input.body}
   // Composed once per minute and shared, so the homepage does not pull the
   // whole catalogue on every render.
   if (url.pathname === "/v1/catalogue/counts" && req.method === "GET") {
-    const now = Date.now();
-    if (catalogueCountsCache && now - catalogueCountsCache.at < 60_000) {
-      return json(catalogueCountsCache.payload);
-    }
     try {
-      const origin = `http://127.0.0.1:${process.env.PORT ?? "9020"}`;
-      const all: Array<{
-        categories?: Array<{ id: string }>;
-        best_price?: { seller_name?: string } | null;
-      }> = [];
-      for (let offset = 0; offset < 5000; offset += 250) {
-        const response = await fetch(
-          `${origin}/v1/products?limit=250&offset=${offset}`,
-        );
-        if (!response.ok) break;
-        const data = (await response.json()) as { products?: typeof all };
-        const batch = data.products ?? [];
-        all.push(...batch);
-        if (batch.length < 250) break;
-      }
-      const counts: Record<string, number> = {};
-      const brands = new Set<string>();
-      for (const product of all) {
-        for (const category of product.categories ?? []) {
-          counts[category.id] = (counts[category.id] ?? 0) + 1;
-        }
-        const brand = product.best_price?.seller_name;
-        if (brand) brands.add(brand);
-      }
-
-      // Roll child counts into their parents, matching the category pages.
-      try {
-        const tree = await medusa.listProductCategories(300);
-        const parentOf = new Map(
-          tree.map((category) => [category.id, category.parent_category_id ?? null]),
-        );
-        const direct = { ...counts };
-        for (const [id, value] of Object.entries(direct)) {
-          let parent = parentOf.get(id) ?? null;
-          while (parent) {
-            counts[parent] = (counts[parent] ?? 0) + value;
-            parent = parentOf.get(parent) ?? null;
-          }
-        }
-      } catch {
-        // Counts still work without the rollup.
-      }
-      const payload = {
-        total: all.length,
-        brand_count: brands.size,
-        categories: counts,
-      };
-      catalogueCountsCache = { at: now, payload };
-      return json(payload);
+      return json(await loadCatalogueCounts());
     } catch {
       return json({ detail: "Counts are temporarily unavailable." }, 502);
     }
