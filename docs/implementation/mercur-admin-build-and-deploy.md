@@ -51,6 +51,21 @@ One word per thing, so a screen, a menu item and a report cannot disagree:
 
 `apps/admin/src/_navigation.ts` carries the same table next to the labels it governs.
 
+## Storefront content you can change without a deploy
+
+| What | Where |
+|------|-------|
+| Job chips under "Start with the job" | **Merchandising → Job prompts** (label, aisle, hint, search words, order, shown) |
+| Product rails (Flash Deals, Best Sellers, …) | **Merchandising → Storefront layouts** |
+| Banners and category tiles | **Merchandising → Banners**, **Editorial → Category presentation** |
+
+Job prompts are validated on save against the live aisle list: an unknown aisle, an aisle with no
+stock, a duplicate aisle or an over-long label is refused with the reason, because the storefront
+falls back to the whole catalogue on an unknown slug — a bad chip would look like it works. The
+storefront picks a saved change up within a minute (`revalidate: 60`); the Experience API serves the
+list on `/v1/content/presentation`, with the code defaults in
+`apps/web/lib/discovery.ts` as the fallback when nothing is saved.
+
 ## Access-lifecycle QC
 
 The removal and re-hire paths are exercised against a real disposable operator, not a mock:
