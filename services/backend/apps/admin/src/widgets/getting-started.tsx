@@ -63,7 +63,7 @@ function GettingStartedWidget() {
 
   return (
     <Container className="flex flex-col gap-3 p-4">
-      <div className="flex items-start justify-between gap-3">
+      <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
         <div>
           <Heading level="h2">Getting started</Heading>
           <Text size="small" className="text-ui-fg-subtle">
@@ -74,6 +74,7 @@ function GettingStartedWidget() {
         <Button
           size="small"
           variant="transparent"
+          className="self-start"
           onClick={() => {
             try {
               window.localStorage.setItem(DISMISSED_KEY, "1");
