@@ -19,6 +19,7 @@ function OrderChannelFilterWidget() {
     refetchInterval: 30_000,
   });
   const summary = orders.data?.summary;
+  const views = orders.data?.views;
 
   return (
     <Container className="flex flex-col gap-3 p-4 md:flex-row md:items-center md:justify-between">
@@ -27,7 +28,8 @@ function OrderChannelFilterWidget() {
           Filter orders by channel
         </Text>
         <Text size="small" className="text-ui-fg-subtle">
-          B2B and B2C are stored on the canonical order metadata.
+          B2B and B2C are stored on the canonical order metadata. The two views answer what still
+          needs packing and what cash is outstanding.
         </Text>
       </div>
       <div className="flex flex-wrap items-center gap-2">
@@ -44,6 +46,16 @@ function OrderChannelFilterWidget() {
         <Button size="small" variant="secondary" asChild>
           <Link to="/order-channels?channel=b2b">
             B2B <span className="ml-1 tabular-nums">{summary?.b2b ?? "—"}</span>
+          </Link>
+        </Button>
+        <Button size="small" variant="secondary" asChild>
+          <Link to="/order-channels?view=unfulfilled">
+            Unfulfilled <span className="ml-1 tabular-nums">{views?.unfulfilled ?? "—"}</span>
+          </Link>
+        </Button>
+        <Button size="small" variant="secondary" asChild>
+          <Link to="/order-channels?view=cod-pending">
+            COD pending <span className="ml-1 tabular-nums">{views?.codPending ?? "—"}</span>
           </Link>
         </Button>
       </div>

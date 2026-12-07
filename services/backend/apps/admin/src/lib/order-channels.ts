@@ -1,6 +1,7 @@
 declare const __BACKEND_URL__: string;
 
 export type OrderChannel = "all" | "b2b" | "b2c";
+export type OrderView = "all" | "unfulfilled" | "cod-pending";
 
 export interface OrderChannelItem {
   id: string;
@@ -11,17 +12,25 @@ export interface OrderChannelItem {
   currency_code: string;
   channel: "b2b" | "b2c" | "unknown";
   status: string | null;
+  fulfillment_status: string | null;
+  payment_status: string | null;
 }
 
 export interface OrderChannelResponse {
   items: OrderChannelItem[];
   count: number;
   channel: OrderChannel;
+  view: OrderView;
   summary: {
     all: number;
     b2b: number;
     b2c: number;
     unknown: number;
+  };
+  views: {
+    all: number;
+    unfulfilled: number;
+    codPending: number;
   };
 }
 
@@ -29,10 +38,11 @@ const backend = __BACKEND_URL__.replace(/\/$/, "");
 
 export async function fetchOrderChannels(
   channel: OrderChannel,
-  options: { limit?: number; offset?: number } = {},
+  options: { limit?: number; offset?: number; view?: OrderView } = {},
 ): Promise<OrderChannelResponse> {
   const params = new URLSearchParams({
     channel,
+    view: options.view ?? "all",
     limit: String(options.limit ?? 100),
     offset: String(options.offset ?? 0),
   });
