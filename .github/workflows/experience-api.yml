@@ -38,6 +38,10 @@ jobs:
       - run: bun run test:cms-content
       - run: bun run src/scripts/layout-sections-test.ts
       - run: bun run src/scripts/section-products-test.ts
+      # Pure unit tests: no database, Redis or Medusa. They cover the removal guard that keeps the
+      # last superadmin from being locked out, and the staff page's reversal/invite affordances.
+      - run: bun run test:ops-offboard-guard
+      - run: bun run src/scripts/ops-staff-page-test.ts
 
   payment-guard:
     name: Medusa payment production guard
