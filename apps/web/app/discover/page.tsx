@@ -97,7 +97,7 @@ export default async function DiscoverPage() {
               name="q"
               type="search"
               placeholder={
-                hindi ? "सीमेंट, टाइल, पेंट, औज़ार खोजें…" : "Search cement, tiles, paint, tools…"
+                hindi ? "बीज, पंप, पाइप खोजें…" : "Search seeds, pumps, pipes…"
               }
               autoComplete="off"
             />

@@ -31,7 +31,7 @@ const outfit = localFont({
 const SITE_URL = "https://gobazarbee.com";
 const SITE_NAME = "BazarBee";
 const SITE_DESCRIPTION =
-  "BazarBee is the storefront for home and business buyers — building materials, paint, tools and more, delivered to your doorstep.";
+  "BazarBee is the storefront for home and business buyers — seeds, water pumps, irrigation pipes, roofing, cement and electricals, delivered to your doorstep.";
 
 export const metadata: Metadata = {
   metadataBase: new URL(SITE_URL),

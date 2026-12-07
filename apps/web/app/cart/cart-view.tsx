@@ -227,7 +227,8 @@ export function CartView({ catalogue = [] }: { catalogue?: ComposedProduct[] }) 
         <span className="eyebrow">Your cart</span>
         <h1>Your cart is empty</h1>
         <p className="muted">
-          Add building materials, paint or tools and they&apos;ll show up here, ready for checkout.
+          Add seeds, pumps, pipes or building materials and they&apos;ll show up here, ready for
+          checkout.
         </p>
         <Link className="button button-lg" href="/search">
           Start shopping

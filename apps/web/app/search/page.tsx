@@ -77,9 +77,9 @@ export async function generateMetadata({
   }
 
   return {
-    title: "Shop building materials, paint and tools",
+    title: "Shop seeds, pumps, irrigation, roofing and electricals",
     description:
-      "Browse the BazarBee catalogue for building materials, paint, tools, lighting, bathroom fittings and more. Compare seller offers and get doorstep delivery.",
+      "Browse seeds and fertilizers, water pumps, irrigation pipes, roofing sheets, cement and motor capacitors. Compare seller offers and get doorstep delivery.",
     alternates: { canonical: "/search" },
   };
 }

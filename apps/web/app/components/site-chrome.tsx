@@ -50,8 +50,8 @@ export function SiteHeader({
 }) {
   const hindi = locale === "hi-IN";
   const searchPlaceholder = hindi
-    ? "सीमेंट, औज़ार, पेंट खोजें…"
-    : "Search cement, tools, paint…";
+    ? "बीज, पंप, पाइप खोजें…"
+    : "Search seeds, pumps, pipes…";
   const accountLabel = signedIn ? (hindi ? "अकाउंट" : "Account") : (hindi ? "साइन इन" : "Sign in");
   return (
     <>

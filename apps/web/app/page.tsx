@@ -53,8 +53,8 @@ function DefaultHero({ featured }: { featured: ComposedProduct | null }) {
           <span className="hero-accent">delivered to your site.</span>
         </h1>
         <p className="hero-lead">
-          Shop building materials, paint, tools and everyday essentials at prices made for every
-          buyer — with GST invoices and doorstep delivery.
+          Shop seeds, water pumps, irrigation pipes, roofing, cement and electrical essentials at
+          prices made for every buyer — with GST invoices and doorstep delivery.
         </p>
         <div className="hero-actions">
           <Link className="button button-lg" href="/search">
