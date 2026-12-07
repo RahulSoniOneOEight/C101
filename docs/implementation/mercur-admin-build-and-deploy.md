@@ -51,6 +51,21 @@ One word per thing, so a screen, a menu item and a report cannot disagree:
 
 `apps/admin/src/_navigation.ts` carries the same table next to the labels it governs.
 
+## Access-lifecycle QC
+
+The removal and re-hire paths are exercised against a real disposable operator, not a mock:
+
+```bash
+bun run ops:offboard-qc  qc.lifecycle.<date>@bazarbee.test   # creates, then removes
+bun run ops:reinstate-qc qc.lifecycle.<date>@bazarbee.test   # same three steps the button does
+bun run ops:qc-cleanup   qc.lifecycle.<date>@bazarbee.test   # deletes every trace
+```
+
+Run them inside the experience-api container, where the Cloudflare and database credentials
+already live. `ops-qc-cleanup` removes the directory row, its audit records, the Access group
+membership and any Mercur invites — without it the directory slowly fills with test people, which
+is exactly the "access you cannot see" problem the staff directory exists to prevent.
+
 `apps/admin/vite.config.ts` splits vendor code (react, router, query, the UI kit, icons, radix) into
 their own cacheable chunks; the entry chunk is 6.2 MB (1.44 MB gzip) instead of 6.9 MB (1.64 MB).
 

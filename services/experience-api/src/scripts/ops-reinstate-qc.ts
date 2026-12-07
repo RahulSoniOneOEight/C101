@@ -97,6 +97,10 @@ const userRow = await commerce.query(
   'SELECT count(*)::int AS n FROM "user" WHERE lower(email) = lower($1) AND deleted_at IS NULL',
   [email],
 );
+const pendingInvite = await commerce.query(
+  "SELECT count(*)::int AS n FROM invite WHERE lower(email) = lower($1) AND accepted = false AND deleted_at IS NULL",
+  [email],
+);
 const audit = await staff.auditTrail(email, 50);
 const events = audit.map((row) => String((row as { action?: unknown }).action ?? ""));
 const offboarded = events.filter((action) => action === "staff.offboarded").length;
@@ -106,7 +110,10 @@ const checks = {
   startedFromRemovedState: startsRemoved,
   directoryActive: after?.status === "active",
   backInAccessGroup: groupAfter === true,
-  mercurAccountActive: (userRow.rows[0] as { n: number }).n === 1,
+  // Someone who never accepted the first invite has no account yet; a live pending invite is the
+  // end state in that case, and a restored account is the end state for everyone else.
+  mercurAccessRestored:
+    (userRow.rows[0] as { n: number }).n === 1 || (pendingInvite.rows[0] as { n: number }).n === 1,
   accessStepsOk: restoredSteps.every((step) => step.ok),
   oneOffboardRecord: offboarded === 1,
   oneReinstateRecord: reinstated === 1,

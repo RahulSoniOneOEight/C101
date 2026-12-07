@@ -24,6 +24,8 @@
     "test:ops-staff-policy": "bun run src/scripts/ops-staff-policy-test.ts",
     "ops:invite-qc": "bun run src/scripts/ops-invite-qc.ts",
     "ops:offboard-qc": "bun run src/scripts/ops-offboard-qc.ts",
+    "ops:reinstate-qc": "bun run src/scripts/ops-reinstate-qc.ts",
+    "ops:qc-cleanup": "bun run src/scripts/ops-qc-cleanup.ts",
     "test:ops-offboard-guard": "bun run src/scripts/ops-offboard-guard-test.ts",
     "ops:lifecycle-qc": "bun run src/scripts/ops-lifecycle-qc.ts",
     "test:ops-gate": "bun run src/scripts/ops-gate-test.ts",
