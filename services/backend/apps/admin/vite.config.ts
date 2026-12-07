@@ -54,9 +54,22 @@ export default defineConfig(({ mode }) => {
           // The dashboard SDK ships the whole administration surface. Split
           // stable vendor code so repeat visits reuse it instead of fetching
           // the entry chunk again.
-          manualChunks: {
-            react: ['react', 'react-dom', 'react-router-dom'],
-            query: ['@tanstack/react-query'],
+          //
+          // A function rather than a map: the map form only covers packages
+          // listed here and silently leaves everything else (the UI kit, the
+          // icon set, radix) in the entry chunk — which is why the entry was
+          // 6.9 MB. These are the packages that never change between deploys,
+          // so they are also the ones worth keeping in the browser cache.
+          manualChunks(id) {
+            if (!id.includes("node_modules")) return;
+            if (id.includes("node_modules/react-router")) return "react-router";
+            if (id.includes("node_modules/react-dom")) return "react";
+            if (id.includes("node_modules/react/")) return "react";
+            if (id.includes("@tanstack")) return "query";
+            if (id.includes("@medusajs/ui")) return "medusajs-ui";
+            if (id.includes("@medusajs/icons")) return "medusajs-icons";
+            if (id.includes("@radix-ui")) return "radix";
+            return;
           },
         },
       },
