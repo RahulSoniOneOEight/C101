@@ -1,6 +1,7 @@
 import Link from "next/link";
 import type { Metadata } from "next";
 import {
+  getCatalogueCounts,
   getStorefrontPresentation,
   listAllProducts,
   listCategories,
@@ -9,7 +10,7 @@ import {
   type ComposedProduct,
   type StorefrontCategory,
 } from "@/lib/experience-api";
-import { CATEGORIES, categoryBySlug, searchProducts } from "@/lib/catalogue";
+import { searchProducts } from "@/lib/catalogue";
 import {
   DISCOUNT_BANDS,
   FLAG_OPTIONS,
@@ -30,7 +31,7 @@ import {
 import { GUIDED_PROMPTS, guidedSearchHref, resolveGuidedPrompt } from "@/lib/discovery";
 import { deliveryPromise, deliveryRank } from "@/lib/delivery-promise";
 import { getStorefrontLocale } from "@/lib/locale";
-import { imageSources, productsInStorefrontCategory } from "@/lib/storefront";
+import { imageSources } from "@/lib/storefront";
 import { CategoryIcon } from "../components/category-icon";
 import { CatalogueFilters } from "../components/catalogue-filters";
 import { DragScroll } from "../components/drag-scroll";
@@ -145,63 +146,57 @@ export default async function SearchPage({
   const guided = mode === "guided" || mode === "ai" ? resolveGuidedPrompt(q) : null;
   const requestedCat = cat ?? guided?.categorySlug;
 
-  // Resolve the URL slug against the full category tree, so subcategories work too.
-  let catalogueCategory: CatalogueCategory | null = null;
-  let categoryFilterIds: string[] = [];
-  if (requestedCat) {
-    try {
-      const categories = await listCategories();
-      catalogueCategory =
-        categories.find((candidate) => candidate.handle === requestedCat) ?? null;
-      if (catalogueCategory) {
-        // A parent page includes its children, matching the rollup counts.
-        categoryFilterIds = [
-          catalogueCategory.id,
-          ...categories
-            .filter((candidate) => candidate.parent_id === catalogueCategory?.id)
-            .map((candidate) => candidate.id),
-        ];
-      }
-    } catch {
-      catalogueCategory = null;
-    }
+  // One source of truth: the catalogue tree. Presentation only decorates it.
+  let catalogueCategories: CatalogueCategory[] = [];
+  try {
+    catalogueCategories = await listCategories();
+  } catch {
+    catalogueCategories = [];
   }
+  const catalogueCategory = requestedCat
+    ? (catalogueCategories.find((candidate) => candidate.handle === requestedCat) ?? null)
+    : null;
+  // A parent page includes its children, matching the rollup counts.
+  const categoryFilterIds = catalogueCategory
+    ? [
+        catalogueCategory.id,
+        ...catalogueCategories
+          .filter((candidate) => candidate.parent_id === catalogueCategory.id)
+          .map((candidate) => candidate.id),
+      ]
+    : [];
 
   let products: ComposedProduct[] = [];
   let cmsCategories: StorefrontCategory[] = [];
   let loadError = "";
 
-  const [productsResult, presentationResult] = await Promise.allSettled([
+  const [productsResult, presentationResult, countsResult] = await Promise.allSettled([
     categoryFilterIds.length > 0
       ? listCategoryProducts(categoryFilterIds)
       : listAllProducts(),
     getStorefrontPresentation("b2c", locale),
+    getCatalogueCounts(),
   ]);
   if (productsResult.status === "fulfilled") products = productsResult.value;
   if (presentationResult.status === "fulfilled") {
     cmsCategories = presentationResult.value.categories ?? [];
   }
   if (productsResult.status === "rejected") loadError = (productsResult.reason as Error).message;
+  const counts = new Map(
+    Object.entries(
+      countsResult.status === "fulfilled" ? countsResult.value.categories : {},
+    ),
+  );
 
   const cmsCategory = cmsCategories.find((candidate) => candidate.slug === requestedCat);
-  const legacyCategory =
-    cmsCategory || catalogueCategory ? undefined : categoryBySlug(requestedCat);
-  const categoryLabel =
-    cmsCategory?.label ?? legacyCategory?.name ?? catalogueCategory?.name;
-  const categorySlug =
-    cmsCategory?.slug ?? legacyCategory?.slug ?? catalogueCategory?.handle;
+  const categoryLabel = cmsCategory?.label ?? catalogueCategory?.name;
+  const categorySlug = catalogueCategory?.handle ?? cmsCategory?.slug;
+  // A slug that matches nothing must not silently show the whole catalogue.
+  const categoryMissing = Boolean(requestedCat && !catalogueCategory && !cmsCategory);
   const effectiveQuery = guided?.query ?? q;
   const displayQuery = guided ? "" : q;
 
-  let scope = products;
-  if (catalogueCategory) {
-    // The API already returned only this category.
-    scope = products;
-  } else if (cmsCategory) {
-    scope = productsInStorefrontCategory(products, cmsCategory);
-  } else if (legacyCategory) {
-    scope = products.filter((product) => searchProducts([product], "", legacyCategory).length > 0);
-  }
+  const scope = catalogueCategory ? products : categoryMissing ? [] : products;
   const searched = searchProducts(scope, effectiveQuery);
   const brandOptionsList = brandOptions(searched);
   const priceOptions: FilterOption[] = PRICE_BANDS.map((band) => ({
@@ -250,11 +245,13 @@ export default async function SearchPage({
     const query = next.toString();
     return query ? `/search?${query}` : "/search";
   };
-  const heading = categoryLabel
-    ? categoryLabel
-    : effectiveQuery.trim()
-      ? (locale === "hi-IN" ? `“${effectiveQuery.trim()}” के नतीजे` : `Results for “${effectiveQuery.trim()}”`)
-      : (locale === "hi-IN" ? "सभी उत्पाद" : "All products");
+  const heading = categoryMissing
+    ? (locale === "hi-IN" ? "श्रेणी नहीं मिली" : "Category not found")
+    : categoryLabel
+      ? categoryLabel
+      : effectiveQuery.trim()
+        ? (locale === "hi-IN" ? `“${effectiveQuery.trim()}” के नतीजे` : `Results for “${effectiveQuery.trim()}”`)
+        : (locale === "hi-IN" ? "सभी उत्पाद" : "All products");
   const bannerImage = imageSources(cmsCategory?.banner_image_uri, 1600);
   const filterHref = (overrides: Partial<CatalogueHrefState> = {}) =>
     catalogueHref({
@@ -268,6 +265,42 @@ export default async function SearchPage({
       ...overrides,
     });
 
+  // Chips come from the presentation when it has entries (it is catalogue-derived now),
+  // otherwise straight from the catalogue tree. No hardcoded taxonomy.
+  const chipCategories =
+    cmsCategories.length > 0
+      ? cmsCategories
+          .filter((category) => Boolean(category.slug))
+          .map((category) => ({
+            id: category.category_id,
+            slug: category.slug as string,
+            label: category.label,
+            iconKey: category.icon_key,
+          }))
+      : catalogueCategories
+          .filter(
+            (category) => !category.parent_id && (counts.get(category.id) ?? 0) > 0,
+          )
+          .map((category) => ({
+            id: category.id,
+            slug: category.handle,
+            label: category.name,
+            iconKey: category.handle,
+          }));
+
+  // Second level: the stocked children of the selected aisle, or of its parent
+  // when a child is selected, so sibling navigation never disappears.
+  const siblingParentId = catalogueCategory
+    ? (catalogueCategory.parent_id ?? catalogueCategory.id)
+    : null;
+  const subCategories = siblingParentId
+    ? catalogueCategories.filter(
+        (candidate) =>
+          candidate.parent_id === siblingParentId &&
+          (counts.get(candidate.id) ?? 0) > 0,
+      )
+    : [];
+
   return (
     <section className="catalogue-page">
       <nav className="breadcrumb" aria-label="Breadcrumb">
@@ -275,6 +308,12 @@ export default async function SearchPage({
         <span aria-hidden="true">/</span>
         <span>{categoryLabel ?? "Shop"}</span>
       </nav>
+
+      {categoryMissing ? (
+        <div className="notice err" role="alert">
+          That category is no longer in the catalogue. Pick a current aisle above.
+        </div>
+      ) : null}
 
       {guided ? (
         <div className="guided-panel" role="status">
@@ -393,32 +432,36 @@ export default async function SearchPage({
         <Link className={!categoryLabel ? "filter-chip active" : "filter-chip"} href={filterHref({ cat: undefined })}>
           All
         </Link>
-        {cmsCategories.length > 0
-          ? cmsCategories.map((candidate) => (
-              <Link
-                key={candidate.category_id}
-                className={categorySlug === candidate.slug ? "filter-chip active" : "filter-chip"}
-                href={filterHref({ cat: candidate.slug })}
-              >
-                <CategoryIcon
-                  iconKey={candidate.icon_key}
-                  label={candidate.label}
-                  size={14}
-                />
-                {candidate.label}
-              </Link>
-            ))
-          : CATEGORIES.map((candidate) => (
-              <Link
-                key={candidate.slug}
-                className={categorySlug === candidate.slug ? "filter-chip active" : "filter-chip"}
-                href={filterHref({ cat: candidate.slug })}
-              >
-                <CategoryIcon label={candidate.name} iconKey={candidate.slug} size={14} />
-                {candidate.name}
-              </Link>
-            ))}
+        {chipCategories.map((candidate) => (
+          <Link
+            key={candidate.id}
+            className={
+              categorySlug === candidate.slug ||
+              Boolean(catalogueCategory?.parent_id && candidate.id === catalogueCategory.parent_id)
+                ? "filter-chip active"
+                : "filter-chip"
+            }
+            href={filterHref({ cat: candidate.slug })}
+          >
+            <CategoryIcon iconKey={candidate.iconKey} label={candidate.label} size={14} />
+            {candidate.label}
+          </Link>
+        ))}
       </DragScroll>
+
+      {subCategories.length > 0 ? (
+        <DragScroll className="filter-bar" ariaLabel="Subcategories">
+          {subCategories.map((candidate) => (
+            <Link
+              key={candidate.id}
+              className={categorySlug === candidate.handle ? "filter-chip active" : "filter-chip"}
+              href={filterHref({ cat: candidate.handle })}
+            >
+              {candidate.name}
+            </Link>
+          ))}
+        </DragScroll>
+      ) : null}
 
       <form className="inline-search catalogue-search" action="/search" role="search">
         {categorySlug ? <input type="hidden" name="cat" value={categorySlug} /> : null}

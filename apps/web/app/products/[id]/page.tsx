@@ -7,7 +7,6 @@ import {
   resolveVariant,
   type ProductDetail,
 } from "@/lib/experience-api";
-import { categoryForProduct } from "@/lib/catalogue";
 import { deliveryPromise } from "@/lib/delivery-promise";
 import { productDeliveryNote } from "@/lib/storefront";
 import { ProductImage } from "../../components/product-image";
@@ -70,7 +69,8 @@ function ProductView({
 }) {
   const { variant, offer } = resolveVariant(product, variantSku);
   const variants = product.variants ?? [];
-  const category = categoryForProduct(product);
+  // Breadcrumbs and structured data use the product's real catalogue category.
+  const category = product.categories?.[0] ?? null;
   const discount =
     offer?.discount_percent ??
     (offer?.list_amount_minor && offer.list_amount_minor > offer.unit_amount_minor
@@ -143,7 +143,7 @@ function ProductView({
       "@type": "ListItem",
       position: 2,
       name: category.name,
-      item: `https://gobazarbee.com/search?cat=${encodeURIComponent(category.slug)}`,
+      item: `https://gobazarbee.com/search?q=${encodeURIComponent(category.name)}`,
     });
   }
   breadcrumbItems.push({
@@ -172,7 +172,9 @@ function ProductView({
         <span aria-hidden="true">/</span>
         {category ? (
           <>
-            <Link href={`/search?cat=${category.slug}`}>{category.name}</Link>
+            <Link href={`/search?q=${encodeURIComponent(category.name)}`}>
+              {category.name}
+            </Link>
             <span aria-hidden="true">/</span>
           </>
         ) : null}

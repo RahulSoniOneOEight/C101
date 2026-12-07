@@ -10,7 +10,6 @@ import {
   type StorefrontBanner,
   type StorefrontPresentation,
 } from "@/lib/experience-api";
-import { CATEGORIES, productsInCategory } from "@/lib/catalogue";
 import { GUIDED_PROMPTS, guidedSearchHref } from "@/lib/discovery";
 import { getStorefrontLocale } from "@/lib/locale";
 import {
@@ -321,35 +320,13 @@ export default async function HomePage() {
               );
             })}
           </DragScroll>
-        ) : (
-          <DragScroll className="category-lane" ariaLabel="Shop by category">
-            {CATEGORIES.map((category, index) => {
-              const count = productsInCategory(products, category).length;
-              return (
-                <Link
-                  className={`category-tile ${categoryTone(index)}`}
-                  key={category.slug}
-                  href={`/search?cat=${category.slug}`}
-                >
-                  <span className="category-icon">
-                    <CategoryIcon label={category.name} iconKey={category.slug} />
-                  </span>
-                  <span className="category-name">{category.name}</span>
-                  <span className="category-blurb">{category.blurb}</span>
-                  <span className="category-count">
-                    {count} {hindi ? "उत्पाद" : count === 1 ? "product" : "products"} →
-                  </span>
-                </Link>
-              );
-            })}
-          </DragScroll>
-        )}
+        ) : null}
       </section>
 
       <DiscoveryEntry
         categoryCountValue={
           visibleCmsCategories.filter((category) => (counts.get(category.category_id) ?? 0) > 0)
-            .length || CATEGORIES.length
+            .length
         }
         brandCount={brandCount}
         locale={locale}

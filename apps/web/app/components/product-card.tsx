@@ -1,7 +1,6 @@
 import Link from "next/link";
 import { formatMoney } from "@/lib/money";
 import type { ComposedProduct } from "@/lib/experience-api";
-import { categoryForProduct } from "@/lib/catalogue";
 import { productDeliveryNote, productStockNote } from "@/lib/storefront";
 import { ProductImage } from "./product-image";
 import { QuickAdd } from "./quick-add";
@@ -10,7 +9,8 @@ import { WishlistButton } from "./wishlist-button";
 /** Shared catalogue tile used on the home page, category pages and search results. */
 export function ProductCard({ product }: { product: ComposedProduct }) {
   const offer = product.best_price;
-  const category = categoryForProduct(product);
+  // The catalogue owns category identity; the card shows the product's real aisle.
+  const category = product.categories?.[0] ?? null;
   const note = [productDeliveryNote(product), productStockNote(offer)].filter(Boolean).join(" · ");
   const discount =
     offer?.discount_percent ??
