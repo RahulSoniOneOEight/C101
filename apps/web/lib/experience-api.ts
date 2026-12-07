@@ -187,11 +187,22 @@ export interface StorefrontCategory {
   presentation_source?: string;
 }
 
+export interface GuidedPromptConfig {
+  id: string;
+  label: string;
+  category_slug: string;
+  hint: string;
+  keywords: string[];
+  rank: number;
+}
+
 export interface StorefrontPresentation {
   locale: string;
   channel: "b2c" | "b2b";
   banners: StorefrontBanner[];
   categories: StorefrontCategory[];
+  /** Console-managed "Start with the job" chips. Absent on older API builds. */
+  guided_prompts?: GuidedPromptConfig[];
   source?: string;
   freshness?: unknown;
 }

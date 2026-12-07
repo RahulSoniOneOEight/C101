@@ -53,19 +53,48 @@ export const GUIDED_PROMPTS: GuidedPrompt[] = [
 ];
 
 /**
+ * Turn the console-managed list into prompts the storefront can render.
+ *
+ * The presentation payload wins whenever it carries any rows, so an operator's edit takes effect
+ * without a deploy. The code defaults above are the fallback for a fresh environment, an older API
+ * build, or a failed read — the section must never render empty.
+ */
+export function promptsFromPresentation(presentation?: {
+  guided_prompts?: Array<{
+    label: string;
+    category_slug: string;
+    hint?: string;
+    keywords?: string[];
+  }>;
+} | null): GuidedPrompt[] {
+  const rows = presentation?.guided_prompts ?? [];
+  const usable = rows
+    .filter((row) => row.label?.trim() && row.category_slug?.trim())
+    .map<GuidedPrompt>((row) => ({
+      label: row.label.trim(),
+      categorySlug: row.category_slug.trim(),
+      query: "",
+      hint: row.hint?.trim() ?? "",
+      keywords: (row.keywords ?? []).map((word) => word.trim().toLowerCase()).filter(Boolean),
+    }));
+  return usable.length > 0 ? usable : GUIDED_PROMPTS;
+}
+
+/**
  * Resolve a free-text task to a guided prompt. Exact label matches win; otherwise a keyword match
  * is used. Returns null when the text is ordinary product search, so callers fall back to the
  * regular query path.
  */
-export function resolveGuidedPrompt(input: string): GuidedPrompt | null {
+export function resolveGuidedPrompt(
+  input: string,
+  prompts: readonly GuidedPrompt[] = GUIDED_PROMPTS,
+): GuidedPrompt | null {
   const value = input.trim().toLowerCase();
   if (!value) return null;
-  const exact = GUIDED_PROMPTS.find((prompt) => prompt.label.toLowerCase() === value);
+  const exact = prompts.find((prompt) => prompt.label.toLowerCase() === value);
   if (exact) return exact;
   return (
-    GUIDED_PROMPTS.find((prompt) =>
-      prompt.keywords.some((keyword) => value.includes(keyword)),
-    ) ?? null
+    prompts.find((prompt) => prompt.keywords.some((keyword) => value.includes(keyword))) ?? null
   );
 }
 

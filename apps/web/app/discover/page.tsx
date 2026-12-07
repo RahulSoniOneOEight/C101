@@ -6,7 +6,7 @@ import {
   type StorefrontCategory,
 } from "@/lib/experience-api";
 import { getStorefrontLocale } from "@/lib/locale";
-import { GUIDED_PROMPTS, guidedSearchHref } from "@/lib/discovery";
+import { guidedSearchHref, promptsFromPresentation } from "@/lib/discovery";
 import {
   categoryCount,
   imageSources,
@@ -50,6 +50,10 @@ export default async function DiscoverPage() {
   if (presentationResult.status === "fulfilled") {
     categories = presentationResult.value.categories ?? [];
   }
+
+  const guidedPrompts = promptsFromPresentation(
+    presentationResult.status === "fulfilled" ? presentationResult.value : null,
+  );
 
   const counts = categoryCount(products, categories);
   const visibleCategories = categories.filter(
@@ -137,7 +141,7 @@ export default async function DiscoverPage() {
           </div>
         </div>
         <div className="discover-task-grid">
-          {GUIDED_PROMPTS.map((prompt) => (
+          {guidedPrompts.map((prompt) => (
             <Link
               className="discover-task-card"
               key={prompt.label}

@@ -64,6 +64,12 @@ import { NatsPublisher, eventSubject } from "./events/nats-publisher.js";
 import { appContent, resolveContent, type AppLocale } from "./content/app-content.js";
 import { CmsContentAdapter, buildBannerPreview } from "./content/cms-adapter.js";
 import {
+  DEFAULT_JOB_PROMPTS,
+  JobPromptStore,
+  validateJobPrompts,
+  type JobPromptCategory,
+} from "./content/job-prompts.js";
+import {
   composeOffers,
   composeVariantPrices,
   type B2bPricingSnapshot,
@@ -166,6 +172,7 @@ const withEvidenceUrls = (record: ReturnCase) => ({
 const boughtTogether = new BoughtTogetherStore(config.experienceDatabaseUrl);
 const privilegedAudit = new PrivilegedAuditStore(config.experienceDatabaseUrl);
 const cmsContentStore = new CmsContentStore(config.experienceDatabaseUrl);
+const jobPrompts = new JobPromptStore(config.experienceDatabaseUrl);
 const cmsContent = new CmsContentAdapter(
   {
     baseUrl: config.cmsBaseUrl,
@@ -391,6 +398,32 @@ let catalogueCountsInFlight: Promise<CatalogueCountsPayload> | null = null;
  * aisles that hold no product. The in-flight promise stops the homepage from
  * composing the same projection twice when both endpoints load together.
  */
+/**
+ * Live aisles with their product counts, for the job-prompt picker.
+ *
+ * Counts are the same rollup the storefront uses (a parent includes its children), so the number
+ * the operator sees in the console is the number the shopper would land on.
+ */
+async function jobPromptCategories(): Promise<JobPromptCategory[]> {
+  const [categoryList, counts] = await Promise.all([
+    medusa.listProductCategories(),
+    loadCatalogueCounts(),
+  ]);
+  return categoryList
+    .filter(
+      (category) =>
+        !category.parent_category_id &&
+        category.is_active !== false &&
+        category.is_internal !== true,
+    )
+    .map((category) => ({
+      handle: category.handle ?? "",
+      name: category.name,
+      count: counts.categories[category.id] ?? 0,
+    }))
+    .filter((category) => category.handle.length > 0);
+}
+
 async function loadCatalogueCounts(): Promise<CatalogueCountsPayload> {
   const now = Date.now();
   if (catalogueCountsCache && now - catalogueCountsCache.at < 60_000) {
@@ -7710,11 +7743,36 @@ ${input.body}
     }
 
     const generatedAt = new Date().toISOString();
+    // Console-managed job chips, falling back to the code defaults when nothing has been saved.
+    const promptPayload = (prompt: {
+      id: string;
+      label: string;
+      category_slug: string;
+      hint: string;
+      keywords: string[];
+      rank: number;
+    }) => ({
+      id: prompt.id,
+      label: prompt.label,
+      category_slug: prompt.category_slug,
+      hint: prompt.hint,
+      keywords: prompt.keywords,
+      rank: prompt.rank,
+    });
+    let guidedPrompts = DEFAULT_JOB_PROMPTS.map(promptPayload);
+    try {
+      const stored = await jobPrompts.list();
+      if (stored.length > 0) guidedPrompts = stored.map(promptPayload);
+    } catch (error) {
+      console.warn("[experience-api] job prompts read failed:", (error as Error).message);
+    }
+
     return json({
       locale,
       channel,
       banners,
       categories,
+      guided_prompts: guidedPrompts,
       generated_at: generatedAt,
       source: `${bannerSource}+category:${categorySource}`,
       freshness: {
@@ -7734,8 +7792,45 @@ ${input.body}
     });
   }
 
-  if (url.pathname === "/v1/content/curated-collections" && req.method === "GET") {
-    const locale = (url.searchParams.get("locale") ?? "en-IN") as AppLocale;
+  /**
+   * Job prompts for the "Start with the job" chips.
+   *
+   * Read returns the saved rows, the code defaults and the live aisles with their stock counts, so
+   * the console can offer a picker instead of a free-text slug. Write validates before saving: an
+   * aisle that does not exist, or has no products, is refused rather than stored and silently
+   * falling back to the whole catalogue on the storefront.
+   */
+  if (url.pathname === "/v1/admin/job-prompts" && req.method === "GET") {
+    const operator = await requireAnyRole(req, ["marketplace_operator"]);
+    if ("response" in operator) return operator.response;
+    const [stored, categories] = await Promise.all([
+      jobPrompts.listAll(),
+      jobPromptCategories(),
+    ]);
+    return json({ prompts: stored, defaults: DEFAULT_JOB_PROMPTS, categories });
+  }
+
+  if (url.pathname === "/v1/admin/job-prompts" && req.method === "POST") {
+    const operator = await requireAnyRole(req, ["marketplace_operator"]);
+    if ("response" in operator) return operator.response;
+    let payload: unknown;
+    try {
+      payload = await req.json();
+    } catch {
+      return problem(400, "invalid-request-body", "Expected a JSON body.");
+    }
+    const body = (payload ?? {}) as { prompts?: unknown };
+    const categories = await jobPromptCategories();
+    const { prompts, errors } = validateJobPrompts(body.prompts, categories);
+    if (errors.length > 0) {
+      return problem(400, "invalid-job-prompts", errors.join(" "), { errors });
+    }
+    const actor = operator.user?.id ?? "admin_console";
+    const saved = await jobPrompts.replaceAll(prompts, actor);
+    return json({ prompts: saved });
+  }
+
+  if (url.pathname === "/v1/content/curated-collections" && req.method === "GET") {    const locale = (url.searchParams.get("locale") ?? "en-IN") as AppLocale;
     const channelParam = url.searchParams.get("channel");
     const channel: StorefrontChannel = channelParam === "b2b" ? "b2b" : "b2c";
     try {

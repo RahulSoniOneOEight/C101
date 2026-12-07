@@ -10,7 +10,7 @@ import {
   type StorefrontBanner,
   type StorefrontPresentation,
 } from "@/lib/experience-api";
-import { GUIDED_PROMPTS, guidedSearchHref } from "@/lib/discovery";
+import { guidedSearchHref, promptsFromPresentation } from "@/lib/discovery";
 import { getStorefrontLocale } from "@/lib/locale";
 import {
   bannerBody,
@@ -140,10 +140,12 @@ function CampaignStrip({
 function DiscoveryEntry({
   categoryCountValue,
   brandCount,
+  prompts,
   locale,
 }: {
   categoryCountValue: number;
   brandCount: number;
+  prompts: ReturnType<typeof promptsFromPresentation>;
   locale: "en-IN" | "hi-IN";
 }) {
   const hindi = locale === "hi-IN";
@@ -180,7 +182,7 @@ function DiscoveryEntry({
         </Link>
       </div>
       <div className="discovery-prompts">
-        {GUIDED_PROMPTS.map((prompt) => (
+        {prompts.map((prompt) => (
           <Link key={prompt.label} className="project-chip" href={guidedSearchHref(prompt)}>
             <span aria-hidden="true">✦</span>
             {prompt.label}
@@ -329,6 +331,7 @@ export default async function HomePage() {
             .length
         }
         brandCount={brandCount}
+        prompts={promptsFromPresentation(presentation)}
         locale={locale}
       />
 

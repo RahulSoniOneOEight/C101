@@ -28,7 +28,7 @@ import {
   type CatalogueHrefState,
   type FilterOption,
 } from "@/lib/catalogue-filters";
-import { GUIDED_PROMPTS, guidedSearchHref, resolveGuidedPrompt } from "@/lib/discovery";
+import { guidedSearchHref, promptsFromPresentation, resolveGuidedPrompt } from "@/lib/discovery";
 import { deliveryPromise, deliveryRank } from "@/lib/delivery-promise";
 import { getStorefrontLocale } from "@/lib/locale";
 import { imageSources } from "@/lib/storefront";
@@ -142,8 +142,13 @@ export default async function SearchPage({
   const locale = await getStorefrontLocale();
 
   // Guided search maps a household task to the closest stocked aisle. It is deterministic and
-  // never claims to be a generative answer; the banner says exactly what was matched.
-  const guided = mode === "guided" || mode === "ai" ? resolveGuidedPrompt(q) : null;
+  // never claims to be a generative answer; the banner says exactly what was matched. The prompt
+  // list comes from the console, so a task added there resolves here without a deploy.
+  const presentationResult = await getStorefrontPresentation("b2c", locale).catch(() => null);
+  const cmsCategoriesEarly = presentationResult?.categories ?? [];
+  const guidedPrompts = promptsFromPresentation(presentationResult);
+  const guided =
+    mode === "guided" || mode === "ai" ? resolveGuidedPrompt(q, guidedPrompts) : null;
   const requestedCat = cat ?? guided?.categorySlug;
 
   // One source of truth: the catalogue tree. Presentation only decorates it.
@@ -167,20 +172,16 @@ export default async function SearchPage({
     : [];
 
   let products: ComposedProduct[] = [];
-  let cmsCategories: StorefrontCategory[] = [];
+  const cmsCategories: StorefrontCategory[] = cmsCategoriesEarly;
   let loadError = "";
 
-  const [productsResult, presentationResult, countsResult] = await Promise.allSettled([
+  const [productsResult, countsResult] = await Promise.allSettled([
     categoryFilterIds.length > 0
       ? listCategoryProducts(categoryFilterIds)
       : listAllProducts(),
-    getStorefrontPresentation("b2c", locale),
     getCatalogueCounts(),
   ]);
   if (productsResult.status === "fulfilled") products = productsResult.value;
-  if (presentationResult.status === "fulfilled") {
-    cmsCategories = presentationResult.value.categories ?? [];
-  }
   if (productsResult.status === "rejected") loadError = (productsResult.reason as Error).message;
   const counts = new Map(
     Object.entries(
@@ -334,7 +335,7 @@ export default async function SearchPage({
       {!guided ? (
         <div className="guided-links" aria-label="Guided shopping">
           <span>Start with a job:</span>
-          {GUIDED_PROMPTS.map((prompt) => (
+          {guidedPrompts.map((prompt) => (
             <Link key={prompt.label} className="project-chip project-chip-sm" href={guidedSearchHref(prompt)}>
               {prompt.label}
             </Link>
