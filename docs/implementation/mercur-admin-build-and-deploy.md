@@ -75,6 +75,9 @@ Then, in a browser, log in: the console must land on `/dashboard/orders` with:
 - order totals in rupees (`₹1,781.45`, not `₹178,145.00`)
 - customer emails in the Customer column, not `-`
 - `Settings → Users` rendering, with the "Operator access" notice
+- the Payment column agreeing with the order page (both say Captured, not "Not paid")
+- the "Getting started" card above the table, and the same page at 390px with no sideways page scroll
+- opening `/dashboard/orders/<not-an-id>` showing the 404 **and the reason**, with Try again
 
 ## 4. Rollback
 
