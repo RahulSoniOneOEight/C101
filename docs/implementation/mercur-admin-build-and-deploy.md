@@ -27,10 +27,18 @@ docker build -t bazarbee-prod-medusa:<tag> \
 | `ALLOW_COD_ONLY_PRODUCTION` | `true` | The payment runtime guard refuses a COD-only production build without it. |
 | `BUILDKART_ENVIRONMENT` | `production` | Defaults to `staging`; affects runtime guards baked at build time. |
 
-The Dockerfile runs **two** patch scripts before compiling:
+The Dockerfile runs **four** patch scripts before compiling:
 
 - `scripts/patch-mercur-admin.mjs` — order-list customer fallback, minor-unit money formatting, COD capture guard
 - `scripts/patch-mercur-order-search.mjs` — order search
+- `scripts/patch-mercur-order-groups-payments.mjs` — the orders-list payment badge (Mercur reads it from `orders.cart.payment_collection`, which cart-less orders do not have)
+- `scripts/patch-mercur-error-page.mjs` — the route error page prints the status and the underlying message, with a retry
+
+Each fails the build loudly if its anchor is gone, so a Mercur upgrade cannot quietly ship an
+unpatched console.
+
+`apps/admin/vite.config.ts` splits vendor code (react, router, query, the UI kit, icons, radix) into
+their own cacheable chunks; the entry chunk is 6.2 MB (1.44 MB gzip) instead of 6.9 MB (1.64 MB).
 
 Skipping them is not a build error. It produces a console that shows `₹178,145.00` instead of
 `₹1,781.45` and `-` instead of customer emails. **A local `npm run build --workspace @acme/admin` is
