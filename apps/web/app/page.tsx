@@ -347,7 +347,10 @@ export default async function HomePage() {
       </section>
 
       <DiscoveryEntry
-        categoryCountValue={visibleCmsCategories.length || CATEGORIES.length}
+        categoryCountValue={
+          visibleCmsCategories.filter((category) => (counts.get(category.category_id) ?? 0) > 0)
+            .length || CATEGORIES.length
+        }
         brandCount={brandCount}
         locale={locale}
       />
