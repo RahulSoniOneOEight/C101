@@ -5443,13 +5443,16 @@ textarea:focus-visible {
   .discovery-chip {
     justify-content: flex-start;
   }
+  /* The job chips used to become a sideways rail here, which silently put half the jobs off-screen
+   * with no scroll affordance. There are four of them; letting them wrap shows every task at once. */
   .discovery-prompts {
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    padding-bottom: 4px;
+    flex-wrap: wrap;
+    overflow-x: visible;
+    padding-bottom: 0;
   }
   .project-chip {
-    flex: 0 0 auto;
+    flex: 0 1 auto;
+    max-width: 100%;
   }
   .discover-category-grid,
   .brand-grid {
