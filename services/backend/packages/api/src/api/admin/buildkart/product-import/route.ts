@@ -16,6 +16,12 @@ import {
 import { updateOfferPricing } from "../../../../lib/offer-pricing";
 import { isB2bPricingConfigured, saveB2bPricing } from "../../../../lib/b2b-pricing";
 import { parseImportB2bPricing } from "../../../../lib/product-import-b2b";
+import {
+  duplicateSkuIndexes,
+  parseImportStock,
+  resolveImportChannels,
+  type SalesChannelOption,
+} from "../../../../lib/product-import-channels";
 import { hasPermission } from "../../../../lib/rbac";
 
 type ImportRow = {
@@ -128,7 +134,7 @@ export async function POST(
       }),
       query.graph({
         entity: "sales_channel",
-        fields: ["id", "name"],
+        fields: ["id", "name", "is_disabled"],
         pagination: { take: 50, skip: 0 },
       }),
     ]);
@@ -145,14 +151,14 @@ export async function POST(
       String(row.id),
     ]),
   );
-  const b2cChannel = (channels ?? []).find((row: any) =>
-    /b2c/i.test(String(row.name ?? "")),
-  );
   const actorId =
     (req.auth_context as { actor_id?: string } | undefined)?.actor_id ??
     "admin_console";
 
   const results: RowResult[] = [];
+  // Validate used to mark both copies of a repeated SKU "ready"; apply then
+  // failed the second one, so the button promised more than the file could make.
+  const duplicateRows = new Set(duplicateSkuIndexes(rows));
 
   // Configuration preflight: a missing B2B group is a batch-level problem, so
   // fail the rows that need it before anything is written. Otherwise the error
@@ -178,6 +184,11 @@ export async function POST(
     if (!sellerName) errors.push("seller is required");
     if (!listMajor) errors.push("b2c_list_price is required");
     if (!sellingMajor) errors.push("b2c_selling_price is required");
+    if (duplicateRows.has(index)) {
+      errors.push(
+        `SKU "${sku}" appears more than once in this file - keep one row per SKU`,
+      );
+    }
 
     const categoryId = categoryIdByName.get(categoryName.toLowerCase());
     const sellerId =
@@ -211,6 +222,23 @@ export async function POST(
     if (listMinor !== null && sellingMinor !== null && sellingMinor > listMinor) {
       errors.push("b2c_selling_price cannot exceed b2c_list_price");
     }
+
+    // Resolve the channel in preflight (apply reuses the same answer). A row
+    // that cannot be placed in a channel must fail here: creating it anyway
+    // publishes a product that no storefront page can open.
+    const channelPlan = resolveImportChannels({
+      requested: row.channel,
+      channels: (channels ?? []) as SalesChannelOption[],
+      configuredStorefrontId:
+        process.env.MEDUSA_B2C_SALES_CHANNEL_ID?.trim() || null,
+    });
+    if (!channelPlan.ok) errors.push(channelPlan.error);
+
+    // A blank cell means "keep the starter stock"; only an explicit number
+    // overrides it. Reading a blank as 0 imported every product as out of
+    // stock while the row still reported success.
+    const stock = parseImportStock(row.stock_quantity);
+    if (stock.error) errors.push(stock.error);
 
     // Local image references are resolved by the admin page before import. A
     // raw filename reaching the API means the upload step was skipped; storing
@@ -320,18 +348,9 @@ export async function POST(
             seller_id: sellerId,
           },
         ],
-        sales_channel_ids: (() => {
-          const wanted = clean(row.channel).toLowerCase();
-          const ids: string[] = [];
-          if (wanted !== "b2b" && b2cChannel?.id) ids.push(String(b2cChannel.id));
-          if (wanted === "b2b" || wanted === "both") {
-            const b2bChannel = (channels ?? []).find((candidate: any) =>
-              /b2b/i.test(String(candidate.name ?? "")),
-            );
-            if (b2bChannel?.id) ids.push(String(b2bChannel.id));
-          }
-          return ids;
-        })(),
+        // Resolved in preflight so validate and apply agree. Never empty:
+        // a product with no channel is published but invisible.
+        sales_channel_ids: channelPlan.ok ? channelPlan.ids : [],
       };
 
       const saved = await saveStudioProduct(
@@ -378,8 +397,8 @@ export async function POST(
         });
       }
 
-      const requestedStock = Number(clean(row.stock_quantity));
-      if (Number.isInteger(requestedStock) && requestedStock >= 0) {
+      if (stock.value !== null) {
+        const requestedStock = stock.value;
         try {
           const { data: sellerRows } = await query.graph({
             entity: "seller",
