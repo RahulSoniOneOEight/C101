@@ -1190,7 +1190,11 @@ a {
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
-  min-height: 2.7em;
+  /* Reserve exactly two lines. A taller reservation (the mobile rule used 3.4em) lets the clamped
+     third line paint into the extra height and get sliced by overflow:hidden, which is what cut
+     "Capacitor" in half on a 390px phone. */
+  min-height: calc(2 * 1.35em);
+  max-height: calc(2 * 1.35em);
 }
 .product-seller {
   margin: 0;
@@ -4393,7 +4397,8 @@ textarea:focus-visible {
   }
   .product-title {
     font-size: 13px;
-    min-height: 3.4em;
+    min-height: calc(2 * 1.35em);
+    max-height: calc(2 * 1.35em);
   }
   .product-category {
     font-size: 12px;
