@@ -124,6 +124,15 @@ http {
       proxy_pass http://medusa_api;
     }
 
+    # Logging out of the console must also end the operator session. Otherwise the next visit to
+    # /dashboard is re-minted by /ops/sso and the person appears to be signed straight back in.
+    location = /auth/session {
+      if ($request_method = DELETE) {
+        add_header Set-Cookie "bz_ops_session=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0" always;
+      }
+      proxy_pass http://medusa_api;
+    }
+
     # Seller portal and shared auth/assets: Cloudflare Access only, no BazarBee TOTP.
     # Sellers stay on the Mercur seller login.
     location ~ ^/(seller|vendor|auth|static|uploads)(/|$) {
