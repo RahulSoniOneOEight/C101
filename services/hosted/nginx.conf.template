@@ -67,6 +67,9 @@ http {
     # Unauthenticated gated requests go to the TOTP page. The login handler redirects an
     # unenrolled user onward to /ops/enroll.
     location @ops_login_redirect {
+      # A request that needs the operator session and has none is a signed-out request: end any
+      # stale console cookie here as well, so a logout cannot leave the browser half-signed-in.
+      add_header Set-Cookie "bz_ops_session=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0" always;
       # Old invite links carry ?token=..., which $uri drops. Point the invite path at the stable
       # entry that resolves the token server-side instead of losing it.
       if ($uri ~ ^/dashboard/invite) { return 302 https://$host/ops/login?next=/ops/invite; }
@@ -113,6 +116,12 @@ http {
       if ($uri ~ ^/dashboard/(login|invite)) { set $bz_console_entry 0; }
       if ($http_accept !~* text/html) { set $bz_console_entry 0; }
       if ($bz_console_cookie = 1) { set $bz_console_entry 0; }
+
+      # Reaching the login page means "signed out": end the operator session here too, so a
+      # logout that only deleted the Mercur session cannot be silently re-minted by /ops/sso.
+      if ($uri = /dashboard/login) {
+        add_header Set-Cookie "bz_ops_session=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0" always;
+      }
       # One bounce is enough: if the session cookie did not stick, fall through to the login form
       # instead of redirecting forever.
       if ($arg_sso = 1) { set $bz_console_entry 0; }
