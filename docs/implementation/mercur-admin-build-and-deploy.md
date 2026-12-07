@@ -1,4 +1,4 @@
-# Building and deploying the admin console
+﻿# Building and deploying the admin console
 
 **Scope:** `services/backend` (Medusa + Mercur admin + seller panel).
 **Why this file exists:** the admin bundle was deployed by `docker cp` into a running container for
@@ -55,9 +55,9 @@ One word per thing, so a screen, a menu item and a report cannot disagree:
 
 | What | Where |
 |------|-------|
-| Job chips under "Start with the job" | **Merchandising → Job prompts** (label, aisle, hint, search words, order, shown) |
-| Product rails (Flash Deals, Best Sellers, …) | **Merchandising → Storefront layouts** |
-| Banners and category tiles | **Merchandising → Banners**, **Editorial → Category presentation** |
+| Job chips under "Start with the job" | **Merchandising -> Job prompts** (label, aisle, hint, search words, order, shown) |
+| Product rails (Flash Deals, Best Sellers, ...) | **Merchandising -> Storefront layouts** |
+| Banners and category tiles | **Merchandising -> Banners**, **Editorial -> Category presentation** |
 
 Job prompts are validated on save against the live aisle list: an unknown aisle, an aisle with no
 stock, a duplicate aisle or an over-long label is refused with the reason, because the storefront
