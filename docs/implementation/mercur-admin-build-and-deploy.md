@@ -78,6 +78,9 @@ Then, in a browser, log in: the console must land on `/dashboard/orders` with:
 - the Payment column agreeing with the order page (both say Captured, not "Not paid")
 - the "Getting started" card above the table, and the same page at 390px with no sideways page scroll
 - opening `/dashboard/orders/<not-an-id>` showing the 404 **and the reason**, with Try again
+- `Ctrl/⌘K` opening the record search (orders, products, customers), not just page navigation
+- Order channels → **Unfulfilled** and **COD pending** views showing only the orders that qualify
+- an order page offering **Store**, and the orders list counting a store for it once chosen
 
 ## 4. Rollback
 
