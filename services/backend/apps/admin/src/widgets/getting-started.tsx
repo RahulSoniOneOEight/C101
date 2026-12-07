@@ -1,7 +1,6 @@
 import { Button, Container, Heading, Text } from "@medusajs/ui";
 import { defineWidgetConfig } from "@mercurjs/dashboard-sdk";
 import { useEffect, useState } from "react";
-import { Link } from "react-router-dom";
 
 /**
  * Getting-started card on the Orders list.
@@ -13,6 +12,9 @@ import { Link } from "react-router-dom";
  *
  * The card is a checklist of the four things that actually block a first order, each linking to the
  * page that does it. It is dismissed per browser, because it is guidance and not a status report.
+ *
+ * Every link is a plain anchor, not a router Link: the staff directory is served by a different app
+ * on the same origin, and client-side navigation to it would land on this console's 404 page.
  */
 
 const DISMISSED_KEY = "bz.ops.getting-started.dismissed";
@@ -20,20 +22,22 @@ const DISMISSED_KEY = "bz.ops.getting-started.dismissed";
 const steps = [
   {
     title: "Add products",
-    detail: "Catalogue what you sell. Each product needs a seller and a price before checkout accepts it.",
-    href: "/products",
+    detail:
+      "Catalogue what you sell. Each product needs a seller and a price before checkout accepts it.",
+    href: "/dashboard/products",
     action: "Open catalog",
   },
   {
     title: "Attach sellers",
-    detail: "A product with no seller cannot be ordered. Sellers carry the offer, the stock and the payout.",
-    href: "/stores",
+    detail:
+      "A product with no seller cannot be ordered. Sellers carry the offer, the stock and the payout.",
+    href: "/dashboard/stores",
     action: "Open sellers",
   },
   {
     title: "Set COD rules",
     detail: "Cash on delivery is the live payment method. Set the collection and settlement terms here.",
-    href: "/cod",
+    href: "/dashboard/cod",
     action: "Open COD",
   },
   {
@@ -92,7 +96,7 @@ function GettingStartedWidget() {
               {step.detail}
             </Text>
             <Button size="small" variant="secondary" className="mt-2" asChild>
-              <Link to={step.href}>{step.action}</Link>
+              <a href={step.href}>{step.action}</a>
             </Button>
           </div>
         ))}
