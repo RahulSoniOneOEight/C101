@@ -4,9 +4,9 @@ How categories, subcategories and product types are created and changed in produ
 one does to the storefront. Everything here is done in `https://ops.gobazarbee.com` unless a section
 says otherwise.
 
-The category tree and counts were read from the live Experience API on 2026-12-08.
-The simpler admin creation flow described below is implemented in source but requires an
-authorized deployment before it is available in the production console.
+The category tree and counts were checked against the live Experience API on 2026-12-08.
+The simpler admin creation flow below was released to production on 2026-12-08 with
+`bazarbee-prod-medusa:5297dd36-catflow` (API and worker together).
 
 ## Categories and subcategories — Catalog -> Categories
 
@@ -25,8 +25,8 @@ selector. Choose None for a root; only roots can be parents. An existing name un
 parent or an existing URL handle triggers a warning and a link to the existing category. Media and
 icon editing remain on the category detail page after creation.
 
-Until the source is deployed, production still has the older two-step **Details -> Organize Ranking**
-drag-to-nest flow.
+The existing 14 subcategories were already under their requested parents when this flow was
+released. Do not create duplicate entries for them.
 
 ### Re-nest or reorder later
 
@@ -76,7 +76,7 @@ POST /admin/product-categories
 | Merchandising -> Storefront layouts | product rails on the home page |
 | Merchandising -> Job prompts | the "Start with the job" chips (validated against live aisles) |
 
-## Quick-create verification and release gate (2026-12-08)
+## Quick-create verification and production release (2026-12-08)
 
 - Admin and API TypeScript checks, admin lint, five focused unit tests and the COD-only static admin
   build passed. The build was checked for the replacement create route and the parent-page widget.
@@ -84,6 +84,22 @@ POST /admin/product-categories
   root selection, parent-page button, duplicate warning, "Create & add another", parent id and
   append ranks passed. Desktop and 390px screenshots were reviewed; no console errors in the final
   preview.
-- The API and UI are a single bundle: the new form needs the direct children and ranks added to
-  `GET /admin/buildkart/categories`. Do not deploy the UI alone. A write cycle against an isolated
-  preview database and authorized production deployment are still pending.
+- The production-configured pinned image passed an isolated Postgres/Redis rehearsal: an ephemeral
+  admin logged in, created a root and two children via the real API, and read back their parent IDs
+  and append ranks. Unauthenticated category-reference reads were refused. The disposable preview
+  containers, database volume and generated credentials were removed after release.
+- The API and UI are one bundle: the form needs direct children and ranks in the read-only
+  `GET /admin/buildkart/categories` response. Both shipped in image
+  `bazarbee-prod-medusa:5297dd36-catflow` (`sha256:e18182c42876fae8ac131ed585077c840f358a548beceab12102c524d3f78d9d`).
+  API and worker both became healthy/running after the image swap. Production remains COD-only.
+- Production database backup:
+  `/opt/bazarbee-backups/medusa-pre-catflow-5297dd36-20261208T104336Z.dump`
+  (restore manifest validated); previous image:
+  `bazarbee-prod-medusa:f6d92c9e-catmove`. The `.env` pre-release copy is
+  `/opt/bazarbee-production/.env.bak-catflow-5297dd36-20261208T104407Z`.
+- Post-release checks: dashboard login page 200 internally, admin category reference 401 without
+  auth, and the live Experience API still has exactly 6 roots, 14 existing children and 102 ready
+  products with names/counts matching the 2026-12-08 request. No production categories or product
+  assignments were written. External access redirects to Cloudflare Access as expected. An operator
+  with Access/TOTP must still visually check the signed-in production form; automated authenticated
+  production UI verification was not possible without an operator session.
