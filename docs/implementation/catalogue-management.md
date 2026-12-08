@@ -100,6 +100,13 @@ POST /admin/product-categories
 - Post-release checks: dashboard login page 200 internally, admin category reference 401 without
   auth, and the live Experience API still has exactly 6 roots, 14 existing children and 102 ready
   products with names/counts matching the 2026-12-08 request. No production categories or product
-  assignments were written. External access redirects to Cloudflare Access as expected. An operator
-  with Access/TOTP must still visually check the signed-in production form; automated authenticated
-  production UI verification was not possible without an operator session.
+  assignments were written. External access redirects to Cloudflare Access as expected.
+- Browser QC of the deployed image (`5297dd36-catflow`) against a fresh disposable database
+  (2026-12-08): real login, Catalog -> Categories list, **Create** link opening the new form,
+  duplicate name/handle warning with Create disabled, root creation toast and detail page,
+  **Add subcategory** on the parent page with the parent preselected, **Create & add another**
+  keeping the parent and clearing the name, and two children persisted with append ranks 0 and 1.
+  Desktop screenshots were reviewed; 390px render had zero horizontal overflow. The disposable
+  containers, database volume and generated credentials were removed afterwards. Production
+  categories were not touched and no console errors occurred.
+
