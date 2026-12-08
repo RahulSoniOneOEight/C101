@@ -209,6 +209,12 @@ bun test src/tryton
 
 bun run typecheck
 (no output; exit 0)
+
+bunx tsc --noEmit -p tsconfig.json   # services/backend/packages/api
+(no output; exit 0)
+
+bun run build                        # services/backend/apps/admin
+built successfully
 ```
 
 ## 8. Not yet verified
