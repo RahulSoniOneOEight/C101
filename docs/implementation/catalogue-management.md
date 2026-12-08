@@ -4,7 +4,9 @@ How categories, subcategories and product types are created and changed in produ
 one does to the storefront. Everything here is done in `https://ops.gobazarbee.com` unless a section
 says otherwise.
 
-Verified against the running console and database on 2026-12-08.
+The category tree and counts were read from the live Experience API on 2026-12-08.
+The simpler admin creation flow described below is implemented in source but requires an
+authorized deployment before it is available in the production console.
 
 ## Categories and subcategories — Catalog -> Categories
 
@@ -12,27 +14,33 @@ The console manages a Medusa category tree: a category with a parent is a subcat
 
 ### Create a subcategory
 
-1. **Catalog -> Categories -> Create.**
-2. **Details** step: `Title` (required), `Handle` (optional, derived from the title), `Description`,
-   `Status` (Active / Inactive), `Visibility` (Public / Internal), `Media`, `Icon`. Then **Continue**.
-3. **Organize Ranking** step: the drawer lists the whole tree with the new row at the top marked
-   **New**. Drag that row by its grip and drop it **indented under the parent**, then position it
-   among its siblings. Keyboard: focus the row, **space** to pick up, arrows to move, **space** to
-   drop.
-4. **Save.**
+1. **Catalog -> Categories -> [parent category] -> Add subcategory.**
+2. Enter a name; the suggested URL handle can be edited. The parent is preselected. Optionally
+   enter a description; expand Advanced settings for status or visibility.
+3. **Create subcategory**, or **Create & add another** to keep the same parent and enter the next
+   child. New categories append at the end; reorder separately if needed.
 
-The Details step has **no parent field**. The parent exists only as that drag-and-drop indentation.
+The main **Catalog -> Categories -> Create** action opens the same form, with a **Parent category**
+selector. Choose None for a root; only roots can be parents. An existing name under the chosen
+parent or an existing URL handle triggers a warning and a link to the existing category. Media and
+icon editing remain on the category detail page after creation.
+
+Until the source is deployed, production still has the older two-step **Details -> Organize Ranking**
+drag-to-nest flow.
 
 ### Re-nest or reorder later
 
-Categories list -> **Edit ranking** (the same organiser for every row), or a row's `...` -> Edit.
+Categories list -> **Edit ranking** (organiser for every row), or a row's `...` -> Edit.
 
 ### Rules that matter
 
-- **Two levels.** The storefront lists only roots as aisles and rolls products up from **direct
-  children**. A grandchild exists in the console but never appears under its root's aisle or count.
-- **The handle is the contract.** It is the URL slug and what job prompts, filters and saved links
-  store (for example `seeds-&-fertilizers`). Renaming the title does not change the handle.
+- **Two levels.** The storefront lists roots as aisles; aisle product queries and child navigation
+  consider only direct children. The counts API does roll up deeper descendants, which means a
+  grandchild could inflate the count without its products appearing in the aisle. The quick-create
+  parent picker therefore permits roots only; do not create grandchildren via ranking.
+- **The handle is the URL contract.** It is what job prompts, filters and saved links store (for
+  example `seeds-&-fertilizers`). Renaming the title does not change the handle; changing the
+  handle itself can break old links.
 - **Empty aisles are hidden from shoppers.** A root whose rollup count is zero is dropped from the
   storefront payload; it stays visible in the console.
 - **Delete is a soft delete.** Product links survive; the category leaves the tree.
@@ -43,10 +51,10 @@ Categories list -> **Edit ranking** (the same organiser for every row), or a row
 
 ```
 POST /admin/product-categories
-  { "name", "handle", "parent_category_id", "is_active", "visibility" }
+  { "name", "handle", "parent_category_id", "rank", "is_active", "is_internal" }
 ```
 
-`parent_category_id` is what makes it a subcategory; rank/order is a separate update.
+`parent_category_id` is what makes it a subcategory; `rank` appends it after current siblings.
 
 ## Product types
 
@@ -67,3 +75,15 @@ POST /admin/product-categories
 | Merchandising -> Banners | banner records, including category banners |
 | Merchandising -> Storefront layouts | product rails on the home page |
 | Merchandising -> Job prompts | the "Start with the job" chips (validated against live aisles) |
+
+## Quick-create verification and release gate (2026-12-08)
+
+- Admin and API TypeScript checks, admin lint, five focused unit tests and the COD-only static admin
+  build passed. The build was checked for the replacement create route and the parent-page widget.
+- Local Vite/Playwright preview used mocked authenticated API responses (no production writes):
+  root selection, parent-page button, duplicate warning, "Create & add another", parent id and
+  append ranks passed. Desktop and 390px screenshots were reviewed; no console errors in the final
+  preview.
+- The API and UI are a single bundle: the new form needs the direct children and ranks added to
+  `GET /admin/buildkart/categories`. Do not deploy the UI alone. A write cycle against an isolated
+  preview database and authorized production deployment are still pending.
