@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { notFound } from "next/navigation";
 import type { Metadata } from "next";
 import {
   getCatalogueCounts,
@@ -192,8 +193,10 @@ export default async function SearchPage({
   const cmsCategory = cmsCategories.find((candidate) => candidate.slug === requestedCat);
   const categoryLabel = cmsCategory?.label ?? catalogueCategory?.name;
   const categorySlug = catalogueCategory?.handle ?? cmsCategory?.slug;
-  // A slug that matches nothing must not silently show the whole catalogue.
+  // A slug that matches nothing is a dead link: a 404 is honest, and it must never
+  // silently fall back to the whole catalogue.
   const categoryMissing = Boolean(requestedCat && !catalogueCategory && !cmsCategory);
+  if (categoryMissing) notFound();
   const effectiveQuery = guided?.query ?? q;
   const displayQuery = guided ? "" : q;
 
@@ -246,13 +249,11 @@ export default async function SearchPage({
     const query = next.toString();
     return query ? `/search?${query}` : "/search";
   };
-  const heading = categoryMissing
-    ? (locale === "hi-IN" ? "श्रेणी नहीं मिली" : "Category not found")
-    : categoryLabel
-      ? categoryLabel
-      : effectiveQuery.trim()
-        ? (locale === "hi-IN" ? `“${effectiveQuery.trim()}” के नतीजे` : `Results for “${effectiveQuery.trim()}”`)
-        : (locale === "hi-IN" ? "सभी उत्पाद" : "All products");
+  const heading = categoryLabel
+    ? categoryLabel
+    : effectiveQuery.trim()
+      ? (locale === "hi-IN" ? `“${effectiveQuery.trim()}” के नतीजे` : `Results for “${effectiveQuery.trim()}”`)
+      : (locale === "hi-IN" ? "सभी उत्पाद" : "All products");
   const bannerImage = imageSources(cmsCategory?.banner_image_uri, 1600);
   const filterHref = (overrides: Partial<CatalogueHrefState> = {}) =>
     catalogueHref({
@@ -309,12 +310,6 @@ export default async function SearchPage({
         <span aria-hidden="true">/</span>
         <span>{categoryLabel ?? "Shop"}</span>
       </nav>
-
-      {categoryMissing ? (
-        <div className="notice err" role="alert">
-          That category is no longer in the catalogue. Pick a current aisle above.
-        </div>
-      ) : null}
 
       {guided ? (
         <div className="guided-panel" role="status">

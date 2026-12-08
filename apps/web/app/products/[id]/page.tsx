@@ -69,8 +69,14 @@ function ProductView({
 }) {
   const { variant, offer } = resolveVariant(product, variantSku);
   const variants = product.variants ?? [];
-  // Breadcrumbs and structured data use the product's real catalogue category.
+  // Breadcrumbs and structured data use the product's real catalogue category, and the
+  // canonical category URL when the payload carries its handle.
   const category = product.categories?.[0] ?? null;
+  const categoryHref = category
+    ? category.handle
+      ? `/search?cat=${encodeURIComponent(category.handle)}`
+      : `/search?q=${encodeURIComponent(category.name)}`
+    : null;
   const discount =
     offer?.discount_percent ??
     (offer?.list_amount_minor && offer.list_amount_minor > offer.unit_amount_minor
@@ -143,7 +149,7 @@ function ProductView({
       "@type": "ListItem",
       position: 2,
       name: category.name,
-      item: `https://gobazarbee.com/search?q=${encodeURIComponent(category.name)}`,
+      item: `https://gobazarbee.com${categoryHref}`,
     });
   }
   breadcrumbItems.push({
@@ -172,9 +178,7 @@ function ProductView({
         <span aria-hidden="true">/</span>
         {category ? (
           <>
-            <Link href={`/search?q=${encodeURIComponent(category.name)}`}>
-              {category.name}
-            </Link>
+            <Link href={categoryHref ?? "/search"}>{category.name}</Link>
             <span aria-hidden="true">/</span>
           </>
         ) : null}

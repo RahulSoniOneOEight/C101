@@ -1,6 +1,7 @@
 import {
   duplicateSkuIndexes,
   parseImportStock,
+  productHandlePreview,
   resolveImportChannels,
 } from "../product-import-channels";
 
@@ -132,6 +133,36 @@ describe("parseImportStock", () => {
     // Number() alone would read these as 1000 and 16.
     expect(parseImportStock("1e3").error).toContain("whole number");
     expect(parseImportStock("0x10").error).toContain("whole number");
+  });
+});
+
+describe("productHandlePreview", () => {
+  it("matches handles the catalogue already carries", () => {
+    expect(productHandlePreview("Bioseed 2001 Wheat Seeds – 20 kg Bag")).toBe(
+      "bioseed-2001-wheat-seeds-20-kg-bag",
+    );
+    expect(
+      productHandlePreview(
+        "GM 3257 OOOH 4+1 Extension Board | Power Strip with Safety Shutters – 2 Meters",
+      ),
+    ).toBe(
+      "gm-3257-oooh-41-extension-board-power-strip-with-safety-shutters-2-meters",
+    );
+    expect(
+      productHandlePreview(
+        "CERA Chevron Dual Flush Concealed Cistern with Full Frame (Without Knob), B1110111",
+      ),
+    ).toBe(
+      "cera-chevron-dual-flush-concealed-cistern-with-full-frame-without-knob-b1110111",
+    );
+  });
+
+  it("collides 2.5 µF with 25 µF, the case that failed in production", () => {
+    expect(
+      productHandlePreview("EPCOS (TDK) 2.5 µF 440 V AC Motor Run Capacitor"),
+    ).toBe(
+      productHandlePreview("EPCOS (TDK) 25 µF 440 V AC Motor Run Capacitor"),
+    );
   });
 });
 

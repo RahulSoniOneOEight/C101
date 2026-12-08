@@ -111,6 +111,24 @@ export function parseImportStock(raw: unknown): StockResolution {
 }
 
 /**
+ * Preview of the product handle Medusa generates from a title.
+ *
+ * Derived from the handles the catalogue already carries: lowercase, punctuation and
+ * symbols stripped, Unicode letters and numbers kept (so "µF" and "½" survive), spaces
+ * collapsed to hyphens. This is what makes "2.5 µF" and "25 µF" collide: the dot is a
+ * symbol, so both become "25".
+ */
+export function productHandlePreview(title: string): string {
+  return String(title ?? "")
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s-]/gu, "")
+    .trim()
+    .replace(/\s+/g, "-")
+    .replace(/-+/g, "-")
+    .replace(/^-+|-+$/g, "");
+}
+
+/**
  * Indexes of rows whose SKU already appeared earlier in the same file.
  * Validate used to mark both copies "ready" and apply then failed the second
  * one, so the button promised more products than the file could produce.

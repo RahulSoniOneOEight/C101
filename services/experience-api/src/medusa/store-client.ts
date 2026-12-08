@@ -41,6 +41,7 @@ const PRODUCT_FIELDS = [
   "metadata",
   "categories.id",
   "categories.name",
+  "categories.handle",
   "categories.parent_category_id",
   "tags.id",
   "tags.value",

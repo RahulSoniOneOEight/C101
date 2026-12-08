@@ -19,6 +19,7 @@ import { parseImportB2bPricing } from "../../../../lib/product-import-b2b";
 import {
   duplicateSkuIndexes,
   parseImportStock,
+  productHandlePreview,
   resolveImportChannels,
   type SalesChannelOption,
 } from "../../../../lib/product-import-channels";
@@ -160,6 +161,22 @@ export async function POST(
   // failed the second one, so the button promised more than the file could make.
   const duplicateRows = new Set(duplicateSkuIndexes(rows));
 
+  // Medusa derives the product handle from the title and rejects a duplicate. Titles that
+  // differ only by punctuation ("2.5 µF" vs "25 µF") collide, which used to surface only
+  // at apply. Check the same preview here, against the catalogue and within the file.
+  const { data: handleRows } = await query.graph({
+    entity: "product",
+    fields: ["id", "handle", "title"],
+    pagination: { take: 2000, skip: 0 },
+  });
+  const handleOwners = new Map<string, string>(
+    (handleRows ?? []).map((row: any) => [
+      String(row.handle ?? "").toLowerCase(),
+      String(row.title ?? row.handle ?? ""),
+    ]),
+  );
+  const fileHandles = new Map<string, number>();
+
   // Configuration preflight: a missing B2B group is a batch-level problem, so
   // fail the rows that need it before anything is written. Otherwise the error
   // surfaces only after the product has been created and published.
@@ -171,6 +188,23 @@ export async function POST(
     const errors: string[] = [];
 
     const title = clean(row.product_title);
+    const previewHandle = title ? productHandlePreview(title) : "";
+    if (previewHandle) {
+      const owner = handleOwners.get(previewHandle);
+      if (owner) {
+        errors.push(
+          `product title produces the handle "${previewHandle}", already used by "${owner}" - change the title`,
+        );
+      }
+      const previousRow = fileHandles.get(previewHandle);
+      if (previousRow) {
+        errors.push(
+          `product title produces the same handle as row ${previousRow} ("${previewHandle}")`,
+        );
+      } else {
+        fileHandles.set(previewHandle, rowNumber);
+      }
+    }
     const variantName = clean(row.variant_name) || "Default";
     const categoryName = clean(row.category);
     const sellerName = clean(row.seller);
