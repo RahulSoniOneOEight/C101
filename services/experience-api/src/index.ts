@@ -1913,6 +1913,19 @@ function serviceSellerAuthentication(req: Request): AuthenticationResult | null 
   };
 }
 
+/**
+ * Seller scope for routes a seller may use themselves (their own inventory requests).
+ *
+ * The seller id comes from the signed proxy header, never from the request body or query,
+ * so a seller cannot widen the scope to another seller by editing the payload.
+ */
+function sellerScopeOf(req: Request): { sellerId: string; userId: string } | null {
+  const scope = serviceSellerAuthentication(req);
+  if (!scope || "response" in scope) return null;
+  const sellerId = scope.authorization.sellerId;
+  return sellerId ? { sellerId, userId: scope.user.id } : null;
+}
+
 async function requireSeller(req: Request): Promise<AuthenticationResult> {
   const service = serviceSellerAuthentication(req);
   if (service && !("response" in service)) return service;
@@ -10356,8 +10369,17 @@ ${input.body}
   }
 
   if (url.pathname === "/v1/internal/inventory/request" && req.method === "POST") {
-    const operator = await requireOperator(req);
-    if ("response" in operator) return operator.response;
+    // Sellers may submit their own requests through the vendor proxy. Their seller id and actor
+    // come from the signed scope; a payload naming another seller is rejected, not silently fixed.
+    const sellerScope = sellerScopeOf(req);
+    let operatorUserId: string;
+    if (sellerScope) {
+      operatorUserId = sellerScope.userId;
+    } else {
+      const operator = await requireOperator(req);
+      if ("response" in operator) return operator.response;
+      operatorUserId = operator.user.id;
+    }
     let body: {
       sku?: string;
       quantity_delta?: number;
@@ -10385,15 +10407,24 @@ ${input.body}
         "sku, non-zero integer quantity_delta and reason are required.",
       );
     }
+    const effectiveSellerId = sellerScope ? sellerScope.sellerId : (body.seller_id ?? null);
+    if (sellerScope && body.seller_id && body.seller_id !== sellerScope.sellerId) {
+      return problem(
+        403,
+        "seller-scope-mismatch",
+        "A seller can only request stock for their own offers.",
+      );
+    }
+    const effectiveActingFor = sellerScope ? null : (body.acting_for_seller_id ?? null);
     const request = await inventoryRequests.create({
       sku,
       offer_id: body.offer_id ?? null,
       product_id: body.product_id ?? null,
-      seller_id: body.seller_id ?? null,
+      seller_id: effectiveSellerId,
       quantity_delta: delta,
       reason,
-      requested_by: operator.user.id,
-      acting_for_seller_id: body.acting_for_seller_id ?? null,
+      requested_by: operatorUserId,
+      acting_for_seller_id: effectiveActingFor,
       reference: body.reference ?? null,
       correlation_id: body.correlation_id ?? cid,
     });
@@ -10407,16 +10438,16 @@ ${input.body}
         sku,
         quantity_delta: delta,
         reason,
-        seller_id: body.seller_id ?? null,
+        seller_id: effectiveSellerId,
         offer_id: body.offer_id ?? null,
         product_id: body.product_id ?? null,
-        actor_user_id: operator.user.id,
-        actor_role: body.actor_role ?? "admin",
-        acting_for_seller_id: body.acting_for_seller_id ?? null,
+        actor_user_id: operatorUserId,
+        actor_role: sellerScope ? "seller" : (body.actor_role ?? "admin"),
+        acting_for_seller_id: effectiveActingFor,
         reference: body.reference ?? null,
-        source: body.acting_for_seller_id
+        source: effectiveActingFor
           ? "admin_acting_for_seller"
-          : body.seller_id
+          : effectiveSellerId
             ? "seller_portal"
             : "admin_console",
         stock_effect: "none",
@@ -10436,10 +10467,18 @@ ${input.body}
   }
 
   if (url.pathname === "/v1/internal/inventory/requests" && req.method === "GET") {
-    const operator = await requireOperator(req);
-    if ("response" in operator) return operator.response;
+    // A seller may list their own requests through the vendor proxy. The seller id comes from the
+    // signed scope, so the query string cannot widen it; operators keep the seller_id filter.
+    const sellerScope = sellerScopeOf(req);
+    let sellerId: string | null;
+    if (sellerScope) {
+      sellerId = sellerScope.sellerId;
+    } else {
+      const operator = await requireOperator(req);
+      if ("response" in operator) return operator.response;
+      sellerId = url.searchParams.get("seller_id")?.trim() || null;
+    }
     const status = url.searchParams.get("status")?.trim() || undefined;
-    const sellerId = url.searchParams.get("seller_id")?.trim() || null;
     const limit = Number.parseInt(url.searchParams.get("limit") ?? "100", 10);
     return json({
       items: await inventoryRequests.list({
