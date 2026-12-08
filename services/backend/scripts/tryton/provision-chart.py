@@ -3,6 +3,7 @@ from trytond.pool import Pool
 
 Party = pool.get('party.party')
 Company = pool.get('company.company')
+Currency = pool.get('currency.currency')
 Type = pool.get('account.account.type')
 Account = pool.get('account.account')
 FiscalYear = pool.get('account.fiscalyear')
@@ -154,8 +155,11 @@ def get_company(name):
     found = Company.search([('party.name', '=', name)])
     if found:
         return found[0]
+    currencies = Currency.search([('code', '=', 'INR')])
+    if not currencies:
+        raise SystemExit('INR currency is not configured; load or create it before provisioning')
     party = Party.create([{'name': name, 'code': 'BBT' if name.endswith('Trading') else 'BBI'}])[0]
-    company = Company.create([{'party': party.id, 'currency': 1}])[0]
+    company = Company.create([{'party': party.id, 'currency': currencies[0].id}])[0]
     return company
 
 

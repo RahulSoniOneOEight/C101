@@ -8,5 +8,11 @@ trytond_sale==8.0.5
 trytond_stock_supply==8.0.0
 trytond_account==8.0.3
 trytond_account_invoice==8.0.2
+trytond_account_payment==8.0.2
+trytond_account_statement==8.0.1
+trytond_account_stock_continental==8.0.0
+trytond_account_dunning==8.0.0
+trytond_purchase==8.0.3
+trytond_purchase_request==8.0.1
 psycopg[binary]==3.3.6
 psycopg-pool==3.3.3

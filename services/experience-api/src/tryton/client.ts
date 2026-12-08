@@ -91,4 +91,15 @@ export class TrytonClient {
   async write(model: string, ids: number[], values: Record<string, unknown>): Promise<void> {
     await this.call(`model.${model}.write`, [ids, values, this.context]);
   }
+
+  async delete(model: string, ids: number[]): Promise<void> {
+    await this.call(`model.${model}.delete`, [ids, this.context]);
+  }
+
+  async execute(model: string, method: string, args: unknown[] = []): Promise<unknown> {
+    if (!this.authHeader) {
+      await this.login();
+    }
+    return this.rpc(`model.${model}.${method}`, [...args, this.context]);
+  }
 }

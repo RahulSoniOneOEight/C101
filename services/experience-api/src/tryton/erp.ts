@@ -20,6 +20,7 @@ export class TrytonErp {
   private productBySku = new Map<string, number>();
   private moveByRef = new Map<string, number>();
   private storageLocations?: Array<{ id: number; name: string }>;
+  private sellerLocations = new Map<string, number>();
 
   constructor(
     private readonly client: TrytonClient,
@@ -159,9 +160,19 @@ export class TrytonErp {
     return products[0];
   }
 
-  async reserve(checkoutRef: string, sku: string, quantity: number): Promise<number> {
+  async reserve(checkoutRef: string, sku: string, quantity: number, sellerId?: string): Promise<number> {
+    const reference = `reserve:${checkoutRef}:${sku}`;
+    const existing = await this.client.search(
+      "stock.move",
+      [["bazarbee_reference", "=", reference]],
+      1,
+    );
+    if (existing.length) return existing[0];
+
     const product = await this.findProductBySku(sku);
-    const fromLocation = await this.storageLocationId();
+    const fromLocation = sellerId
+      ? await this.sellerLocation(sellerId)
+      : await this.storageLocationId();
     const toLocation = await this.customerLocationId();
     const company = await this.companyId();
     const unit = await this.uomId();
@@ -177,18 +188,48 @@ export class TrytonErp {
       company,
       currency,
       unit_price: 0,
+      bazarbee_reference: reference,
     });
     this.moveByRef.set(checkoutRef, moveId);
     return moveId;
   }
 
+  /** Seller-owned stock is tracked in a dedicated storage location per seller. */
+  async sellerLocation(sellerId: string): Promise<number> {
+    const cached = this.sellerLocations.get(sellerId);
+    if (cached) return cached;
+    const code = `SELLER-${sellerId}`;
+    const existing = await this.client.search("stock.location", [["code", "=", code]], 1);
+    if (existing.length) {
+      this.sellerLocations.set(sellerId, existing[0]);
+      return existing[0];
+    }
+    const parent = await this.warehouseLocationId();
+    const id = await this.client.create("stock.location", {
+      name: `Seller ${sellerId}`,
+      code,
+      type: "storage",
+      parent,
+    });
+    this.sellerLocations.set(sellerId, id);
+    return id;
+  }
+
   async commit(moveId: number): Promise<void> {
     // "assigned" commits the reservation (allocates stock) without requiring cost-price
     // valuation; "done" would require product cost prices which the seed does not set.
+    const [move] = await this.client.read("stock.move", [moveId], ["state"]);
+    const state = String(move?.state ?? "");
+    if (state === "assigned" || state === "done") return;
+    if (state === "cancelled") throw new Error(`Stock move ${moveId} was cancelled`);
     await this.client.write("stock.move", [moveId], { state: "assigned" });
   }
 
   async release(moveId: number): Promise<void> {
+    const [move] = await this.client.read("stock.move", [moveId], ["state"]);
+    const state = String(move?.state ?? "");
+    if (state === "cancelled") return;
+    if (state === "done") throw new Error(`Stock move ${moveId} is already done`);
     await this.client.write("stock.move", [moveId], { state: "cancelled" });
   }
 
@@ -349,14 +390,37 @@ export class TrytonErp {
     operationKey: string;
     sku: string;
     quantity: number;
+    sellerId?: string;
+    costPrice?: string;
   }): Promise<{
     moveId: number;
     state: string;
     quantity: number;
     operationKey: string;
   }> {
+    const existing = await this.client.search(
+      "stock.move",
+      [["bazarbee_reference", "=", input.operationKey]],
+      1,
+    );
+    if (existing.length) {
+      const [move] = await this.client.read("stock.move", existing, [
+        "id",
+        "state",
+        "quantity",
+      ]);
+      return {
+        moveId: Number(move.id),
+        state: String(move.state ?? ""),
+        quantity: Number(move.quantity ?? input.quantity),
+        operationKey: input.operationKey,
+      };
+    }
+
     const product = await this.findProductBySku(input.sku);
-    const storage = await this.storageLocationId();
+    const storage = input.sellerId
+      ? await this.sellerLocation(input.sellerId)
+      : await this.storageLocationId();
     const quantity = Math.abs(input.quantity);
     const positive = input.quantity > 0;
     const fromLocation = positive ? await this.supplierLocationId() : storage;
@@ -378,9 +442,10 @@ export class TrytonErp {
       company,
       currency,
       unit_price: 0,
-      cost_price: 0,
+      cost_price: input.costPrice ?? "0",
       effective_date: new Date().toISOString().slice(0, 10),
       planned_date: new Date().toISOString().slice(0, 10),
+      bazarbee_reference: input.operationKey,
     });
     await this.client.write("stock.move", [moveId], { state: "done" });
     const rows = await this.client.read("stock.move", [moveId], [

@@ -2,6 +2,42 @@
 
 Controlled bridge from the BazarBee COD journal to Tryton. It is **dry-run by default**.
 
+## Preferred runtime path
+
+Production posting should use the service in
+`services/experience-api/src/tryton/posting.ts` through
+`TrytonPostingOutbox` (`services/experience-api/src/tryton/outbox.ts`). It:
+
+- stores a unique `bazarbee_reference` on the Tryton move;
+- returns the existing move on retry instead of creating a duplicate;
+- deletes a half-built draft if posting fails;
+- records the Tryton move ID and number in the outbox.
+
+The manual script below remains useful for dry-run/reconciliation and for an operator
+posting a reviewed journal.
+
+## Idempotency indexes
+
+After activating the custom `bazarbee` module, apply:
+
+```sh
+psql "$DATABASE_URL" -f services/tryton/scripts/idempotency.sql
+```
+
+The image can also apply it on startup with `TRYTON_APPLY_IDEMPOTENCY_INDEXES=1`.
+
+## Seller locations
+
+Create one storage location per seller party:
+
+```sh
+docker cp services/backend/scripts/tryton/provision-stock.py \
+  bazarbee-production-tryton-1:/tmp/provision-stock.py
+docker exec bazarbee-production-tryton-1 \
+  trytond-console -c /etc/tryton/trytond.conf -d buildkart_tryton \
+  --lock-table stock_location -f /tmp/provision-stock.py
+```
+
 ## Input
 
 Download **Journal JSON** from Admin → Finance → Settlements for the period. The file uses

@@ -41,6 +41,8 @@ RUN mkdir -p /opt/tryton/sao \
 COPY trytond.conf /etc/tryton/trytond.conf
 COPY trytond_log.conf /etc/tryton/trytond_log.conf
 COPY scripts /opt/tryton/scripts
+# BazarBee posting-reference field on account.move and stock.move.
+COPY modules/bazarbee /usr/local/lib/python3.12/site-packages/trytond/modules/bazarbee
 RUN chmod +x /opt/tryton/scripts/*.sh
 
 EXPOSE 8000
