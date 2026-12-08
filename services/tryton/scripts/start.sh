@@ -2,7 +2,7 @@
 set -e
 
 DB_NAME="${TRYTOND_DB_NAME:-buildkart_tryton}"
-MODULES="${TRYTOND_MODULES:-stock,sale,stock_supply,account,account_invoice,account_payment,account_statement,account_stock_continental,purchase,purchase_request,bazarbee}"
+MODULES="${TRYTOND_MODULES:-res,company,country,currency,party,product,account,account_invoice,account_payment,account_statement,account_stock_continental,account_dunning,purchase,purchase_request,stock,stock_supply,sale}"
 PGHOST="${PGHOST:-postgres}"
 PGPORT="${PGPORT:-5432}"
 PGUSER="${PGUSER:-buildkart}"
@@ -18,11 +18,18 @@ else
 fi
 
 echo "Initialising Tryton database '${DB_NAME}' with modules: ${MODULES}"
-# Refresh the module list so a newly baked custom module is discoverable.
-trytond-admin -c "${TRYTOND_CONFIG}" -d "${DB_NAME}" -m -vv
-# `-u` activates/updates the business modules; `--all` alone only updates already-activated ones.
+# The first update initialises the database and sets the admin password.
+printf '%s\n' "${TRYTOND_ADMIN_PASSWORD:-buildkart-staging-admin}" > /tmp/admin_pass
+# `-u` activates/updates the business modules and initialises an empty database.
 MODULE_ARGS="$(printf '%s' "${MODULES}" | tr ',' ' ')"
-trytond-admin -c "${TRYTOND_CONFIG}" -d "${DB_NAME}" -u ${MODULE_ARGS} \
+TRYTONPASSFILE=/tmp/admin_pass trytond-admin -c "${TRYTOND_CONFIG}" -d "${DB_NAME}" -u ${MODULE_ARGS} \
+  --activate-dependencies --email "${TRYTOND_ADMIN_EMAIL:-admin@example.invalid}" -vv
+# Refresh the module list after the database exists so newly baked modules are discoverable.
+trytond-admin -c "${TRYTOND_CONFIG}" -d "${DB_NAME}" -m -vv
+
+# Activate the custom reference module separately. Loading it in the initial
+# module graph can reorder Tryton's company/res setup on a fresh database.
+trytond-admin -c "${TRYTOND_CONFIG}" -d "${DB_NAME}" -u bazarbee \
   --activate-dependencies --email "${TRYTOND_ADMIN_EMAIL:-admin@example.invalid}" -vv
 
 if [ "${TRYTON_APPLY_IDEMPOTENCY_INDEXES:-0}" = "1" ]; then

@@ -17,6 +17,9 @@ network, separate from production
 | Tryton schema | Partial unique indexes for both reference fields | `services/tryton/scripts/idempotency.sql` |
 | Posting service | Balanced journal posting with reference lookup, retry and draft cleanup | `services/experience-api/src/tryton/posting.ts` |
 | Posting maps | COD dues and COD receipt builders with balance checks | `services/experience-api/src/tryton/posting-maps.ts` |
+| Settlement service | Turns statement rows and receipts into stable outbox postings | `services/experience-api/src/tryton/settlements.ts` |
+| Admin API | `POST /admin/buildkart/cod/statements/post` proxy with `finance.configure` | `services/backend/packages/api/src/api/admin/buildkart/cod/statements/post/route.ts` |
+| Admin UI | **Post to Tryton** action on Settlements | `services/backend/apps/admin/src/routes/settlement-statements/page.tsx` |
 | Outbox | Durable queue with pending/posting/posted/failed states and retry | `services/experience-api/src/tryton/outbox.ts` |
 | Inventory | One storage location per seller; reservation and adjustment references persist on stock moves | `services/experience-api/src/tryton/erp.ts` |
 | Provisioning | Creates seller storage locations | `services/backend/scripts/tryton/provision-stock.py` |
@@ -59,7 +62,7 @@ The repository Tryton image was also built and inspected:
 
 ```
 Image: bazarbee-tryton:qc-plan
-Digest: sha256:ca65513cf582e20ac87a7c830d604fcc85a81cddd70902737e5f4f185f21fedf
+Digest: sha256:555382171a43d98862efe5f3c1030fb0d8cfd45f02b79c123bf7018b98866eb4
 
 BAZARBEE_MODULE_PRESENT
 MODULE_OK account_payment
@@ -102,6 +105,32 @@ stock_move_bazarbee_reference_uniq
 
 A duplicate create with the same reference is rejected by PostgreSQL.
 
+### 4.1 COD dues → receipt cycle
+
+A statement with ₹158.16 dues and two receipts (₹58.16 + ₹100.00) was passed through
+`enqueueCodSettlements` into the outbox and processed against Tryton:
+
+```
+COD-DUES:2026-12:sel_01M81RWH7P9AEFKB1R74JGS2G1  posted  BBI-000001
+COD-RCPT:2026-12:sel_01M81RWH7P9AEFKB1R74JGS2G1:rcpt_qc_1  posted  BBI-000002
+COD-RCPT:2026-12:sel_01M81RWH7P9AEFKB1R74JGS2G1:rcpt_qc_2  posted  BBI-000003
+```
+
+Resulting account balances:
+
+```
+1120 Cash / UPI Clearing - COD   debit 158.16   credit 0.00
+1200 Seller Receivable - COD     debit 158.16   credit 158.16
+2200 GST Output - Commission     debit 0.00     credit 21.55
+2210 TCS Payable - GST           debit 0.00     credit 16.91
+4000 Commission Revenue - B2C    debit 0.00     credit 119.70
+
+receivable net = 0.00
+clearing debit = 158.16
+```
+
+A second outbox run had no pending entries and created no duplicates.
+
 ## 5. Inventory QC
 
 Seller locations were provisioned:
@@ -135,6 +164,28 @@ Seller PowerMax Depot | on_hand 5 | reserved 0 | draft 0 | atp 5
 
 No valuation entries were created for seller-owned stock, as required.
 
+### 5.1 BazaarBee Trading COGS
+
+`account_stock_continental` posted stock accounting for the Trading company:
+
+```
+Incoming 10 units @ ₹10:
+  1100 Inventory - Finished Goods   debit 100.00
+  1150 Stock Input                  credit 100.00
+
+Outgoing 3 units @ ₹10:
+  1100 Inventory - Finished Goods   credit 30.00
+  1160 Stock Output / COGS          debit 30.00
+```
+
+The product cost method is `average` and the standard account-stock posting works.
+
+**Weighted-average blocker:** a second inbound layer of 10 units @ ₹20 left the product
+cost price at ₹20, not the expected weighted average of ₹15.00. The standard Tryton
+8.0.11 continental module therefore posted the outgoing move at the last cost, not a
+recalculated weighted average. This needs either a custom average-cost module or a
+change to FIFO (`product_cost_fifo`) with finance approval. It is not claimed as working.
+
 ## 6. Outbox QC
 
 The outbox was exercised against a real PostgreSQL database and the isolated Tryton:
@@ -152,9 +203,9 @@ The second run did not create a second Tryton move.
 
 ```
 bun test src/tryton
-10 pass
+13 pass
 0 fail
-23 expect() calls
+28 expect() calls
 
 bun run typecheck
 (no output; exit 0)
@@ -164,17 +215,19 @@ bun run typecheck
 
 1. **Production deployment.** No production image was built or deployed; human
    authorization is required.
-2. **BazaarBee Trading weighted-average COGS.** `account_stock_continental` is active and
-   the product cost method `average` is set, but the Trading account category, stock
-   accounts and a complete delivery → COGS cycle were not configured in this isolated run.
+2. **BazaarBee Trading weighted-average COGS.** The continental stock posting works
+   (inventory, stock input and COGS entries), but a second cost layer did not produce a
+   weighted average; the product cost remained at the last cost. This needs a custom
+   average-cost module or a finance-approved switch to FIFO (`product_cost_fifo`).
 3. **Payments and bank reconciliation.** `account_payment` and `account_statement` are
    active but no receipt/payment or bank-statement cycle was exercised.
 4. **Procurement.** `purchase` and `purchase_request` are active but no PO → receipt →
    bill → payment cycle was exercised.
 5. **Roles and segregation of duties.** The role matrix is documented; Tryton groups,
    record rules and approval thresholds are not configured yet.
-6. **Admin event wiring.** The outbox and posting service are implemented and tested, but
-   COD/settlement events are not yet enqueued automatically from the admin.
+6. **Admin event wiring.** The COD settlement statement path is wired to the outbox and
+   exposed as **Post to Tryton**. Prepaid, payout, refund and adjustment events are not
+   yet enqueued automatically.
 7. **Production module environment.** `TRYTOND_MODULES` in the deployment environment must
    include the new modules; otherwise the image contains them but they are not activated.
 

@@ -54,6 +54,7 @@ export default function SettlementStatementsPage() {
   });
   const [notice, setNotice] = useState("");
   const [actionError, setActionError] = useState("");
+  const [posting, setPosting] = useState(false);
   const [sellers, setSellers] = useState<Array<{ id: string; name: string }>>([]);
   useEffect(() => {
     let active = true;
@@ -135,6 +136,46 @@ export default function SettlementStatementsPage() {
       await refreshStatements();
     } catch (caught) {
       setActionError((caught as Error).message);
+    }
+  };
+
+  const postToTryton = async () => {
+    setActionError("");
+    setNotice("");
+    if (!window.confirm(`Post ${loadedPeriod} COD dues and receipts to Tryton? This creates accounting entries.`)) {
+      return;
+    }
+    setPosting(true);
+    try {
+      const response = await fetch(
+        `${__BACKEND_URL__}/admin/buildkart/cod/statements/post`,
+        {
+          method: "POST",
+          credentials: "include",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ period: loadedPeriod }),
+        },
+      );
+      const body = (await response.json()) as {
+        message?: string;
+        queued?: number;
+        posted?: number;
+        failed?: Array<{ reference: string; lastError?: string | null }>;
+      };
+      if (!response.ok) {
+        throw new Error(body.message ?? `Tryton posting failed (${response.status}).`);
+      }
+      if (body.failed?.length) {
+        throw new Error(
+          `${body.failed.length} journal(s) failed: ${body.failed[0].lastError ?? "unknown error"}`,
+        );
+      }
+      setNotice(`Posted ${body.posted ?? 0} of ${body.queued ?? 0} journal(s) to Tryton.`);
+      await refreshStatements();
+    } catch (caught) {
+      setActionError((caught as Error).message);
+    } finally {
+      setPosting(false);
     }
   };
 
@@ -434,6 +475,14 @@ export default function SettlementStatementsPage() {
             </Button>
             <Button size="small" variant="secondary" onClick={() => void closePeriod()}>
               Close period
+            </Button>
+            <Button
+              size="small"
+              variant="primary"
+              onClick={() => void postToTryton()}
+              disabled={posting || !statements.length}
+            >
+              {posting ? "Posting…" : "Post to Tryton"}
             </Button>
             <Text size="xsmall" className="pb-2 text-ui-fg-subtle">
               One row per seller per period. Open each statement for per-order lines.

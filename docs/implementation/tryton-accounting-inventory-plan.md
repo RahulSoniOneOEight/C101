@@ -90,6 +90,9 @@ The foundation and posting slice are implemented but **not deployed to productio
   Partial unique indexes enforce one posting per reference.
 - `TrytonPostingService` posts balanced journals with reference lookup and draft cleanup.
 - `TrytonPostingOutbox` stores pending journals and retries them without duplicates.
+- `enqueueCodSettlements` turns COD statement rows and receipts into outbox postings.
+- The admin **Post to Tryton** action posts the selected settlement period through the
+  outbox; a full dues → two-receipt cycle has been verified.
 - COD dues and receipt posting maps enforce balanced components.
 - `TrytonErp` creates one storage location per seller and persists the reservation and
   adjustment reference on the stock move.
@@ -173,6 +176,9 @@ parent (for example `SELLER-<seller_id>`).
 - Products carry cost; moves carry `cost_price`.
 - The core product cost method `average` plus `account_stock_continental` (or
   `anglo_saxon`, subject to finance approval) provide weighted-average valuation and COGS.
+- Verified caveat: the isolated continental test posted COGS correctly but did not
+  recalculate a weighted average across two cost layers; a custom average-cost module or
+  an approved FIFO switch is required before claiming weighted-average valuation.
 - COGS posts when the Trading delivery/shipment is completed.
 - Trading opening balances are zero.
 

@@ -18,6 +18,10 @@ import { SimulatedPaymentAdapter } from "./payment/simulated-adapter.js";
 import type { Money, SimulatorOutcome } from "./payment/types.js";
 import { TrytonClient } from "./tryton/client.js";
 import { TrytonErp } from "./tryton/erp.js";
+import pg from "pg";
+import { TrytonPostingOutbox } from "./tryton/outbox.js";
+import { TrytonPostingService } from "./tryton/posting.js";
+import { enqueueCodSettlements } from "./tryton/settlements.js";
 import { CorrelationStore } from "./store/correlation-store.js";
 import { GuestCheckoutStore } from "./store/guest-checkout-store.js";
 import { CodStore, currentPeriod, type CodOrderDue } from "./store/cod-store.js";
@@ -152,6 +156,18 @@ const tryton = new TrytonClient(config);
 const erp = new TrytonErp(tryton, config.trytonUsername);
 // Pre-resolve Tryton company/UoM/locations so concurrent reserves don't race setup.
 erp.warmup().catch((e) => console.warn("[experience-api] Tryton warmup skipped:", (e as Error).message));
+const trytonPostingEnabled = process.env.TRYTON_POSTING_ENABLED === "1";
+const trytonPostingPool = trytonPostingEnabled
+  ? new pg.Pool({ connectionString: config.experienceDatabaseUrl, max: 3 })
+  : null;
+const trytonOutbox = trytonPostingPool
+  ? new TrytonPostingOutbox(trytonPostingPool, new TrytonPostingService(tryton))
+  : null;
+if (trytonOutbox) {
+  trytonOutbox.ensureSchema().catch((e) =>
+    console.warn("[experience-api] Tryton outbox schema skipped:", (e as Error).message),
+  );
+}
 const correlation = new CorrelationStore(config.experienceDatabaseUrl);
 const guestCheckout = new GuestCheckoutStore(config.experienceDatabaseUrl);
 const codStore = new CodStore(config.experienceDatabaseUrl);
@@ -6241,25 +6257,7 @@ ${input.body}
   }
 
 
-  // Admin settlement statements built from the COD dues ledger (one line per order).
-  if (url.pathname === "/v1/admin/cod/settlement-statements" && req.method === "GET") {
-    const operator = await requireOperator(req);
-    if ("response" in operator) return operator.response;
-    const period = (url.searchParams.get("period") ?? currentPeriod()).slice(0, 7);
-    const sellerFilter = url.searchParams.get("seller_id")?.trim() || null;
-    const allLines = await codStore.listOrderDues({ period, limit: 5000 });
-    const lines = sellerFilter
-      ? allLines.filter((line) => line.seller_id === sellerFilter)
-      : allLines;
-    if (url.searchParams.get("format") === "csv") {
-      return new Response(orderDuesCsv(lines), {
-        headers: {
-          "content-type": "text/csv; charset=utf-8",
-          "content-disposition": `attachment; filename="bazarbee-cod-dues-${period}.csv"`,
-          "access-control-allow-origin": "*",
-        },
-      });
-    }
+  async function buildStatementsFromLines(lines: CodOrderDue[], period: string) {
     const bySeller = new Map<string, CodOrderDue[]>();
     for (const line of lines) {
       const list = bySeller.get(line.seller_id) ?? [];
@@ -6334,6 +6332,29 @@ ${input.body}
     statements.sort(
       (left, right) => right.total_outstanding_minor - left.total_outstanding_minor,
     );
+    return statements;
+  }
+
+  // Admin settlement statements built from the COD dues ledger (one line per order).
+  if (url.pathname === "/v1/admin/cod/settlement-statements" && req.method === "GET") {
+    const operator = await requireOperator(req);
+    if ("response" in operator) return operator.response;
+    const period = (url.searchParams.get("period") ?? currentPeriod()).slice(0, 7);
+    const sellerFilter = url.searchParams.get("seller_id")?.trim() || null;
+    const allLines = await codStore.listOrderDues({ period, limit: 5000 });
+    const lines = sellerFilter
+      ? allLines.filter((line) => line.seller_id === sellerFilter)
+      : allLines;
+    if (url.searchParams.get("format") === "csv") {
+      return new Response(orderDuesCsv(lines), {
+        headers: {
+          "content-type": "text/csv; charset=utf-8",
+          "content-disposition": `attachment; filename="bazarbee-cod-dues-${period}.csv"`,
+          "access-control-allow-origin": "*",
+        },
+      });
+    }
+    const statements = await buildStatementsFromLines(lines, period);
     return json({
       period,
       statements,
@@ -6341,6 +6362,55 @@ ${input.body}
       test_data: config.environment !== "production",
       correlation_id: cid,
     });
+  }
+
+  // Post the current period's COD dues and receipts to the Tryton outbox.
+  if (url.pathname === "/v1/admin/cod/settlement-statements/post" && req.method === "POST") {
+    const operator = await requireAnyRole(req, ["super_admin", "finance_operator"]);
+    if ("response" in operator) return operator.response;
+    if (!trytonOutbox) {
+      return problem(503, "tryton-posting-disabled", "Tryton posting is not enabled in this environment.");
+    }
+    let body: Record<string, unknown> = {};
+    try {
+      body = (await req.json()) as Record<string, unknown>;
+    } catch {
+      body = {};
+    }
+    const period = String(body.period ?? url.searchParams.get("period") ?? currentPeriod()).slice(0, 7);
+    if (!/^\d{4}-\d{2}$/.test(period)) {
+      return problem(400, "invalid-period", "period must be YYYY-MM.");
+    }
+    const sellerFilter = String(body.seller_id ?? url.searchParams.get("seller_id") ?? "").trim() || null;
+    const allLines = await codStore.listOrderDues({ period, limit: 5000 });
+    const lines = sellerFilter
+      ? allLines.filter((line) => line.seller_id === sellerFilter)
+      : allLines;
+    const statements = await buildStatementsFromLines(lines, period);
+    const [year, month] = period.split("-").map(Number);
+    const postingDate = new Date(Date.UTC(year, month, 0)).toISOString().slice(0, 10);
+
+    try {
+      const queued = await enqueueCodSettlements(trytonOutbox, statements, {
+        company: process.env.TRYTON_COMPANY ?? "BazarBee India",
+        date: postingDate,
+      });
+      const processed = await trytonOutbox.postPending(500);
+      const references = new Set(queued.references);
+      const results = processed.filter((entry) => references.has(entry.reference));
+      const failed = results.filter((entry) => entry.status === "failed");
+      return json({
+        period,
+        queued: queued.entries.length,
+        posted: results.filter((entry) => entry.status === "posted").length,
+        failed,
+        results,
+        test_data: config.environment !== "production",
+        correlation_id: cid,
+      });
+    } catch (error) {
+      return problem(409, "settlement-posting-failed", (error as Error).message);
+    }
   }
 
   // Per-order commission override. Applies to one seller on one COD order, with a reason.

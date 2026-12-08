@@ -21,6 +21,7 @@ export interface CodReceiptInput {
   sellerId: string;
   currency?: string;
   amountMinor: number;
+  receiptId?: string;
 }
 
 const line = (
@@ -81,7 +82,7 @@ export function codReceiptPosting(input: CodReceiptInput): JournalPosting {
     journal: "COD-RCPT",
     date: input.date,
     description: `COD receipt ${input.period} · seller ${input.sellerId}`,
-    reference: `COD-RCPT:${input.period}:${input.sellerId}:${input.amountMinor}`,
+    reference: `COD-RCPT:${input.period}:${input.sellerId}:${input.receiptId ?? input.amountMinor}`,
     amountUnit: "minor",
     lines: [
       line("1120", input.amountMinor, 0),
