@@ -13,5 +13,5 @@ export const config: RouteConfig = {
 };
 
 export default function EditorialPage() {
-  return <Navigate to="/editorial/category-presentation" replace />;
+  return <Navigate to="/editorial/product-editorial" replace />;
 }

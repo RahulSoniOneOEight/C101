@@ -25,7 +25,7 @@ export const CONTENT_KINDS = [
     kind: "category-editorial",
     label: "Category details",
     singularLabel: "category detail",
-    route: "/editorial/category-presentation",
+    route: "/merchandising/category-presentation",
     description: "Localized labels, guidance and category imagery",
     delivery: "Live",
     deliveryColor: "green",
