@@ -1,0 +1,131 @@
+change_id: CHG-104
+revision: 1
+status: production-deployed-verified
+request: >-
+  Replace the drag-to-nest category creation flow in Catalog -> Categories with a
+  parent-first quick create: an Add subcategory action on a parent's page, a
+  root-only Parent category selector on the main Create form, duplicate name and
+  handle warnings, and Create & add another that keeps the parent. Extend the
+  existing read-only category reference API with direct children and ranks so the
+  picker reflects the live tree.
+type: admin-catalogue-subcategory-quick-create
+requested_by: human-requester
+approval_required: true
+approved_by: human-requester
+approved_at_utc: '2026-12-08'
+approval_source: chat-subcategory-flow-production-release
+approval_scope: admin-category-quick-create-and-readonly-reference-api-production-release
+implementation_authorized: true
+production_release_authorized: true
+lane: E
+environment: production
+release_under_test: index-f-99U8SX.js
+feature_chunk: category-create-7RFRKVKF-DCrjpQaK.js
+
+requirements:
+- id: R1
+  name: Add subcategory from the parent
+  outcome: A root category page shows an Add subcategory action that opens the create form with that parent preselected.
+  status: deployed-verified
+- id: R2
+  name: Explicit parent selection
+  outcome: The main Create form offers a Parent category selector with roots only; no drag-and-drop is needed to nest.
+  status: deployed-verified
+- id: R3
+  name: Duplicate guard
+  outcome: An existing sibling name or any existing handle shows a warning with a link to the existing category and disables Create.
+  status: deployed-verified
+- id: R4
+  name: Append and repeat
+  outcome: New categories append after current siblings; Create & add another keeps the same parent, clears the name and refocuses the field.
+  status: deployed-verified
+- id: R5
+  name: Read-only reference tree
+  outcome: GET /admin/buildkart/categories returns roots plus direct children and ranks, remains authenticated, and does not expose write capability.
+  status: deployed-verified
+- id: R6
+  name: No catalogue data change
+  outcome: The existing 14 subcategories and 102 ready products are untouched; the release changes only the console and its read-only reference response.
+  status: verified
+
+scope_lock:
+  allowed_paths:
+  - services/backend/apps/admin/src/routes/categories
+  - services/backend/apps/admin/src/widgets/category-add-subcategory.tsx
+  - services/backend/apps/admin/tests/category-create-model.test.ts
+  - services/backend/packages/api/src/api/admin/buildkart/categories
+  - services/backend/tests/category-reference-tree.test.ts
+  - docs/implementation/catalogue-management.md
+  - client-projects/client101/changes/CHG-104.yaml
+  - client-projects/client101/evidence/CHG-104/release-and-qc.md
+
+verification:
+  admin_typecheck: pass
+  api_typecheck: pass
+  admin_lint: pass
+  unit_tests: pass-5
+  image_build: pass-cod-only-production-args
+  image_bundle_check: pass-admin-base-seller-base-route-widget-bundled-artifact
+  isolated_api_login: pass
+  isolated_create_root: pass
+  isolated_create_children: pass-2
+  isolated_append_ranks: pass-0-1
+  isolated_anonymous_reference: pass-401
+  browser_login: pass
+  browser_create_link: pass
+  browser_duplicate_warning: pass-submit-disabled
+  browser_root_create: pass
+  browser_parent_preselected: pass
+  browser_create_and_another: pass-parent-kept-name-cleared
+  browser_append_ranks: pass-0-1
+  browser_parent_page_children: pass-2
+  browser_desktop_console_errors: 0
+  browser_mobile_390_overflow_px: 0
+  live_category_roots: 6
+  live_subcategories: 14
+  live_ready_products: 102
+  live_tree_matches_requested_table: pass
+  production_categories_written: none
+  production_api_health: pass
+  production_dashboard_login: pass-200-internal
+  production_reference_without_auth: pass-401
+
+production_release:
+  deployed_at_utc: '2026-12-08T10:44:07Z'
+  image: bazarbee-prod-medusa:5297dd36-catflow
+  image_id: sha256:e18182c42876fae8ac131ed585077c840f358a548beceab12102c524d3f78d9d
+  previous_image: bazarbee-prod-medusa:f6d92c9e-catmove
+  previous_image_id: sha256:2dd95611679e3388dc5163a8d308ac3b6122c5b95da3b3796801ac7e89065fb4
+  implementation_commit: 5297dd36
+  database_backup: /opt/bazarbee-backups/medusa-pre-catflow-5297dd36-20261208T104336Z.dump
+  database_backup_manifest_lines: 1411
+  env_backup: /opt/bazarbee-production/.env.bak-catflow-5297dd36-20261208T104407Z
+  rollback: >-
+    Set PROD_MEDUSA_IMAGE back to bazarbee-prod-medusa:f6d92c9e-catmove and run
+    docker compose -f docker-compose.production.yml up -d --no-deps medusa-api medusa-worker.
+    Database restore from the verified dump is available but was not needed: no schema or
+    catalogue writes were part of this release.
+  notes:
+  - API and worker were recreated together from one image; both became healthy/running.
+  - The release script restores the previous image automatically when the health gate fails.
+
+supersession:
+  current_image: bazarbee-prod-medusa:dcffadab-import-preflight
+  current_image_id: sha256:09c0817233cf9619c29ef3280ab7be55ac1c284eec26e36eb4d166443739f1bd
+  current_containers_started_at_utc: '2026-12-08T13:11:58Z'
+  relationship: descendant-of-5297dd36
+  admin_bundle: index-f-99U8SX.js
+  feature_chunk_present: category-create-7RFRKVKF-DCrjpQaK.js
+  note: >-
+    A later release moved production to the import-preflight image. The admin bundle is
+    unchanged (same entry and feature chunk hashes), and the subcategory flow was verified
+    present in the running container, so CHG-104 remains satisfied. The 5297dd36-catflow
+    image is retained as a rollback reference.
+
+blockers:
+- Interactive verification inside the live console still requires an operator with Cloudflare Access/TOTP.
+- Browser QC exercised the deployed bundle against a disposable database; the preview used development
+  cookie mode only because Secure session cookies cannot be stored over plain HTTP.
+- The source branch carries later unrelated commits; production remains pinned to 5297dd36.
+
+evidence: client-projects/client101/evidence/CHG-104/release-and-qc.md
