@@ -107,15 +107,16 @@ The foundation and posting slice are implemented but **not deployed to productio
   are verified in isolation.
 - The admin lists bank statements with per-line match state and runs invoice matching
   from a review screen; a mocked authenticated render QC is captured.
-- CSV/MT940 import creates draft statements; one imported bank line was reconciled to a
-  posted payment (reconciliation id 4).
+- CSV/MT940 import creates draft statements; the imported bank lines were reconciled
+  (ids 4/5) and statement 3 now reports `to_reconcile=False`.
 - Admin procurement creates and receives Tryton purchase orders and posts supplier
   bills; the same reference/move state is idempotent.
 - A custom `bazarbee.rule_cache.clear` RPC resets Tryton's per-process company-rule
   cache when the integration switches between BazaarBee India and Trading.
 - Finance/AR/AP/Warehouse/Auditor groups and model access are provisioned. With
-  `_check_access=True`, warehouse is denied account moves and auditor writes are denied;
-  `provision-roles.py` maintains the default-deny baseline.
+  `_check_access=True`, warehouse is denied account moves, invoices and payments;
+  auditor is read-only; AR/AP have read/write/create without delete; Finance has full
+  access. `provision-roles.py` maintains the default-deny baseline.
 
 QC evidence is recorded in `docs/implementation/tryton-accounting-inventory-qc.md`.
 

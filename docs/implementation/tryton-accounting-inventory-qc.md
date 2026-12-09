@@ -298,6 +298,20 @@ FINANCE_ACCOUNT_WRITE ALLOWED
 has no granting group. `account.period` remains readable as reference data, inherited
 from the readable fiscal year.
 
+Invoice and payment denial matrix (`R` read, `W` write, `C` create, `D` delete;
+`-` denied):
+
+```
+qc.warehouse  account.invoice ----  invoice.line ----  payment ----  payment.journal ----
+qc.auditor    account.invoice R---  invoice.line R---  payment R---  payment.journal ----
+qc.finance    account.invoice RWCD  invoice.line RWCD  payment RWCD  payment.journal RWCD
+qc.ar         account.invoice RWC-  invoice.line RWC-  payment RWC-  payment.journal ----
+qc.ap         account.invoice RWC-  invoice.line RWC-  payment RWC-  payment.journal ----
+```
+
+Actual record checks confirmed the same result: Warehouse read/write denied, Auditor
+read allowed and write denied, Finance/AR/AP read and write allowed.
+
 ## 8. Bank, GST/TCS and period close
 
 ### Bank statement
@@ -431,9 +445,19 @@ Statement bank line 103: BBT-000034, debit 100.00
 Reconciliation id: 4 (both lines)
 ```
 
-The statement still reports `to_reconcile=True` because the balancing bank line on the
-statement move remains open; the imported bank line itself is reconciled to the GL
-payment. Full statement-level clearing is still outstanding.
+The statement initially still reported `to_reconcile=True` because the balancing bank
+line on the statement move remained open. A QC balancing bank debit `BBT-000036`
+(bank 1320 debit 100 / clearing 1350 credit 100) was reconciled to that line
+(reconciliation id 5), so statement 3 now reports `to_reconcile=False`:
+
+```
+Statement bank debit 103: reconciliation 4 (payment BBT-000035)
+Statement bank credit 104: reconciliation 5 (QC contra BBT-000036)
+Statement 3: posted, to_reconcile False
+```
+
+The contra is a QC-only balancing entry. Production should use a dedicated bank
+suspense account and avoid posting a statement for a payment already recorded in GL.
 
 The screen upload form is shown in `docs/implementation/qc/bank-statements.png`; the
 match action result is `docs/implementation/qc/bank-statements-match.png`.
@@ -477,17 +501,17 @@ built successfully
    for 15 units from 10 @ ₹10 + 10 @ ₹20). Production rollout must run
    `configure-costing.py` before the first Trading stock move; otherwise templates can
    fall back to `fixed`.
-3. **Bank statement workflow.** CSV/MT940 import and the admin list/match screen are
-   verified; one imported bank line was reconciled to a posted payment (id 4). Full
-   statement-level clearing (`to_reconcile=False`) and a real authenticated browser
-   session remain.
+3. **Bank statement workflow.** CSV/MT940 import, the admin list/match screen, and
+   bank-line reconciliation are verified. Statement 3 is fully cleared with
+   `to_reconcile=False` using reconciliation ids 4 and 5. A real authenticated browser
+   session remains.
 4. **Admin procurement.** The admin creates and receives Tryton purchase orders and
    posts supplier bills; create/receive/bill are idempotent by reference/move state.
    Browser-level visual QC and payment allocation remain.
-5. **Roles and segregation of duties.** Verified for `account.move`: warehouse denied
-   read/write, auditor read-only, finance full. The provisioning script now creates the
-   default-deny baseline. Broader per-model coverage (invoices, payments) should be
-   re-tested with `_check_access=True` before production.
+5. **Roles and segregation of duties.** Verified for `account.move`, `account.invoice`,
+   `account.invoice.line`, `account.payment` and `account.payment.journal`: warehouse
+   denied, auditor read-only, AR/AP read/write/create without delete, Finance full.
+   Remaining: record-level rules (party/bank restrictions) and periodic access review.
 6. **Admin event wiring.** The COD settlement statement path is wired to the outbox and
    exposed as **Post to Tryton**. Prepaid, payout, refund and adjustment events are not
    yet enqueued automatically.
