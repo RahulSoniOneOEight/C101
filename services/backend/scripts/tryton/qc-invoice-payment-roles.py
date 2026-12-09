@@ -111,4 +111,3 @@ for login in ('qc.warehouse', 'qc.auditor', 'qc.finance', 'qc.ar', 'qc.ap'):
             print('RECORD', login, model_name, read_result, write_result)
 
 transaction.rollback()
-
