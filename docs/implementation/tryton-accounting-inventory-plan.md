@@ -111,6 +111,9 @@ The foundation and posting slice are implemented but **not deployed to productio
   (ids 4/5) and statement 3 now reports `to_reconcile=False`.
 - The admin-vs-Tryton COD dues/receipts monitor returns zero unexplained difference
   (₹158.16 on both sides) with a rendered finance screen.
+- Seller-owned shipment, return and stock-count flows are idempotent (10 → 8 → 9 → 8).
+- Trial Balance/P&L are generated from posted lines; the isolated India TB balances at
+  ₹316.32 and P&L net is ₹119.70.
 - Admin procurement creates and receives Tryton purchase orders and posts supplier
   bills; the same reference/move state is idempotent.
 - A custom `bazarbee.rule_cache.clear` RPC resets Tryton's per-process company-rule

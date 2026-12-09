@@ -557,6 +557,244 @@ export class TrytonErp {
     };
   }
 
+  private async inventoryLossLocationId(): Promise<number> {
+    const lost = await this.client.search(
+      "stock.location",
+      [["type", "=", "lost"]],
+      1,
+    );
+    return lost.length ? lost[0] : this.customerLocationId();
+  }
+
+  private async stockCompany(companyName?: string): Promise<number> {
+    const company = companyName
+      ? await this.companyByName(companyName)
+      : await this.companyId();
+    await this.setCompanyContext(company);
+    return company;
+  }
+
+  private async createDoneMove(input: {
+    operationKey: string;
+    product: number;
+    fromLocation: number;
+    toLocation: number;
+    quantity: number;
+    company: number;
+    costPrice?: string;
+  }): Promise<{ moveId: number; state: string; quantity: number }> {
+    const unit = await this.uomId();
+    const currencies = await this.client.search(
+      "currency.currency",
+      [["code", "=", "INR"]],
+      1,
+    );
+    const currency = currencies.length ? currencies[0] : 1;
+    const today = new Date().toISOString().slice(0, 10);
+    const moveId = await this.client.create("stock.move", {
+      product: input.product,
+      from_location: input.fromLocation,
+      to_location: input.toLocation,
+      quantity: Math.abs(input.quantity),
+      unit,
+      company: input.company,
+      currency,
+      unit_price: 0,
+      cost_price: input.costPrice ?? "0",
+      effective_date: today,
+      planned_date: today,
+      bazarbee_reference: input.operationKey,
+    });
+    await this.client.write("stock.move", [moveId], { state: "done" });
+    const rows = await this.client.read("stock.move", [moveId], [
+      "id",
+      "state",
+      "quantity",
+    ]);
+    return {
+      moveId,
+      state: String(rows[0]?.state ?? "done"),
+      quantity: Number(rows[0]?.quantity ?? Math.abs(input.quantity)),
+    };
+  }
+
+  async shipStock(input: {
+    operationKey: string;
+    sku: string;
+    quantity: number;
+    sellerId?: string;
+    locationId?: number;
+    companyName?: string;
+    costPrice?: string;
+  }): Promise<{
+    moveId: number;
+    state: string;
+    quantity: number;
+    operationKey: string;
+  }> {
+    const reference = `SHIP:${input.operationKey}`;
+    const existing = await this.client.search(
+      "stock.move",
+      [["bazarbee_reference", "=", reference]],
+      1,
+    );
+    if (existing.length) {
+      const move = await this.readStockMove(existing[0]);
+      if (!move) throw new Error(`Shipment move ${existing[0]} could not be read`);
+      return { ...move, operationKey: input.operationKey };
+    }
+    if (!Number.isInteger(input.quantity) || input.quantity <= 0) {
+      throw new Error("quantity must be a positive integer");
+    }
+    const product = await this.findProductBySku(input.sku);
+    const storage = input.locationId
+      ? input.locationId
+      : input.sellerId
+        ? await this.sellerLocation(input.sellerId)
+        : await this.storageLocationId();
+    const company = await this.stockCompany(input.companyName);
+    const summary = await this.stockSummary(input.sku);
+    const available = summary.locations.find(location => location.id === storage)?.on_hand ?? 0;
+    if (available < input.quantity) {
+      throw new Error(`Insufficient stock at location ${storage}: ${available} available`);
+    }
+    const move = await this.createDoneMove({
+      operationKey: reference,
+      product,
+      fromLocation: storage,
+      toLocation: await this.customerLocationId(),
+      quantity: input.quantity,
+      company,
+      ...(input.costPrice ? { costPrice: input.costPrice } : {}),
+    });
+    return { ...move, operationKey: input.operationKey };
+  }
+
+  async returnStock(input: {
+    operationKey: string;
+    sku: string;
+    quantity: number;
+    sellerId?: string;
+    locationId?: number;
+    companyName?: string;
+    costPrice?: string;
+  }): Promise<{
+    moveId: number;
+    state: string;
+    quantity: number;
+    operationKey: string;
+  }> {
+    const reference = `RETURN:${input.operationKey}`;
+    const existing = await this.client.search(
+      "stock.move",
+      [["bazarbee_reference", "=", reference]],
+      1,
+    );
+    if (existing.length) {
+      const move = await this.readStockMove(existing[0]);
+      if (!move) throw new Error(`Return move ${existing[0]} could not be read`);
+      return { ...move, operationKey: input.operationKey };
+    }
+    if (!Number.isInteger(input.quantity) || input.quantity <= 0) {
+      throw new Error("quantity must be a positive integer");
+    }
+    const product = await this.findProductBySku(input.sku);
+    const storage = input.locationId
+      ? input.locationId
+      : input.sellerId
+        ? await this.sellerLocation(input.sellerId)
+        : await this.storageLocationId();
+    const company = await this.stockCompany(input.companyName);
+    const move = await this.createDoneMove({
+      operationKey: reference,
+      product,
+      fromLocation: await this.customerLocationId(),
+      toLocation: storage,
+      quantity: input.quantity,
+      company,
+      ...(input.costPrice ? { costPrice: input.costPrice } : {}),
+    });
+    return { ...move, operationKey: input.operationKey };
+  }
+
+  async stockCount(input: {
+    operationKey: string;
+    sku: string;
+    countedQuantity: number;
+    sellerId?: string;
+    locationId?: number;
+    companyName?: string;
+    costPrice?: string;
+  }): Promise<{
+    moveId: number | null;
+    state: string;
+    quantity: number;
+    operationKey: string;
+    onHandBefore: number;
+    countedQuantity: number;
+    delta: number;
+  }> {
+    const reference = `COUNT:${input.operationKey}`;
+    const existing = await this.client.search(
+      "stock.move",
+      [["bazarbee_reference", "=", reference]],
+      1,
+    );
+    if (existing.length) {
+      const move = await this.readStockMove(existing[0]);
+      if (!move) throw new Error(`Count move ${existing[0]} could not be read`);
+      return {
+        ...move,
+        operationKey: input.operationKey,
+        onHandBefore: 0,
+        countedQuantity: input.countedQuantity,
+        delta: move.quantity,
+      };
+    }
+    if (!Number.isInteger(input.countedQuantity) || input.countedQuantity < 0) {
+      throw new Error("countedQuantity must be a non-negative integer");
+    }
+    const product = await this.findProductBySku(input.sku);
+    const storage = input.locationId
+      ? input.locationId
+      : input.sellerId
+        ? await this.sellerLocation(input.sellerId)
+        : await this.storageLocationId();
+    const company = await this.stockCompany(input.companyName);
+    const summary = await this.stockSummary(input.sku);
+    const onHandBefore = summary.locations.find(location => location.id === storage)?.on_hand ?? 0;
+    const delta = input.countedQuantity - onHandBefore;
+    if (delta === 0) {
+      return {
+        moveId: null,
+        state: "unchanged",
+        quantity: 0,
+        operationKey: input.operationKey,
+        onHandBefore,
+        countedQuantity: input.countedQuantity,
+        delta: 0,
+      };
+    }
+    const move = await this.createDoneMove({
+      operationKey: reference,
+      product,
+      fromLocation: delta > 0
+        ? await this.supplierLocationId()
+        : storage,
+      toLocation: delta > 0 ? storage : await this.inventoryLossLocationId(),
+      quantity: Math.abs(delta),
+      company,
+      ...(input.costPrice ? { costPrice: input.costPrice } : {}),
+    });
+    return {
+      ...move,
+      operationKey: input.operationKey,
+      onHandBefore,
+      countedQuantity: input.countedQuantity,
+      delta,
+    };
+  }
+
   private async companyByName(name: string): Promise<number> {
     const parties = await this.client.search("party.party", [["name", "=", name]], 5);
     for (const party of parties) {

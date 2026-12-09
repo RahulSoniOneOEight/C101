@@ -34,6 +34,9 @@ network, separate from production
 | Reconciliation | COD dues/receipts admin-vs-Tryton monitor | `services/experience-api/src/tryton/reconciliation.ts` |
 | Reconciliation API | Finance reconciliation proxy | `services/backend/packages/api/src/api/admin/buildkart/finance/reconciliation/cod/route.ts` |
 | Reconciliation UI | Admin-vs-Tryton monitor screen | `services/backend/apps/admin/src/routes/reconciliation/page.tsx` |
+| Stock flows | Idempotent ship/return/count on seller stock | `services/experience-api/src/tryton/erp.ts` |
+| Financial reports | Trial Balance and P&L from posted lines | `services/experience-api/src/tryton/financial-reports.ts` |
+| Financial reports UI | Trial Balance and P&L screen | `services/backend/apps/admin/src/routes/finance-reports/page.tsx` |
 | Render QC | Mocked authenticated bank-statement harness | `services/backend/apps/admin/preview/bank-statements.tsx` |
 | Admin API | Match proxy for draft bank statements | `services/backend/packages/api/src/api/admin/buildkart/finance/bank-statements/[id]/match/route.ts` |
 | Procurement | Create/list/receive Tryton purchase orders and post bills | `services/experience-api/src/tryton/erp.ts` |
@@ -527,6 +530,45 @@ The screen is `services/backend/apps/admin/src/routes/reconciliation/page.tsx`; 
 QC is `docs/implementation/qc/reconciliation.png`. A real authenticated browser session
 still requires staging credentials.
 
+## 8.6 Shipment, return and stock-count flows
+
+`TrytonErp` now exposes idempotent seller-stock operations:
+
+- `shipStock` — storage/seller location → customer, reference `SHIP:<key>`
+- `returnStock` — customer → storage/seller location, reference `RETURN:<key>`
+- `stockCount` — count at a location, reference `COUNT:<key>`; variance posts through
+  the inventory-loss location
+
+QC cycle for `QC-STOCK-FLOW` in BazarBee India:
+
+```
+seed 10 units
+ship 2   -> on hand 8,  move 39
+return 1 -> on hand 9,  move 40
+count 8  -> variance -1, move 41, final on hand 8
+rerun same keys -> moves 38/39/40/41 reused; quantities unchanged
+```
+
+The seller-owned cycle has no valuation. Trading shipment COGS still needs the
+valuation/cost-price path (`stock.move.do` with cost) before relying on it.
+
+## 8.7 Trial Balance and P&L
+
+`GET /v1/admin/finance/reports/financials` aggregates posted `account.move.line` rows
+for the company and period; account classes use the 1–5 Indian chart ranges.
+
+BazarBee India, 2026-12:
+
+```
+Trial Balance: 5 accounts
+debit 316.32   credit 316.32   difference 0.00   balanced
+P&L: income 119.70   expenses 0.00   net 119.70
+```
+
+The screen is `services/backend/apps/admin/src/routes/finance-reports/page.tsx`; render QC
+is `docs/implementation/qc/financial-reports.png`. Balance Sheet and Cash Flow exports
+remain.
+
 ## 9. Outbox QC
 
 The outbox was exercised against a real PostgreSQL database and the isolated Tryton:
@@ -544,9 +586,9 @@ The second run did not create a second Tryton move.
 
 ```
 bun test src/tryton
-34 pass
+36 pass
 0 fail
-98 expect() calls
+108 expect() calls
 
 bun run typecheck
 (no output; exit 0)
@@ -584,12 +626,14 @@ built successfully
    yet enqueued automatically.
 7. **Production module environment.** `TRYTOND_MODULES` in the deployment environment must
    include the new modules; otherwise the image contains them but they are not activated.
-8. **Broader finance reporting.** The COD dues/receipts admin-vs-Tryton monitor is
-   verified with zero unexplained difference. Trial Balance, P&L, Balance Sheet, Cash
-   Flow exports and a broader bank-vs-GL monitor remain.
+8. **Finance reporting.** Trial Balance and P&L are verified (TB balanced at 316.32;
+   P&L net 119.70). Balance Sheet, Cash Flow exports and a broader bank-vs-GL monitor
+   remain.
 9. **Multi-company worker isolation.** The rule-domain cache still requires one company
    context per Tryton worker; dedicated service users/processes are needed before
    running India and Trading traffic in one worker.
+10. **Stock flow scope.** Seller-owned ship/return/count is verified. Trading shipment
+    COGS valuation, return-to-supplier, and admin stock-count approval UI remain.
 
 ## 12. Cleanup
 

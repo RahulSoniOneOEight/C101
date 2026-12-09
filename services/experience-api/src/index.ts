@@ -20,6 +20,7 @@ import { TrytonClient } from "./tryton/client.js";
 import { listBankStatements, matchBankStatement, StatementNotDraftError, StatementNotFoundError } from "./tryton/bank-matching.js";
 import { BankStatementParseError, importBankStatement } from "./tryton/bank-statement-import.js";
 import { loadCodReconciliation } from "./tryton/reconciliation.js";
+import { loadFinancialReports } from "./tryton/financial-reports.js";
 import { TrytonErp } from "./tryton/erp.js";
 import pg from "pg";
 import { TrytonPostingOutbox } from "./tryton/outbox.js";
@@ -6534,6 +6535,36 @@ ${input.body}
     }
   }
 
+  // Trial Balance and P&L from posted Tryton move lines.
+  if (url.pathname === "/v1/admin/finance/reports/financials" && req.method === "GET") {
+    const operator = await requireAnyRole(req, ["finance_operator", "super_admin"]);
+    if ("response" in operator) return operator.response;
+    const period = (url.searchParams.get("period") ?? currentPeriod()).slice(0, 7);
+    if (!/^\d{4}-\d{2}$/.test(period)) {
+      return problem(400, "invalid-period", "period must be YYYY-MM.");
+    }
+    const companyName = url.searchParams.get("company")?.trim() || "BazarBee India";
+    const reportClient = new TrytonClient(config);
+    try {
+      await reportClient.clearRuleCache();
+    } catch {
+      // Older images without the helper fall back to the current context.
+    }
+    try {
+      const reports = await loadFinancialReports(reportClient, {
+        companyName,
+        period,
+      });
+      return json({
+        ...reports,
+        test_data: config.environment !== "production",
+        correlation_id: cid,
+      });
+    } catch (error) {
+      return problem(502, "financial-report-failed", (error as Error).message);
+    }
+  }
+
   // List draft/posted bank statements and their match state for the finance screen.
   if (url.pathname === "/v1/admin/finance/bank-statements" && req.method === "GET") {
     const operator = await requireAnyRole(req, ["super_admin", "finance_operator"]);
@@ -10767,6 +10798,79 @@ ${input.body}
       tryton_authoritative: true,
       correlation_id: cid,
     });
+  }
+
+  if (url.pathname === "/v1/internal/inventory/stock-flow" && req.method === "POST") {
+    const operator = await requireErpOperator(req);
+    if ("response" in operator) return operator.response;
+    let body: {
+      action?: string;
+      operation_key?: string;
+      sku?: string;
+      quantity?: number;
+      counted_quantity?: number;
+      seller_id?: string | null;
+      company_name?: string;
+      cost_price?: string;
+    } = {};
+    try {
+      body = (await req.json()) as typeof body;
+    } catch {
+      return problem(400, "invalid-request-body", "Expected a JSON body.");
+    }
+    const action = String(body.action ?? "").trim();
+    const operationKey = String(body.operation_key ?? "").trim();
+    const sku = String(body.sku ?? "").trim();
+    if (!operationKey || !sku) {
+      return problem(422, "invalid-stock-flow", "operation_key and sku are required.");
+    }
+    try {
+      if (action === "ship") {
+        return json({
+          flow: "ship",
+          result: await erp.shipStock({
+            operationKey,
+            sku,
+            quantity: Number(body.quantity),
+            ...(body.seller_id ? { sellerId: body.seller_id } : {}),
+            ...(body.company_name ? { companyName: body.company_name } : {}),
+            ...(body.cost_price ? { costPrice: body.cost_price } : {}),
+          }),
+          correlation_id: cid,
+        });
+      }
+      if (action === "return") {
+        return json({
+          flow: "return",
+          result: await erp.returnStock({
+            operationKey,
+            sku,
+            quantity: Number(body.quantity),
+            ...(body.seller_id ? { sellerId: body.seller_id } : {}),
+            ...(body.company_name ? { companyName: body.company_name } : {}),
+            ...(body.cost_price ? { costPrice: body.cost_price } : {}),
+          }),
+          correlation_id: cid,
+        });
+      }
+      if (action === "count") {
+        return json({
+          flow: "count",
+          result: await erp.stockCount({
+            operationKey,
+            sku,
+            countedQuantity: Number(body.counted_quantity),
+            ...(body.seller_id ? { sellerId: body.seller_id } : {}),
+            ...(body.company_name ? { companyName: body.company_name } : {}),
+            ...(body.cost_price ? { costPrice: body.cost_price } : {}),
+          }),
+          correlation_id: cid,
+        });
+      }
+      return problem(422, "invalid-stock-flow", "action must be ship, return or count.");
+    } catch (error) {
+      return problem(422, "stock-flow-failed", (error as Error).message);
+    }
   }
 
   if (url.pathname === "/v1/internal/inventory/request" && req.method === "POST") {
