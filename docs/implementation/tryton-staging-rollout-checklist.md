@@ -4,6 +4,10 @@ Scope: promote the verified Tryton accounting/inventory slice to staging, run th
 agreed QC gates, then hand over to finance for shadow operation. Production remains
 frozen until a separate written authorization.
 
+Release candidate: commit `4de8d378`; Tryton image `bazarbee-tryton:release-4de8d378`
+(image ID `sha256:1d200a25352eb388e14c30cd735a4b47bf112fac00de832002605f4ebc5a6da2`).
+The image is tagged locally; it is not pushed or deployed.
+
 ## 0. Preconditions
 
 - [ ] Finance/CA approve the chart, commission/GST treatment, and the `1120`
@@ -13,14 +17,18 @@ frozen until a separate written authorization.
 - [x] TCS 0.5% approved and 194-O explicitly disabled (2026-12-09; see
       `docs/implementation/finance-approvals.md`).
 - [ ] Staging database backup taken and restore tested.
-- [ ] Release commit and image digest recorded.
+- [x] Release commit and image digest recorded (`4de8d378`,
+      `bazarbee-tryton:release-4de8d378`, `sha256:1d200a…`).
 - [ ] Product owner confirms payout execution stays disabled; only accounting
       recording is enabled.
 
 ## 1. Build and release artifact
 
-- [ ] Build the Tryton image from `services/tryton` with the release tag.
-- [ ] Confirm `bazarbee/cache.py` SHA-256 matches the release commit.
+- [x] Build/tag the Tryton image from `services/tryton`:
+      `bazarbee-tryton:release-4de8d378`
+      (`sha256:1d200a25352eb388e14c30cd735a4b47bf112fac00de832002605f4ebc5a6da2`).
+- [x] Confirm `bazarbee/cache.py` SHA-256 matches the release commit
+      (`31410cf3…`).
 - [ ] Confirm modules: account, account_invoice, account_payment, account_statement,
       account_stock_continental, purchase, stock, sale, product_cost_fifo, bazarbee.
 - [ ] Push the image and record the digest.
