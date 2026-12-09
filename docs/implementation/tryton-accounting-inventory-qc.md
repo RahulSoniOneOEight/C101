@@ -37,6 +37,9 @@ network, separate from production
 | Stock flows | Idempotent ship/return/count/supplier-return on seller stock | `services/experience-api/src/tryton/erp.ts` |
 | Stock-flow QC | Supplier return seed/return/idempotency and stock guard | `services/experience-api/src/scripts/tryton-supplier-return-qc.ts` |
 | Financial reports | Trial Balance, P&L, Balance Sheet and Cash Flow from posted lines | `services/experience-api/src/tryton/financial-reports.ts` |
+| Stock valuation | GL-backed weighted-average value by product/location | `services/experience-api/src/tryton/stock-valuation.ts` |
+| Stock valuation API | Finance proxy for the valuation report | `services/backend/packages/api/src/api/admin/buildkart/finance/reports/stock-valuation/route.ts` |
+| Stock valuation QC | Ties report total to GL 1100 and the Balance Sheet | `services/experience-api/src/scripts/tryton-stock-valuation-qc.ts` |
 | Financial reports UI | Trial Balance and P&L screen | `services/backend/apps/admin/src/routes/finance-reports/page.tsx` |
 | Render QC | Mocked authenticated bank-statement harness | `services/backend/apps/admin/preview/bank-statements.tsx` |
 | Admin API | Match proxy for draft bank statements | `services/backend/packages/api/src/api/admin/buildkart/finance/bank-statements/[id]/match/route.ts` |
@@ -665,6 +668,38 @@ the service environment and a rollout of the rebuilt image. Production image `2a
 was not touched. The single-login fallback remains for local development and logs that
 isolation is off.
 
+## 8.9 Trading stock valuation
+
+`GET /v1/admin/finance/reports/stock-valuation?company=BazarBee Trading` returns
+on-hand quantity and GL-backed weighted-average value by product and location.
+
+Method: quantities come from done stock moves into internal locations; value comes from
+posted `1100` inventory lines whose origin is a stock move. The product value is
+allocated across locations by quantity, and the average cost is value ÷ quantity. GL
+lines on `1100` that are not backed by a stock move are reported as
+`unallocatedGlMinor` rather than silently folded into a product.
+
+BazarBee Trading, as of 2026-12-31:
+
+```
+9 products, 76 units
+stock value            ₹1,035.00
+GL 1100                ₹1,035.00
+Balance Sheet 1100     ₹1,035.00
+unallocated GL          ₹0.00
+difference              ₹0.00   tied
+
+cost-layer diagnostic  ₹1,095.02 vs GL ₹1,035.00 (₹60.02)
+```
+
+The cost-layer diagnostic flags legacy test moves whose recorded cost differs from the
+posted GL (`QC-TRADING-1` has moves without GL; `QC-TRADING-AVG` was posted at invoice
+amount). It does not affect the report total, which follows the posted ledger.
+
+The screen-facing proxy is
+`services/backend/packages/api/src/api/admin/buildkart/finance/reports/stock-valuation/route.ts`;
+QC is `services/experience-api/src/scripts/tryton-stock-valuation-qc.ts`.
+
 ## 9. Outbox QC
 
 The outbox was exercised against a real PostgreSQL database and the isolated Tryton:
@@ -682,9 +717,9 @@ The second run did not create a second Tryton move.
 
 ```
 bun test src/tryton
-40 pass
+43 pass
 0 fail
-134 expect() calls
+154 expect() calls
 
 bun run typecheck
 (no output; exit 0)
@@ -730,8 +765,8 @@ built successfully
    database. Staging/production still need the users, credentials and rebuilt image;
    authenticated browser QC and production authorization remain.
 10. **Stock flow scope.** Seller-owned ship/return/count/supplier-return and Trading
-    shipment COGS are verified. Stock-valuation report and admin stock-count approval
-    UI remain.
+    shipment COGS are verified. The Trading stock-valuation report ties to GL 1100 and
+    the Balance Sheet. Admin stock-count approval UI remains.
 
 ## 12. Cleanup
 

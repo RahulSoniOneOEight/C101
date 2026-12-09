@@ -21,6 +21,7 @@ import { listBankStatements, matchBankStatement, StatementNotDraftError, Stateme
 import { BankStatementParseError, importBankStatement } from "./tryton/bank-statement-import.js";
 import { loadCodReconciliation } from "./tryton/reconciliation.js";
 import { loadFinancialReports } from "./tryton/financial-reports.js";
+import { loadStockValuation } from "./tryton/stock-valuation.js";
 import { TrytonErp } from "./tryton/erp.js";
 import {
   INDIA_COMPANY,
@@ -6567,6 +6568,28 @@ ${input.body}
       });
     } catch (error) {
       return problem(502, "financial-report-failed", (error as Error).message);
+    }
+  }
+
+  // Trading stock valuation, reconciled to the posted inventory GL.
+  if (url.pathname === "/v1/admin/finance/reports/stock-valuation" && req.method === "GET") {
+    const operator = await requireAnyRole(req, ["finance_operator", "super_admin"]);
+    if ("response" in operator) return operator.response;
+    const companyName = url.searchParams.get("company")?.trim() || "BazarBee Trading";
+    const asOf = url.searchParams.get("as_of")?.trim() || undefined;
+    const valuationClient = trytonCompanies.clientFor(companyName);
+    try {
+      const valuation = await loadStockValuation(valuationClient, {
+        companyName,
+        ...(asOf ? { asOf } : {}),
+      });
+      return json({
+        ...valuation,
+        test_data: config.environment !== "production",
+        correlation_id: cid,
+      });
+    } catch (error) {
+      return problem(502, "stock-valuation-failed", (error as Error).message);
     }
   }
 

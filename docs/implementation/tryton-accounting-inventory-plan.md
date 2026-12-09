@@ -120,6 +120,8 @@ The foundation and posting slice are implemented but **not deployed to productio
   receipts.
 - BazaarBee Trading shipment COGS posts through `stock.move.do` (2 units at ₹15 →
   inventory credit ₹30, COGS debit ₹30) and is idempotent on the operation key.
+- The Trading stock-valuation report is GL-backed by product/location: ₹1,035.00 at
+  2026-12-31, equal to GL 1100 and the Balance Sheet 1100, with unallocated GL ₹0.00.
 - Admin procurement creates and receives Tryton purchase orders and posts supplier
   bills; the same reference/move state is idempotent.
 - One Tryton service user per company (`bazarbee.india`, `bazarbee.trading`) with
