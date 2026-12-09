@@ -16,5 +16,11 @@ class RuleCache(ModelSQL, ModelView):
     @classmethod
     def clear(cls, records=None, context=None):
         Rule = Pool().get('ir.rule')
-        Rule._domain_get_cache.clear()
+        cache = Rule._domain_get_cache
+        cache.clear()
+        # `clear()` is transaction-local; clear every process cache layer now.
+        cache._database_cache.clear()
+        cache._transaction_cache.clear()
+        cache._transaction_lower.clear()
+        cache._reset.clear()
         return True

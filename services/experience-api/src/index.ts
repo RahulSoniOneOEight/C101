@@ -19,6 +19,7 @@ import type { Money, SimulatorOutcome } from "./payment/types.js";
 import { TrytonClient } from "./tryton/client.js";
 import { listBankStatements, matchBankStatement, StatementNotDraftError, StatementNotFoundError } from "./tryton/bank-matching.js";
 import { BankStatementParseError, importBankStatement } from "./tryton/bank-statement-import.js";
+import { loadCodReconciliation } from "./tryton/reconciliation.js";
 import { TrytonErp } from "./tryton/erp.js";
 import pg from "pg";
 import { TrytonPostingOutbox } from "./tryton/outbox.js";
@@ -6487,6 +6488,49 @@ ${input.body}
         return problem(400, "bank-statement-parse-failed", error.message);
       }
       return problem(422, "bank-statement-import-failed", (error as Error).message);
+    }
+  }
+
+  // Admin-vs-Tryton COD dues/receipts reconciliation monitor.
+  if (url.pathname === "/v1/admin/finance/reconciliation/cod" && req.method === "GET") {
+    const operator = await requireAnyRole(req, ["finance_operator", "super_admin"]);
+    if ("response" in operator) return operator.response;
+    const period = (url.searchParams.get("period") ?? currentPeriod()).slice(0, 7);
+    if (!/^\d{4}-\d{2}$/.test(period)) {
+      return problem(400, "invalid-period", "period must be YYYY-MM.");
+    }
+    const companyName = url.searchParams.get("company")?.trim() || "BazarBee India";
+    const sellerId = url.searchParams.get("seller_id")?.trim() || undefined;
+    try {
+      const [dues, receipts] = await Promise.all([
+        codStore.listOrderDues({ period, sellerId, limit: 5000 }),
+        codStore.listReceipts({ period, sellerId, limit: 5000 }),
+      ]);
+      const reconciliationClient = new TrytonClient(config);
+      try {
+        await reconciliationClient.clearRuleCache();
+      } catch {
+        // Older images without the helper fall back to the current context.
+      }
+      const result = await loadCodReconciliation(reconciliationClient, {
+        companyName,
+        period,
+        dues: dues.map(row => ({
+          sellerId: row.seller_id,
+          amountMinor: row.amount_due_minor,
+        })),
+        receipts: receipts.map(row => ({
+          sellerId: row.seller_id,
+          amountMinor: row.amount_minor,
+        })),
+      });
+      return json({
+        ...result,
+        test_data: config.environment !== "production",
+        correlation_id: cid,
+      });
+    } catch (error) {
+      return problem(502, "reconciliation-failed", (error as Error).message);
     }
   }
 

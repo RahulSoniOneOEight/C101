@@ -66,6 +66,7 @@ export class TrytonClient {
       0,
       limit,
       null,
+      false,
       this.context,
     ])) as number[];
     return result ?? [];

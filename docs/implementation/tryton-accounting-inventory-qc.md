@@ -31,6 +31,9 @@ network, separate from production
 | Bank statements UI | List/match screen with unmatched details | `services/backend/apps/admin/src/routes/bank-statements/page.tsx` |
 | Bank import | CSV/MT940 parser that creates draft statements | `services/experience-api/src/tryton/bank-statement-import.ts` |
 | Bank import API | Import proxy for CSV/MT940 | `services/backend/packages/api/src/api/admin/buildkart/finance/bank-statements/import/route.ts` |
+| Reconciliation | COD dues/receipts admin-vs-Tryton monitor | `services/experience-api/src/tryton/reconciliation.ts` |
+| Reconciliation API | Finance reconciliation proxy | `services/backend/packages/api/src/api/admin/buildkart/finance/reconciliation/cod/route.ts` |
+| Reconciliation UI | Admin-vs-Tryton monitor screen | `services/backend/apps/admin/src/routes/reconciliation/page.tsx` |
 | Render QC | Mocked authenticated bank-statement harness | `services/backend/apps/admin/preview/bank-statements.tsx` |
 | Admin API | Match proxy for draft bank statements | `services/backend/packages/api/src/api/admin/buildkart/finance/bank-statements/[id]/match/route.ts` |
 | Procurement | Create/list/receive Tryton purchase orders and post bills | `services/experience-api/src/tryton/erp.ts` |
@@ -495,6 +498,35 @@ suspense account and avoid posting a statement for a payment already recorded in
 The screen upload form is shown in `docs/implementation/qc/bank-statements.png`; the
 match action result is `docs/implementation/qc/bank-statements-match.png`.
 
+## 8.5 Admin-vs-Tryton reconciliation monitor
+
+`GET /v1/admin/finance/reconciliation/cod` compares admin `cod_order_due` and
+`cod_dues_receipt` totals with posted Tryton moves whose `bazarbee_reference` is
+`COD-DUES:<period>:<seller>` or `COD-RCPT:<period>:<seller>:<receipt>`.
+
+Live isolated result for 2026-12:
+
+```
+seller sel_01M81RWH7P9AEFKB1R74JGS2G1
+admin dues 158.16    Tryton dues 158.16    difference 0.00
+admin receipts 158.16 Tryton receipts 158.16 difference 0.00
+status matched; unexplained difference 0.00
+```
+
+**Bug fixed:** `TrytonClient.search` was sending the context object as Tryton's
+`count` argument, so every search ignored the company context. It now sends
+`domain, offset, limit, order, false, context`. This was required for the monitor and
+affects all company-scoped reads.
+
+**Multi-company caveat:** Tryton's rule-domain cache is per process. Switching between
+BazaarBee India and Trading inside one worker is still not reliable even with the
+`bazarbee.rule_cache.clear` helper; run one company context per worker (or dedicated
+service users with distinct groups) in production.
+
+The screen is `services/backend/apps/admin/src/routes/reconciliation/page.tsx`; render
+QC is `docs/implementation/qc/reconciliation.png`. A real authenticated browser session
+still requires staging credentials.
+
 ## 9. Outbox QC
 
 The outbox was exercised against a real PostgreSQL database and the isolated Tryton:
@@ -512,9 +544,9 @@ The second run did not create a second Tryton move.
 
 ```
 bun test src/tryton
-31 pass
+34 pass
 0 fail
-86 expect() calls
+98 expect() calls
 
 bun run typecheck
 (no output; exit 0)
@@ -552,6 +584,12 @@ built successfully
    yet enqueued automatically.
 7. **Production module environment.** `TRYTOND_MODULES` in the deployment environment must
    include the new modules; otherwise the image contains them but they are not activated.
+8. **Broader finance reporting.** The COD dues/receipts admin-vs-Tryton monitor is
+   verified with zero unexplained difference. Trial Balance, P&L, Balance Sheet, Cash
+   Flow exports and a broader bank-vs-GL monitor remain.
+9. **Multi-company worker isolation.** The rule-domain cache still requires one company
+   context per Tryton worker; dedicated service users/processes are needed before
+   running India and Trading traffic in one worker.
 
 ## 12. Cleanup
 

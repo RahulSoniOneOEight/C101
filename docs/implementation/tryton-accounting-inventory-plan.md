@@ -109,6 +109,8 @@ The foundation and posting slice are implemented but **not deployed to productio
   from a review screen; a mocked authenticated render QC is captured.
 - CSV/MT940 import creates draft statements; the imported bank lines were reconciled
   (ids 4/5) and statement 3 now reports `to_reconcile=False`.
+- The admin-vs-Tryton COD dues/receipts monitor returns zero unexplained difference
+  (₹158.16 on both sides) with a rendered finance screen.
 - Admin procurement creates and receives Tryton purchase orders and posts supplier
   bills; the same reference/move state is idempotent.
 - A custom `bazarbee.rule_cache.clear` RPC resets Tryton's per-process company-rule

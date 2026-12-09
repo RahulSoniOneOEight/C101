@@ -578,7 +578,7 @@ export class TrytonErp {
 
   private async setCompanyContext(company: number): Promise<void> {
     try {
-      await this.client.execute("bazarbee.rule_cache", "clear", []);
+      await this.client.clearRuleCache();
     } catch {
       // Older images without the helper still work for a single company.
     }
