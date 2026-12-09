@@ -112,8 +112,10 @@ The foundation and posting slice are implemented but **not deployed to productio
 - The admin-vs-Tryton COD dues/receipts monitor returns zero unexplained difference
   (₹158.16 on both sides) with a rendered finance screen.
 - Seller-owned shipment, return and stock-count flows are idempotent (10 → 8 → 9 → 8).
-- Trial Balance/P&L are generated from posted lines; the isolated India TB balances at
-  ₹316.32 and P&L net is ₹119.70.
+- Trial Balance/P&L, Balance Sheet and direct Cash Flow are generated from posted
+  lines. The isolated India TB balances at ₹316.32, the Balance Sheet balances at
+  ₹158.16 with ₹119.70 current profit, and cash flow reconciles to ₹158.16 of COD
+  receipts.
 - BazaarBee Trading shipment COGS posts through `stock.move.do` (2 units at ₹15 →
   inventory credit ₹30, COGS debit ₹30) and is idempotent on the operation key.
 - Admin procurement creates and receives Tryton purchase orders and posts supplier

@@ -35,6 +35,27 @@ const run = async () => {
       incomeRows: result.profitLoss.incomeRows.length,
       expenseRows: result.profitLoss.expenseRows.length,
     },
+    balanceSheet: {
+      asOf: result.balanceSheet.asOf,
+      assets: result.balanceSheet.assetRows.length,
+      liabilities: result.balanceSheet.liabilityRows.length,
+      equity: result.balanceSheet.equityRows.length,
+      assetRows: result.balanceSheet.assetRows,
+      liabilityRows: result.balanceSheet.liabilityRows,
+      equityRows: result.balanceSheet.equityRows,
+      totalAssetsMinor: result.balanceSheet.totalAssetsMinor,
+      totalLiabilitiesMinor: result.balanceSheet.totalLiabilitiesMinor,
+      totalEquityMinor: result.balanceSheet.totalEquityMinor,
+      differenceMinor: result.balanceSheet.differenceMinor,
+      balanced: result.balanceSheet.balanced,
+    },
+    cashFlow: {
+      openingCashMinor: result.cashFlow.openingCashMinor,
+      closingCashMinor: result.cashFlow.closingCashMinor,
+      netChangeMinor: result.cashFlow.netChangeMinor,
+      rows: result.cashFlow.rows,
+      reconciled: result.cashFlow.reconciled,
+    },
   }, null, 2));
 };
 

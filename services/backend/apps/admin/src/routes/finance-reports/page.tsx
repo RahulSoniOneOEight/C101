@@ -24,6 +24,13 @@ type Row = {
   balanceMinor: number;
 };
 
+type BalanceRow = {
+  code: string;
+  name: string;
+  class: string;
+  balanceMinor: number;
+};
+
 type Reports = {
   trialBalance: {
     companyName: string;
@@ -40,6 +47,31 @@ type Reports = {
     netMinor: number;
     incomeRows: Row[];
     expenseRows: Row[];
+  };
+  balanceSheet: {
+    asOf: string;
+    assetRows: BalanceRow[];
+    liabilityRows: BalanceRow[];
+    equityRows: BalanceRow[];
+    priorEarningsMinor: number;
+    periodProfitMinor: number;
+    totalAssetsMinor: number;
+    totalLiabilitiesMinor: number;
+    totalEquityMinor: number;
+    differenceMinor: number;
+    balanced: boolean;
+  };
+  cashFlow: {
+    openingCashMinor: number;
+    closingCashMinor: number;
+    netChangeMinor: number;
+    rows: {
+      category: "operating" | "investing" | "financing";
+      inflowMinor: number;
+      outflowMinor: number;
+      netMinor: number;
+    }[];
+    reconciled: boolean;
   };
 };
 
@@ -82,6 +114,27 @@ export default function FinancialReportsPage() {
     refetchInterval: 60_000,
   });
   const data = reports.data;
+  const balanceRows = data
+    ? [
+      ...data.balanceSheet.assetRows.map((row) => ({ ...row, group: "Assets" })),
+      ...data.balanceSheet.liabilityRows.map((row) => ({ ...row, group: "Liabilities" })),
+      ...data.balanceSheet.equityRows.map((row) => ({ ...row, group: "Equity" })),
+      {
+        code: "",
+        name: "Prior-period earnings",
+        class: "equity",
+        balanceMinor: data.balanceSheet.priorEarningsMinor,
+        group: "Equity",
+      },
+      {
+        code: "",
+        name: "Profit for the period",
+        class: "equity",
+        balanceMinor: data.balanceSheet.periodProfitMinor,
+        group: "Equity",
+      },
+    ]
+    : [];
 
   return (
     <SingleColumnPage>
@@ -98,8 +151,9 @@ export default function FinancialReportsPage() {
               ) : null}
             </div>
             <Text size="small" className="mt-1 text-ui-fg-subtle">
-              Trial Balance and Profit & Loss from posted Tryton move lines. Account
-              classes follow the 1–5 Indian chart ranges.
+              Trial Balance, Profit &amp; Loss, Balance Sheet and direct Cash Flow from
+              posted Tryton move lines. Account classes follow the 1–5 Indian chart
+              ranges.
             </Text>
           </div>
           <div className="flex items-end gap-2">
@@ -153,6 +207,12 @@ export default function FinancialReportsPage() {
               ["Income", data.profitLoss.incomeMinor],
               ["Expenses", data.profitLoss.expensesMinor],
               ["Net profit", data.profitLoss.netMinor],
+              ["Assets", data.balanceSheet.totalAssetsMinor],
+              [
+                "Liabilities + equity",
+                data.balanceSheet.totalLiabilitiesMinor + data.balanceSheet.totalEquityMinor,
+              ],
+              ["Closing cash", data.cashFlow.closingCashMinor],
             ].map(([label, value]) => (
               <div
                 key={String(label)}
@@ -255,6 +315,103 @@ export default function FinancialReportsPage() {
                     ))}
                 </Table.Body>
               </Table>
+            </div>
+
+            <div className="px-6 py-4">
+              <div className="flex flex-wrap items-center gap-2">
+                <Text size="small" weight="plus">
+                  Balance Sheet
+                </Text>
+                <Text size="xsmall" className="text-ui-fg-subtle">
+                  as of {data?.balanceSheet.asOf}
+                </Text>
+                <StatusBadge color={data?.balanceSheet.balanced ? "green" : "red"}>
+                  {data?.balanceSheet.balanced ? "balanced" : "out of balance"}
+                </StatusBadge>
+              </div>
+            </div>
+            <div className="overflow-x-auto">
+              <Table>
+                <Table.Header>
+                  <Table.Row>
+                    <Table.HeaderCell>Group</Table.HeaderCell>
+                    <Table.HeaderCell>Code</Table.HeaderCell>
+                    <Table.HeaderCell>Account</Table.HeaderCell>
+                    <Table.HeaderCell>Balance</Table.HeaderCell>
+                  </Table.Row>
+                </Table.Header>
+                <Table.Body>
+                  {balanceRows.map((row, index) => (
+                    <Table.Row key={`bs-${row.code}-${index}`}>
+                      <Table.Cell>{row.group}</Table.Cell>
+                      <Table.Cell>{row.code}</Table.Cell>
+                      <Table.Cell>{row.name}</Table.Cell>
+                      <Table.Cell>{money(row.balanceMinor)}</Table.Cell>
+                    </Table.Row>
+                  ))}
+                </Table.Body>
+              </Table>
+            </div>
+            <div className="flex flex-wrap gap-6 px-6 py-4">
+              <Text size="small">
+                Assets {money(data?.balanceSheet.totalAssetsMinor ?? 0)}
+              </Text>
+              <Text size="small">
+                Liabilities {money(data?.balanceSheet.totalLiabilitiesMinor ?? 0)}
+              </Text>
+              <Text size="small">
+                Equity {money(data?.balanceSheet.totalEquityMinor ?? 0)}
+              </Text>
+              <Text size="small" className="text-ui-fg-subtle">
+                Difference {money(data?.balanceSheet.differenceMinor ?? 0)}
+              </Text>
+            </div>
+
+            <div className="px-6 py-4">
+              <div className="flex flex-wrap items-center gap-2">
+                <Text size="small" weight="plus">
+                  Cash Flow
+                </Text>
+                <Text size="xsmall" className="text-ui-fg-subtle">
+                  direct method
+                </Text>
+                <StatusBadge color={data?.cashFlow.reconciled ? "green" : "red"}>
+                  {data?.cashFlow.reconciled ? "reconciled" : "not reconciled"}
+                </StatusBadge>
+              </div>
+            </div>
+            <div className="overflow-x-auto">
+              <Table>
+                <Table.Header>
+                  <Table.Row>
+                    <Table.HeaderCell>Activity</Table.HeaderCell>
+                    <Table.HeaderCell>Inflow</Table.HeaderCell>
+                    <Table.HeaderCell>Outflow</Table.HeaderCell>
+                    <Table.HeaderCell>Net</Table.HeaderCell>
+                  </Table.Row>
+                </Table.Header>
+                <Table.Body>
+                  {(data?.cashFlow.rows ?? []).map((row) => (
+                    <Table.Row key={`cf-${row.category}`}>
+                      <Table.Cell>{row.category}</Table.Cell>
+                      <Table.Cell>{money(row.inflowMinor)}</Table.Cell>
+                      <Table.Cell>{money(row.outflowMinor)}</Table.Cell>
+                      <Table.Cell>{money(row.netMinor)}</Table.Cell>
+                    </Table.Row>
+                  ))}
+                </Table.Body>
+              </Table>
+            </div>
+            <div className="flex flex-wrap gap-6 px-6 py-4">
+              <Text size="small">
+                Opening cash {money(data?.cashFlow.openingCashMinor ?? 0)}
+              </Text>
+              <Text size="small">
+                Net change {money(data?.cashFlow.netChangeMinor ?? 0)}
+              </Text>
+              <Text size="small">
+                Closing cash {money(data?.cashFlow.closingCashMinor ?? 0)}
+              </Text>
             </div>
           </>
         )}

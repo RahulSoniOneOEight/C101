@@ -3,20 +3,25 @@ import { describe, expect, test } from "bun:test";
 import { loadFinancialReports, type FinancialReportRpc } from "./financial-reports";
 
 class FakeClient implements FinancialReportRpc {
-  moves = [{ id: 1, lines: [10, 11, 12, 13, 14] }];
+  moves = [
+    { id: 1, date: "2026-12-05", lines: [10, 11, 12, 13, 14] },
+    { id: 2, date: { year: 2026, month: 11, day: 15 }, lines: [20, 21] },
+  ];
   lines = [
     { id: 10, account: 1, debit: "100.00", credit: "0" },
     { id: 11, account: 2, debit: "0", credit: "40.00" },
     { id: 12, account: 4, debit: "0", credit: "60.00" },
     { id: 13, account: 5, debit: "40.00", credit: "0" },
     { id: 14, account: 3, debit: "0", credit: "40.00" },
+    { id: 20, account: 1, debit: "500.00", credit: "0" },
+    { id: 21, account: 3, debit: "0", credit: "500.00" },
   ];
   accounts = [
-    { id: 1, code: "1000", name: "Cash" },
-    { id: 2, code: "2000", name: "Payable" },
-    { id: 3, code: "3000", name: "Equity" },
-    { id: 4, code: "4000", name: "Revenue" },
-    { id: 5, code: "5000", name: "Expense" },
+    { id: 1, code: "1320", name: "Bank - Current", type: "cash" },
+    { id: 2, code: "2000", name: "Payable", type: "payable" },
+    { id: 3, code: "3000", name: "Equity", type: "equity" },
+    { id: 4, code: "4000", name: "Revenue", type: "revenue" },
+    { id: 5, code: "5000", name: "Expense", type: "expense" },
   ];
 
   async search(model: string, _domain: unknown[], limit = 50): Promise<number[]> {
@@ -63,6 +68,36 @@ describe("financial reports", () => {
     expect(result.profitLoss.incomeMinor).toBe(6000);
     expect(result.profitLoss.expensesMinor).toBe(4000);
     expect(result.profitLoss.netMinor).toBe(2000);
+  });
+
+  test("builds a cumulative balance sheet as of period end", async () => {
+    const result = await loadFinancialReports(new FakeClient(), {
+      companyName: "BazarBee Trading",
+      period: "2026-12",
+    });
+
+    expect(result.balanceSheet.asOf).toBe("2026-12-31");
+    expect(result.balanceSheet.totalAssetsMinor).toBe(60000);
+    expect(result.balanceSheet.totalLiabilitiesMinor).toBe(4000);
+    expect(result.balanceSheet.priorEarningsMinor).toBe(0);
+    expect(result.balanceSheet.periodProfitMinor).toBe(2000);
+    expect(result.balanceSheet.totalEquityMinor).toBe(56000);
+    expect(result.balanceSheet.differenceMinor).toBe(0);
+    expect(result.balanceSheet.balanced).toBe(true);
+  });
+
+  test("builds a direct cash flow that reconciles to closing cash", async () => {
+    const result = await loadFinancialReports(new FakeClient(), {
+      companyName: "BazarBee Trading",
+      period: "2026-12",
+    });
+
+    const operating = result.cashFlow.rows.find(row => row.category === "operating");
+    expect(result.cashFlow.openingCashMinor).toBe(50000);
+    expect(operating?.inflowMinor).toBe(10000);
+    expect(result.cashFlow.netChangeMinor).toBe(10000);
+    expect(result.cashFlow.closingCashMinor).toBe(60000);
+    expect(result.cashFlow.reconciled).toBe(true);
   });
 
   test("rejects a malformed period", async () => {

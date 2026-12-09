@@ -565,22 +565,40 @@ retry same operation key -> move 45 reused, no second GL entry
 The internal stock-flow API accepts `valuation: true`, `cost_price` and
 `origin_move_id` for this path.
 
-## 8.7 Trial Balance and P&L
+## 8.7 Trial Balance, P&L, Balance Sheet and Cash Flow
 
 `GET /v1/admin/finance/reports/financials` aggregates posted `account.move.line` rows
-for the company and period; account classes use the 1–5 Indian chart ranges.
+for the company and period; account classes use the 1–5 Indian chart ranges. It returns:
 
-BazarBee India, 2026-12:
+- **Trial Balance and P&L** for the period.
+- **Balance Sheet as of period end** — cumulative asset/liability/equity balances, with
+  prior unclosed earnings and the current period profit shown in equity.
+- **Cash Flow (direct)** — cash movements classified by their largest non-cash
+  counterpart into operating, investing and financing activities. Cash equivalents are
+  `1120` (COD/UPI clearing), `1320`, `1330`, `1340` and `1350`.
+
+BazarBee India, 2026-12 (isolated QC):
 
 ```
 Trial Balance: 5 accounts
 debit 316.32   credit 316.32   difference 0.00   balanced
 P&L: income 119.70   expenses 0.00   net 119.70
+
+Balance Sheet as of 2026-12-31
+assets 158.16 (1120 COD clearing) = liabilities 38.46 (GST 21.55 + TCS 16.91)
+  + equity 119.70 (current profit); difference 0.00; balanced
+
+Cash Flow (direct)
+operating inflow 158.16   net change 158.16   closing cash 158.16   reconciled
 ```
 
 The screen is `services/backend/apps/admin/src/routes/finance-reports/page.tsx`; render QC
-is `docs/implementation/qc/financial-reports.png`. Balance Sheet and Cash Flow exports
-remain.
+is `docs/implementation/qc/financial-reports.png`.
+
+**Chart note:** the platform ledger uses account `1120` for “Cash / UPI Clearing - COD”
+(posting maps debit it for COD receipts), while the generic chart document describes
+`1120` as damaged inventory. The report follows the live account name; the chart document
+needs an alignment decision. XLSX/PDF exports and a broader bank-vs-GL monitor remain.
 
 ## 9. Outbox QC
 
@@ -599,9 +617,9 @@ The second run did not create a second Tryton move.
 
 ```
 bun test src/tryton
-36 pass
+38 pass
 0 fail
-108 expect() calls
+121 expect() calls
 
 bun run typecheck
 (no output; exit 0)
@@ -639,9 +657,10 @@ built successfully
    yet enqueued automatically.
 7. **Production module environment.** `TRYTOND_MODULES` in the deployment environment must
    include the new modules; otherwise the image contains them but they are not activated.
-8. **Finance reporting.** Trial Balance and P&L are verified (TB balanced at 316.32;
-   P&L net 119.70). Balance Sheet, Cash Flow exports and a broader bank-vs-GL monitor
-   remain.
+8. **Finance reporting.** Trial Balance, P&L, Balance Sheet and direct Cash Flow are
+   verified (TB balanced at 316.32; P&L net 119.70; assets 158.16 = liabilities 38.46 +
+   equity 119.70; cash flow reconciled). XLSX/PDF exports and a broader bank-vs-GL
+   monitor remain.
 9. **Multi-company worker isolation.** The rule-domain cache still requires one company
    context per Tryton worker; dedicated service users/processes are needed before
    running India and Trading traffic in one worker.

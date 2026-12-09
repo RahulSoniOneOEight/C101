@@ -42,6 +42,50 @@ const data = {
     incomeRows: [row("4000", "Sales - B2C Goods", "income", 0, 11970)],
     expenseRows: [],
   },
+  balanceSheet: {
+    asOf: "2026-12-31",
+    assetRows: [
+      {
+        code: "1320",
+        name: "Bank - Current Account",
+        class: "asset",
+        balanceMinor: 15816,
+      },
+    ],
+    liabilityRows: [
+      {
+        code: "2200",
+        name: "GST Output - Commission",
+        class: "liability",
+        balanceMinor: 2155,
+      },
+      {
+        code: "2210",
+        name: "TCS Payable - GST",
+        class: "liability",
+        balanceMinor: 1691,
+      },
+    ],
+    equityRows: [],
+    priorEarningsMinor: 0,
+    periodProfitMinor: 11970,
+    totalAssetsMinor: 15816,
+    totalLiabilitiesMinor: 3846,
+    totalEquityMinor: 11970,
+    differenceMinor: 0,
+    balanced: true,
+  },
+  cashFlow: {
+    openingCashMinor: 0,
+    closingCashMinor: 15816,
+    netChangeMinor: 15816,
+    rows: [
+      { category: "operating", inflowMinor: 15816, outflowMinor: 0, netMinor: 15816 },
+      { category: "investing", inflowMinor: 0, outflowMinor: 0, netMinor: 0 },
+      { category: "financing", inflowMinor: 0, outflowMinor: 0, netMinor: 0 },
+    ],
+    reconciled: true,
+  },
 };
 
 const originalFetch = window.fetch.bind(window);
@@ -70,7 +114,8 @@ function Preview() {
           color: "#4b5563",
         }}
       >
-        Render QC · mocked authenticated finance response · Trial Balance & P&L
+        Render QC · mocked authenticated finance response · Trial Balance, Balance Sheet
+        &amp; Cash Flow
       </div>
       <QueryClientProvider client={queryClient}>
         <MemoryRouter initialEntries={["/finance-reports"]}>
