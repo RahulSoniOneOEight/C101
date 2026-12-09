@@ -549,8 +549,21 @@ count 8  -> variance -1, move 41, final on hand 8
 rerun same keys -> moves 38/39/40/41 reused; quantities unchanged
 ```
 
-The seller-owned cycle has no valuation. Trading shipment COGS still needs the
-valuation/cost-price path (`stock.move.do` with cost) before relying on it.
+The seller-owned cycle uses direct done moves and has no valuation.
+
+**Trading shipment COGS (verified).** `shipStock` with `valuation: true` writes the move
+to `assigned` and calls `stock.move.do`, using a stock move as origin (required by
+Tryton’s origin warning check). QC for `QC-TRADING-AVG`:
+
+```
+origin stock.move 37
+ship 2 @ 15.00 -> stock move 45, on hand 28 -> 26
+account move BBT-000037: 1100 inventory credit 30.00, 1160 COGS debit 30.00
+retry same operation key -> move 45 reused, no second GL entry
+```
+
+The internal stock-flow API accepts `valuation: true`, `cost_price` and
+`origin_move_id` for this path.
 
 ## 8.7 Trial Balance and P&L
 
@@ -632,8 +645,9 @@ built successfully
 9. **Multi-company worker isolation.** The rule-domain cache still requires one company
    context per Tryton worker; dedicated service users/processes are needed before
    running India and Trading traffic in one worker.
-10. **Stock flow scope.** Seller-owned ship/return/count is verified. Trading shipment
-    COGS valuation, return-to-supplier, and admin stock-count approval UI remain.
+10. **Stock flow scope.** Seller-owned ship/return/count and Trading shipment COGS are
+    verified. Return-to-supplier, stock-valuation report, and admin stock-count approval
+    UI remain.
 
 ## 12. Cleanup
 

@@ -582,6 +582,8 @@ export class TrytonErp {
     quantity: number;
     company: number;
     costPrice?: string;
+    postValuation?: boolean;
+    originMoveId?: number;
   }): Promise<{ moveId: number; state: string; quantity: number }> {
     const unit = await this.uomId();
     const currencies = await this.client.search(
@@ -604,8 +606,16 @@ export class TrytonErp {
       effective_date: today,
       planned_date: today,
       bazarbee_reference: input.operationKey,
+      ...(input.originMoveId
+        ? { origin: `stock.move,${input.originMoveId}` }
+        : {}),
     });
-    await this.client.write("stock.move", [moveId], { state: "done" });
+    if (input.postValuation) {
+      await this.client.write("stock.move", [moveId], { state: "assigned" });
+      await this.client.execute("stock.move", "do", [[moveId]]);
+    } else {
+      await this.client.write("stock.move", [moveId], { state: "done" });
+    }
     const rows = await this.client.read("stock.move", [moveId], [
       "id",
       "state",
@@ -626,6 +636,8 @@ export class TrytonErp {
     locationId?: number;
     companyName?: string;
     costPrice?: string;
+    valuation?: boolean;
+    originMoveId?: number;
   }): Promise<{
     moveId: number;
     state: string;
@@ -666,6 +678,8 @@ export class TrytonErp {
       quantity: input.quantity,
       company,
       ...(input.costPrice ? { costPrice: input.costPrice } : {}),
+      ...(input.valuation ? { postValuation: true } : {}),
+      ...(input.originMoveId ? { originMoveId: input.originMoveId } : {}),
     });
     return { ...move, operationKey: input.operationKey };
   }

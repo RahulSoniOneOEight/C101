@@ -114,6 +114,8 @@ The foundation and posting slice are implemented but **not deployed to productio
 - Seller-owned shipment, return and stock-count flows are idempotent (10 → 8 → 9 → 8).
 - Trial Balance/P&L are generated from posted lines; the isolated India TB balances at
   ₹316.32 and P&L net is ₹119.70.
+- BazaarBee Trading shipment COGS posts through `stock.move.do` (2 units at ₹15 →
+  inventory credit ₹30, COGS debit ₹30) and is idempotent on the operation key.
 - Admin procurement creates and receives Tryton purchase orders and posts supplier
   bills; the same reference/move state is idempotent.
 - A custom `bazarbee.rule_cache.clear` RPC resets Tryton's per-process company-rule

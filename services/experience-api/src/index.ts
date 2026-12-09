@@ -10812,6 +10812,8 @@ ${input.body}
       seller_id?: string | null;
       company_name?: string;
       cost_price?: string;
+      valuation?: boolean;
+      origin_move_id?: number;
     } = {};
     try {
       body = (await req.json()) as typeof body;
@@ -10835,6 +10837,10 @@ ${input.body}
             ...(body.seller_id ? { sellerId: body.seller_id } : {}),
             ...(body.company_name ? { companyName: body.company_name } : {}),
             ...(body.cost_price ? { costPrice: body.cost_price } : {}),
+            ...(body.valuation === true ? { valuation: true } : {}),
+            ...(Number.isSafeInteger(body.origin_move_id) && Number(body.origin_move_id) > 0
+              ? { originMoveId: Number(body.origin_move_id) }
+              : {}),
           }),
           correlation_id: cid,
         });
