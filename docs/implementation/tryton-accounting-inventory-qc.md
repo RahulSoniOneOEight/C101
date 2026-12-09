@@ -1,4 +1,4 @@
-﻿# Tryton accounting and inventory QC
+# Tryton accounting and inventory QC
 
 **Scope:** Isolated verification of the implementation described in
 `docs/implementation/tryton-accounting-inventory-plan.md`
@@ -248,7 +248,43 @@ fail with a posting/validation error rather than `AccessError`. Group-level acce
 provisioned, but strict segregation still needs removal/override of default access or a
 dedicated rule layer before it can be claimed as enforced.
 
-## 8. Outbox QC
+## 8. Bank, GST/TCS and period close
+
+### Bank statement
+
+A statement journal and statement were created for the Trading bank account:
+
+```
+Statement 1: QC Bank Statement 2026-12, posted
+Statement line 1: -₹100 supplier payment, move BBT-000011
+Bank line reconciliation id: 2 (statement bank line and payment bank line)
+```
+
+The statement remains flagged `to_reconcile` because the line has no invoice origin;
+the bank lines themselves are reconciled. A full automatic statement-to-invoice matcher
+is still required.
+
+### GST/TCS report
+
+`services/backend/scripts/tryton/report-gst-tcs.py` produced, for 2026-12:
+
+```
+GST output 2200: credit 21.55, net 21.55
+TCS payable 2210: credit 16.91, net 16.91
+GST input 1300: 0.00
+TDS payable: 0.00
+```
+
+### Period close
+
+Period `2026-11` was closed (`state=closed`). Creating a move in that period is refused:
+
+```
+CLOSED_PERIOD_POST_DENIED DomainValidationError
+"The value \"2026-11\" for field \"Period\" ... is not valid according to its domain."
+```
+
+## 9. Outbox QC
 
 The outbox was exercised against a real PostgreSQL database and the isolated Tryton:
 
@@ -261,7 +297,7 @@ stored:    QC-OUTBOX-2026-12-08-001 | posted  | attempts 1 | move 8 | BBI-000004
 
 The second run did not create a second Tryton move.
 
-## 9. Automated checks
+## 10. Automated checks
 
 ```
 bun test src/tryton
@@ -279,7 +315,7 @@ bun run build                        # services/backend/apps/admin
 built successfully
 ```
 
-## 10. Not yet verified
+## 11. Not yet verified
 
 1. **Production deployment.** No production image was built or deployed; human
    authorization is required.
@@ -287,8 +323,9 @@ built successfully
    (inventory, stock input and COGS entries), but a second cost layer did not produce a
    weighted average; the product cost remained at the last cost. This needs a custom
    average-cost module or a finance-approved switch to FIFO (`product_cost_fifo`).
-3. **Bank reconciliation and tax/close.** A supplier payment journal was posted and
-   reconciled, but no bank-statement import, GST/TCS return or period close was exercised.
+3. **Bank reconciliation matcher.** A statement bank line was reconciled to a payment,
+   GST/TCS totals were produced and period 2026-11 was closed. Automatic matching of
+   statement lines to invoices and a full bank-import workflow remain.
 4. **Admin inventory/procurement integration.** Procurement was exercised inside Tryton;
    the admin does not yet create POs or receipts.
 5. **Roles and segregation of duties.** Groups and 59 access records are provisioned,
@@ -300,7 +337,7 @@ built successfully
 7. **Production module environment.** `TRYTOND_MODULES` in the deployment environment must
    include the new modules; otherwise the image contains them but they are not activated.
 
-## 11. Cleanup
+## 12. Cleanup
 
 The QC containers, network, databases and generated credentials are disposable. They are
 not part of production and can be removed after evidence is accepted.
