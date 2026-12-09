@@ -23,6 +23,9 @@ network, separate from production
 | Outbox | Durable queue with pending/posting/posted/failed states and retry | `services/experience-api/src/tryton/outbox.ts` |
 | Inventory | One storage location per seller; reservation and adjustment references persist on stock moves | `services/experience-api/src/tryton/erp.ts` |
 | Provisioning | Creates seller storage locations | `services/backend/scripts/tryton/provision-stock.py` |
+| Provisioning | Sets Trading weighted-average default and existing template methods | `services/backend/scripts/tryton/configure-costing.py` |
+| Provisioning | Finance/AR/AP/Warehouse/Auditor groups, access records and default-deny baselines | `services/backend/scripts/tryton/provision-roles.py` |
+| Reporting | GST/TCS totals from posted tax accounts | `services/backend/scripts/tryton/report-gst-tcs.py` |
 | Provisioning | Chart uses the configured INR currency instead of hard-coded currency id | `services/backend/scripts/tryton/provision-chart.py` |
 | Tests | Posting and posting-map unit tests | `services/experience-api/src/tryton/posting.test.ts`, `posting-maps.test.ts` |
 | QC script | Posts a journal and stock adjustment twice against an isolated database | `services/experience-api/src/scripts/tryton-accounting-qc.ts` |
@@ -49,6 +52,7 @@ account_payment|activated
 account_statement|activated
 account_stock_continental|activated
 bazarbee|activated
+product_cost_fifo|activated
 purchase|activated
 purchase_request|activated
 stock|activated
@@ -178,33 +182,35 @@ Outgoing 3 units @ ₹10:
   1160 Stock Output / COGS          debit 30.00
 ```
 
-The product cost method is `average` and the standard account-stock posting works.
+The product cost method is `average`; `account_stock_continental` posts inventory,
+stock input and COGS.
 
-**Weighted-average blocker:** a second inbound layer of 10 units @ ₹20 left the product
-cost price at ₹20, not the expected weighted average of ₹15.00. The standard Tryton
-8.0.11 continental module therefore posted the outgoing move at the last cost, not a
-recalculated weighted average. This needs either a custom average-cost module or a
-change to FIFO (`product_cost_fifo`) with finance approval. It is not claimed as working.
+**Why the first test failed:** `product.template.cost_price_method` is a company
+multivalue field. Passing it to `Template.create()` did not persist the
+company-specific value, so the products silently stayed on `fixed` (last cost).
+The first test also dated moves in the future, so `_get_storage_quantity()`
+returned 0. Neither was a Tryton costing defect.
 
-**FIFO retest (also failed):** the native `product_cost_fifo` module was activated, and a
-fresh product (`QC-FIFO-2`) received 10 @ ₹10 then 10 @ ₹20. An outgoing move of 15 units
-posted at ₹20/unit:
+**Fix:** `services/backend/scripts/tryton/configure-costing.py` sets the company
+default (`product.configuration.default_cost_price_method`) and writes the method
+on existing templates inside the company context. It is idempotent. In QC it moved
+the Trading default from `fixed` to `average` and corrected 5 templates.
+
+**Verified on the rebuilt image:** a new product (`QC-AVG-2`) inherited `average`
+without an explicit method. Two layers, 10 @ ₹10 and 10 @ ₹20, produced:
 
 ```
-COGS 1160 debit 300.00
-Inventory 1100 credit 300.00
+Product cost after receipts: 15.0000
+Outgoing 15 units @ 15.0000
+COGS 1160 debit 225.00
+Inventory 1100 credit 225.00
+Product cost after delivery: 15.0000 (moving average)
 ```
 
-Expected FIFO COGS was ₹200.00 (10 @ ₹10 + 5 @ ₹20). The outgoing move's
-`fifo_quantity` stayed `0` and `cost_price` stayed `20`. The module is therefore not
-applying its FIFO cost on this move path; costing remains blocked.
-
-**MRO diagnosis:** `stock.move._do` resolves to
-`trytond.modules.product_cost_fifo.move`, so the FIFO override is loaded. Its `_do`
-calls `super()._do()` first (which reduces the storage quantity), then calls
-`get_fifo_move()` using the already-reduced on-hand quantity. At that point only the
-newest 5 units remain, so the FIFO lookup returns one layer at ₹20 and posts ₹300.
-This is an ordering defect in the FIFO module’s outgoing path, not a missing module.
+**FIFO fallback:** native `product_cost_fifo` 8.0.0 is installed but is not the
+configured policy. With correctly dated moves it posted the expected ₹200 COGS
+(10 @ ₹10 + 5 @ ₹20) using the unmodified upstream module. No patch is shipped;
+the earlier MRO-order diagnosis was wrong.
 
 ## 6. Procurement QC
 
@@ -262,11 +268,24 @@ AUDITOR_ACCOUNT_READ True
 AUDITOR_STOCK_READ True
 ```
 
-**Enforcement caveat:** the negative checks did not pass cleanly because Tryton's
-default global access records still grant some reads/writes, and a posted-move write can
-fail with a posting/validation error rather than `AccessError`. Group-level access is
-provisioned, but strict segregation still needs removal/override of default access or a
-dedicated rule layer before it can be claimed as enforced.
+**Denial checks (verified):** `trytond-console` does not enforce access unless
+`Transaction().set_context(_check_access=True)` is set, which the RPC server does
+automatically. Earlier console-only checks were false positives. With the flag and a
+default-deny baseline record:
+
+```
+WAREHOUSE_ACCOUNT_READ DENIED
+WAREHOUSE_ACCOUNT_WRITE DENIED
+AUDITOR_ACCOUNT_READ ALLOWED
+AUDITOR_ACCOUNT_WRITE DENIED
+FINANCE_ACCOUNT_READ ALLOWED
+FINANCE_ACCOUNT_WRITE ALLOWED
+```
+
+`provision-roles.py` now ensures an all-false global `account.move` and
+`account.move.line` record so Tryton cannot fall back to its default-allow when a user
+has no granting group. `account.period` remains readable as reference data, inherited
+from the readable fiscal year.
 
 ## 8. Bank, GST/TCS and period close
 
@@ -339,18 +358,19 @@ built successfully
 
 1. **Production deployment.** No production image was built or deployed; human
    authorization is required.
-2. **BazaarBee Trading weighted-average COGS.** The continental stock posting works
-   (inventory, stock input and COGS entries), but a second cost layer did not produce a
-   weighted average; the product cost remained at the last cost. This needs a custom
-   average-cost module or a finance-approved switch to FIFO (`product_cost_fifo`).
+2. **BazaarBee Trading weighted average.** Verified on the rebuilt image (₹225 COGS
+   for 15 units from 10 @ ₹10 + 10 @ ₹20). Production rollout must run
+   `configure-costing.py` before the first Trading stock move; otherwise templates can
+   fall back to `fixed`.
 3. **Bank reconciliation matcher.** A statement bank line was reconciled to a payment,
    GST/TCS totals were produced and period 2026-11 was closed. Automatic matching of
    statement lines to invoices and a full bank-import workflow remain.
 4. **Admin inventory/procurement integration.** Procurement was exercised inside Tryton;
    the admin does not yet create POs or receipts.
-5. **Roles and segregation of duties.** Groups and 59 access records are provisioned,
-   but Tryton's default global access still needs tightening before strict denial is
-   proven.
+5. **Roles and segregation of duties.** Verified for `account.move`: warehouse denied
+   read/write, auditor read-only, finance full. The provisioning script now creates the
+   default-deny baseline. Broader per-model coverage (invoices, payments) should be
+   re-tested with `_check_access=True` before production.
 6. **Admin event wiring.** The COD settlement statement path is wired to the outbox and
    exposed as **Post to Tryton**. Prepaid, payout, refund and adjustment events are not
    yet enqueued automatically.

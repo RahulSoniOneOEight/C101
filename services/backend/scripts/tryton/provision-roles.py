@@ -1,4 +1,5 @@
 from trytond.pool import Pool
+from trytond.transaction import Transaction
 
 Group = pool.get('res.group')
 Access = pool.get('ir.model.access')
@@ -96,4 +97,33 @@ for name, models in ROLES.items():
 
 print('GROUPS', [(g.id, g.name) for g in Group.search([('name', 'like', 'BazarBee %')])])
 print('ACCESS_COUNT', len(Access.search([('group.name', 'like', 'BazarBee %')])))
+
+# Tryton treats a model with no access record as unrestricted (`access is None`).
+# Add an all-false global record for finance models so users without an explicit
+# BazarBee grant are denied. Group grants still combine additively.
+DENY_BASELINE_MODELS = ['account.move', 'account.move.line']
+baseline_changes = []
+for model in DENY_BASELINE_MODELS:
+    with Transaction().set_context(active_test=False):
+        existing = Access.search([
+            ('group', '=', None),
+            ('model', '=', model),
+        ], limit=1)
+    if existing:
+        record = existing[0]
+        if not record.active:
+            Access.write([record], {'active': True})
+            baseline_changes.append((model, 'activated'))
+        continue
+    Access.create([{
+        'group': None,
+        'model': model,
+        'perm_read': False,
+        'perm_write': False,
+        'perm_create': False,
+        'perm_delete': False,
+    }])
+    baseline_changes.append((model, 'created'))
+
+print('DEFAULT_DENY_BASELINE', baseline_changes)
 transaction.commit()

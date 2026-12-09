@@ -2,7 +2,7 @@
 set -e
 
 DB_NAME="${TRYTOND_DB_NAME:-buildkart_tryton}"
-MODULES="${TRYTOND_MODULES:-res,company,country,currency,party,product,account,account_invoice,account_payment,account_statement,account_stock_continental,account_dunning,purchase,purchase_request,stock,stock_supply,sale}"
+MODULES="${TRYTOND_MODULES:-res,company,country,currency,party,product,account,account_invoice,account_payment,account_statement,account_stock_continental,account_dunning,purchase,purchase_request,stock,stock_supply,sale,product_cost_fifo}"
 PGHOST="${PGHOST:-postgres}"
 PGPORT="${PGPORT:-5432}"
 PGUSER="${PGUSER:-buildkart}"

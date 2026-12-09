@@ -104,8 +104,9 @@ The foundation and posting slice are implemented but **not deployed to productio
   isolation, including stock valuation and payable reconciliation.
 - Bank-statement line reconciliation, a GST/TCS report from posted tax lines, and a closed
   period that rejects new postings are verified in isolation.
-- Finance/AR/AP/Warehouse/Auditor groups and model access are provisioned; strict denial
-  still needs default-access tightening.
+- Finance/AR/AP/Warehouse/Auditor groups and model access are provisioned. With
+  `_check_access=True`, warehouse is denied account moves and auditor writes are denied;
+  `provision-roles.py` maintains the default-deny baseline.
 
 QC evidence is recorded in `docs/implementation/tryton-accounting-inventory-qc.md`.
 
@@ -182,9 +183,11 @@ parent (for example `SELLER-<seller_id>`).
 - Products carry cost; moves carry `cost_price`.
 - The core product cost method `average` plus `account_stock_continental` (or
   `anglo_saxon`, subject to finance approval) provide weighted-average valuation and COGS.
-- Verified caveat: the isolated continental test posted COGS correctly but did not
-  recalculate a weighted average across two cost layers; a custom average-cost module or
-  an approved FIFO switch is required before claiming weighted-average valuation.
+- Verified: `configure-costing.py` sets the Trading multivalue method and company
+  default; 10 @ ₹10 + 10 @ ₹20 gives product cost ₹15.0000 and ₹225.00 COGS for 15
+  units on the isolated image.
+- Optional fallback: native `product_cost_fifo` posts ₹200.00 for the same layers; it is
+  installed but is not the configured valuation policy.
 - COGS posts when the Trading delivery/shipment is completed.
 - Trading opening balances are zero.
 
@@ -198,6 +201,7 @@ parent (for example `SELLER-<seller_id>`).
 | `account_statement` | Bank statements and reconciliation |
 | `account_stock_continental` or `account_stock_anglo_saxon` | Stock valuation and COGS |
 | `product` cost method `average` | Weighted-average product cost (core field, no separate module) |
+| `product_cost_fifo` | Optional FIFO fallback (verified, not the configured policy) |
 | `account_dunning` | Optional credit control |
 | `bazarbee` (custom) | Posting reference on account.move and stock.move |
 | Shipment modules | Verify and activate if shipment documents are required |
@@ -349,6 +353,11 @@ Rules:
 - Reopening a closed period requires two approvers and a reason.
 - The user who records a bank receipt cannot be the user who reconciles it.
 - Auditors cannot hold a posting role.
+
+Enforcement note: Tryton treats a model with no access record as unrestricted. The
+provisioning script keeps an all-false global `account.move` / `account.move.line`
+record so users without an explicit BazaarBee grant are denied. Access-denial tests
+must set `Transaction().context['_check_access'] = True`, as the RPC server does.
 
 ### Proposed approval thresholds
 
