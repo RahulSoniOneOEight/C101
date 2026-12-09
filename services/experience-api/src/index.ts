@@ -17,6 +17,7 @@ import {
 import { SimulatedPaymentAdapter } from "./payment/simulated-adapter.js";
 import type { Money, SimulatorOutcome } from "./payment/types.js";
 import { TrytonClient } from "./tryton/client.js";
+import { matchBankStatement, StatementNotDraftError, StatementNotFoundError } from "./tryton/bank-matching.js";
 import { TrytonErp } from "./tryton/erp.js";
 import pg from "pg";
 import { TrytonPostingOutbox } from "./tryton/outbox.js";
@@ -1587,6 +1588,9 @@ function privilegedRoles(pathname: string): readonly PilotRole[] | null {
     )
   ) {
     return ["marketplace_operator", "support_operator", "super_admin"];
+  }
+  if (/^\/v1\/admin\/finance(?:\/|$)/.test(pathname)) {
+    return ["finance_operator", "super_admin"];
   }
   if (/^\/v1\/admin\/cod(?:\/|$)/.test(pathname)) {
     return ["marketplace_operator", "finance_operator", "super_admin"];
@@ -6410,6 +6414,61 @@ ${input.body}
       });
     } catch (error) {
       return problem(409, "settlement-posting-failed", (error as Error).message);
+    }
+  }
+
+  // Match a draft bank statement's lines to posted invoices/bills. Only exact
+  // party/account/currency/amount matches are written; ambiguous lines are returned
+  // for review and never posted automatically.
+  const bankMatch = /^\/v1\/admin\/finance\/bank-statements\/(\d+)\/match$/.exec(url.pathname);
+  if (bankMatch && req.method === "POST") {
+    const operator = await requireAnyRole(req, ["super_admin", "finance_operator"]);
+    if ("response" in operator) return operator.response;
+    const statementId = Number(bankMatch[1]);
+    let body: Record<string, unknown> = {};
+    if (req.headers.get("content-length") !== "0") {
+      try {
+        body = (await req.json()) as Record<string, unknown>;
+      } catch {
+        return problem(400, "invalid-request-body", "Expected a JSON body.");
+      }
+    }
+    const integerOption = (name: string, min: number, max: number): number | undefined => {
+      const value = body[name];
+      if (value === undefined || value === null || value === "") return undefined;
+      const parsed = Number(value);
+      if (!Number.isInteger(parsed) || parsed < min || parsed > max) {
+        throw new Error(`${name} must be an integer between ${min} and ${max}`);
+      }
+      return parsed;
+    };
+    let lookbackDays: number | undefined;
+    let futureDays: number | undefined;
+    try {
+      lookbackDays = integerOption("lookback_days", 1, 365);
+      futureDays = integerOption("future_days", 0, 30);
+    } catch (error) {
+      return problem(400, "invalid-match-options", (error as Error).message);
+    }
+    const matchClient = new TrytonClient(config);
+    try {
+      const result = await matchBankStatement(matchClient, statementId, {
+        ...(lookbackDays === undefined ? {} : { lookbackDays }),
+        ...(futureDays === undefined ? {} : { futureDays }),
+      });
+      return json({
+        ...result,
+        test_data: config.environment !== "production",
+        correlation_id: cid,
+      });
+    } catch (error) {
+      if (error instanceof StatementNotFoundError) {
+        return problem(404, "bank-statement-not-found", error.message);
+      }
+      if (error instanceof StatementNotDraftError) {
+        return problem(409, "bank-statement-not-draft", error.message);
+      }
+      return problem(502, "bank-statement-match-failed", (error as Error).message);
     }
   }
 

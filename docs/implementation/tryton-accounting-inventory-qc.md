@@ -26,6 +26,8 @@ network, separate from production
 | Provisioning | Sets Trading weighted-average default and existing template methods | `services/backend/scripts/tryton/configure-costing.py` |
 | Provisioning | Finance/AR/AP/Warehouse/Auditor groups, access records and default-deny baselines | `services/backend/scripts/tryton/provision-roles.py` |
 | Reporting | GST/TCS totals from posted tax accounts | `services/backend/scripts/tryton/report-gst-tcs.py` |
+| Bank matching | Exact statement-to-invoice matching with ambiguity guard | `services/experience-api/src/tryton/bank-matching.ts` |
+| Admin API | Match proxy for draft bank statements | `services/backend/packages/api/src/api/admin/buildkart/finance/bank-statements/[id]/match/route.ts` |
 | Provisioning | Chart uses the configured INR currency instead of hard-coded currency id | `services/backend/scripts/tryton/provision-chart.py` |
 | Tests | Posting and posting-map unit tests | `services/experience-api/src/tryton/posting.test.ts`, `posting-maps.test.ts` |
 | QC script | Posts a journal and stock adjustment twice against an isolated database | `services/experience-api/src/scripts/tryton-accounting-qc.ts` |
@@ -323,6 +325,40 @@ CLOSED_PERIOD_POST_DENIED DomainValidationError
 "The value \"2026-11\" for field \"Period\" ... is not valid according to its domain."
 ```
 
+## 8.1 Automatic bank-statement-to-invoice matching
+
+The matcher sets `related_to` on a draft statement line only when a posted
+invoice/bill has the same company, party, account and currency and an exactly equal
+amount to pay. The line description is used only to disambiguate two otherwise equal
+candidates. Ambiguous or inexact lines are returned unchanged.
+
+QC data and result:
+
+```
+Bill BBT-BILL-000002: posted, amount_to_pay 100.00, party QC Supplier, account 2000
+Statement 2: draft, line 2 -100.00, party QC Supplier, account 2000
+Matcher: line 2 -> invoice 6, reason exact_amount
+Rerun on posted statement: refused ("only draft statements can be matched")
+```
+
+After `Statement.validate_statement` and `Statement.post`:
+
+```
+Statement 2: posted, move BBT-000031
+Bill BBT-BILL-000002: paid, amount_to_pay 0.00
+Payable line reconciliation id: 3
+```
+
+The matcher never creates journal entries itself; Tryton's native statement posting
+creates the payment move and reconciles it to the invoice.
+
+**Multi-company caveat:** the isolated app initially refused the Trading statement
+because Tryton had cached the `account.statement` company-rule domain for the India
+company. Restarting the app cleared it and the match succeeded. A production
+integration must use a dedicated company context/process or a static service-user
+rule; do not switch companies inside one long-lived Tryton worker without clearing
+the rule cache.
+
 ## 9. Outbox QC
 
 The outbox was exercised against a real PostgreSQL database and the isolated Tryton:
@@ -362,9 +398,10 @@ built successfully
    for 15 units from 10 @ ₹10 + 10 @ ₹20). Production rollout must run
    `configure-costing.py` before the first Trading stock move; otherwise templates can
    fall back to `fixed`.
-3. **Bank reconciliation matcher.** A statement bank line was reconciled to a payment,
-   GST/TCS totals were produced and period 2026-11 was closed. Automatic matching of
-   statement lines to invoices and a full bank-import workflow remain.
+3. **Bank statement workflow.** Automatic invoice matching is verified for exact
+   company/party/account/currency/amount matches, and a posted statement settled the
+   bill to `paid`. Bank-statement import, statement-level bank reconciliation and an
+   admin review screen remain.
 4. **Admin inventory/procurement integration.** Procurement was exercised inside Tryton;
    the admin does not yet create POs or receipts.
 5. **Roles and segregation of duties.** Verified for `account.move`: warehouse denied

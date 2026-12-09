@@ -102,8 +102,9 @@ The foundation and posting slice are implemented but **not deployed to productio
   module present.
 - A complete purchase → receipt → supplier bill → reconciled payment cycle is verified in
   isolation, including stock valuation and payable reconciliation.
-- Bank-statement line reconciliation, a GST/TCS report from posted tax lines, and a closed
-  period that rejects new postings are verified in isolation.
+- Bank-statement line reconciliation, automatic statement-to-invoice matching, a
+  GST/TCS report from posted tax lines, and a closed period that rejects new postings
+  are verified in isolation.
 - Finance/AR/AP/Warehouse/Auditor groups and model access are provisioned. With
   `_check_access=True`, warehouse is denied account moves and auditor writes are denied;
   `provision-roles.py` maintains the default-deny baseline.
