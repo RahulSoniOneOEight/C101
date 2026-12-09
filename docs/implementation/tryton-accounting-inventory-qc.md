@@ -55,6 +55,7 @@ network, separate from production
 | Finance event proxies | Admin proxies for the four event types | `services/backend/packages/api/src/api/admin/buildkart/finance/` |
 | Finance event QC | Outbox, idempotency and audit check | `services/experience-api/src/scripts/finance-events-qc.ts` |
 | Staging checklist | Rollout, QC gates, rollback and sign-off | `docs/implementation/tryton-staging-rollout-checklist.md` |
+| Finance approvals | TCS 0.5% approval and 194-O disabled decision | `docs/implementation/finance-approvals.md` |
 | Financial reports UI | Trial Balance and P&L screen | `services/backend/apps/admin/src/routes/finance-reports/page.tsx` |
 | Render QC | Mocked authenticated bank-statement harness | `services/backend/apps/admin/preview/bank-statements.tsx` |
 | Admin API | Match proxy for draft bank statements | `services/backend/packages/api/src/api/admin/buildkart/finance/bank-statements/[id]/match/route.ts` |
@@ -890,6 +891,27 @@ QC script: `services/experience-api/src/scripts/tryton-procurement-payment-qc.ts
 Payment posting records an already-authorized payment; it does not execute a bank
 transfer.
 
+## 8.15 Tax treatment decision
+
+Finance approved TCS at 0.5% and confirmed 194-O/TDS stays disabled on 2026-12-09.
+The decision log is `docs/implementation/finance-approvals.md`.
+
+QC on the cloned ledger:
+
+```
+PREPAID:QC-FIN-PREPAID-1  move 69  BBI-000004
+2210 TCS Payable - GST        credit 0.50
+2200 GST Output - Commission  credit 0.54
+4000 Commission Revenue       credit 3.00
+2100 Seller Payable - Prepaid credit 95.96
+1120 Cash / UPI Clearing      debit 100.00
+
+posted 194-O/TDS lines: 2080=0, 2220=0, 1290=0, 2260=0
+```
+
+COD dues and prepaid posting tests assert that account `2220` is never used. Enabling
+194-O later requires a separate approval and a posting/QC change.
+
 ## 9. Outbox QC
 
 The outbox was exercised against a real PostgreSQL database and the isolated Tryton:
@@ -909,7 +931,7 @@ The second run did not create a second Tryton move.
 bun test src/tryton
 49 pass
 0 fail
-190 expect() calls
+192 expect() calls
 
 bun run typecheck
 (no output; exit 0)

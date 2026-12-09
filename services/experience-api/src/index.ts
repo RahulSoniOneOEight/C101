@@ -3063,6 +3063,7 @@ const COD_B2C_CAP_MINOR = Number(process.env.COD_B2C_MAX_MINOR ?? "2000000");
 const COD_B2B_CAP_MINOR = Number(process.env.COD_B2B_MAX_MINOR ?? "5000000");
 const COD_BUYER_DAILY_CAP_MINOR = Number(process.env.COD_BUYER_DAILY_CAP_MINOR ?? "5000000");
 const COD_SELLER_DAILY_CAP_MINOR = Number(process.env.COD_SELLER_DAILY_CAP_MINOR ?? "20000000");
+// TCS 0.5% approved by finance on 2026-12-09. 194-O remains disabled by decision.
 const COD_TCS_RATE_BPS = 50;
 const BAZARBEE_GST_RATE_BPS = 1800;
 /** Cash corrections above this value require a second finance operator. */

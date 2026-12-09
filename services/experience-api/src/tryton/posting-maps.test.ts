@@ -28,6 +28,7 @@ describe("COD posting maps", () => {
     expect(posting.lines[0]).toMatchObject({ account: "1200", debit: 15816, party: "SELLER-sel_1" });
     expect(posting.lines.reduce((sum, line) => sum + Number(line.debit ?? 0), 0)).toBe(15816);
     expect(posting.lines.reduce((sum, line) => sum + Number(line.credit ?? 0), 0)).toBe(15816);
+    expect(posting.lines.some(line => line.account === "2220")).toBe(false);
   });
 
   test("rejects a dues statement whose components do not match the amount due", () => {
@@ -75,6 +76,7 @@ describe("COD posting maps", () => {
     expect(posting.lines.find(line => line.account === "1120")).toMatchObject({
       debit: 10000,
     });
+    expect(posting.lines.some(line => line.account === "2220")).toBe(false);
     expect(() =>
       prepaidSalePosting({
         company: "BazarBee India",

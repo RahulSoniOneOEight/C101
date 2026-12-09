@@ -6,10 +6,12 @@ frozen until a separate written authorization.
 
 ## 0. Preconditions
 
-- [ ] Finance/CA approve the chart, commission/GST/TCS treatment, and the `1120`
+- [ ] Finance/CA approve the chart, commission/GST treatment, and the `1120`
       clearing-account assumption (India platform ledger has no `1320/1350`; prepaid,
-      payouts and refunds clear through `1120`).
-- [ ] TCS 0.5% and 194-O are marked approved or explicitly disabled.
+      payouts and refunds clear through `1120`). TCS/194-O are already decided; the
+      remaining chart/GST sign-off is still required.
+- [x] TCS 0.5% approved and 194-O explicitly disabled (2026-12-09; see
+      `docs/implementation/finance-approvals.md`).
 - [ ] Staging database backup taken and restore tested.
 - [ ] Release commit and image digest recorded.
 - [ ] Product owner confirms payout execution stays disabled; only accounting
@@ -137,8 +139,8 @@ Needed from the business owner before the remaining gates can run:
 - [ ] Written confirmation that staging data is disposable and may be mutated by QC.
 - [ ] Written production authorization naming the release commit/image digest, the
       target window and the accountable business owner.
-- [ ] Finance/CA note approving TCS 0.5% and confirming that 194-O stays disabled (or
-      approving its activation).
+- [x] Finance/CA note: TCS 0.5% approved; 194-O stays disabled (2026-12-09;
+      `docs/implementation/finance-approvals.md`).
 - [ ] Secret-manager access to set `TRYTON_INDIA_*` / `TRYTON_TRADING_*`,
       `BUILDKART_ADMIN_SERVICE_SECRET` and the staging database URLs.
 - [ ] Named approver for the shadow-mode cutover and rollback decision.
@@ -153,6 +155,7 @@ engineering once these items are supplied.
 - Refund **simulations** remain non-posting; the real refund/credit-note endpoint is
   `/v1/admin/finance/refunds`.
 - Payout posting records an already-executed payout; it does not move money.
-- 194-O/TDS remains disabled until CA approval.
+- 194-O/TDS is disabled by finance decision (2026-12-09); enabling it needs a separate
+  approval and posting/QC change.
 - Multi-company isolation depends on the two dedicated service users; do not collapse
   them back to the admin login.

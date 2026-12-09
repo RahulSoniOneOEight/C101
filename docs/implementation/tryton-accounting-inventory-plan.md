@@ -8,8 +8,9 @@
 - `docs/architecture/finance-indian-trading-chart-of-accounts.md`
 - `docs/updates/update-03-finance-flow-visual-qc-erpnext-benchmark.md`
 
-> This is an implementation plan, not tax advice. Account treatment, GST/TCS rates and
-> 194-O applicability require CA/finance approval before configuration is treated as final.
+> This is an implementation plan, not tax advice. TCS 0.5% was approved on
+> 2026-12-09 and 194-O remains disabled; broader account/GST/tax treatment still
+> requires CA/finance approval before configuration is treated as final.
 
 ---
 
@@ -162,8 +163,8 @@ QC evidence is recorded in `docs/implementation/tryton-accounting-inventory-qc.m
 | Seller stock | Seller-owned; Tryton tracks quantity and ATP, not BazaarBee valuation | Confirmed |
 | Valuation | Weighted average, BazaarBee Trading only | Confirmed |
 | Commission GST | 18% | Confirmed |
-| TCS | 0.5% working assumption | Pending CA approval |
-| 194-O | Not applied until CA approval | Pending |
+| TCS | 0.5% | Approved (2026-12-09) |
+| 194-O | Not applied; TDS withholding disabled | Disabled (2026-12-09) |
 | Opening balances | Zero | Assumed |
 | Roles | Finance, AR, AP, Warehouse, Auditor | Confirmed |
 
@@ -470,7 +471,8 @@ These are starting assumptions for finance to confirm or replace:
 
 ## 14. Approvals required
 
-1. Final chart, tax codes and TCS/194-O treatment (finance/CA).
+1. Final chart and tax codes (finance/CA). TCS 0.5% approved and 194-O disabled on
+   2026-12-09; see `docs/implementation/finance-approvals.md`.
 2. Module set and custom Tryton image release (engineering/finance).
 3. Trading company activation and weighted-average policy (business/finance).
 4. Role matrix and approval thresholds (operations/finance).
