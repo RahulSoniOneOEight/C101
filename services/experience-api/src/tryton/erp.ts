@@ -348,6 +348,31 @@ export class TrytonErp {
     return this.storageLocations;
   }
 
+  /**
+   * On-hand quantity at one location, used when a stock count is drafted. The
+   * location is the seller location, an explicit location, or the company's
+   * storage location.
+   */
+  async stockOnHand(input: {
+    sku: string;
+    sellerId?: string;
+    locationId?: number;
+    companyName?: string;
+  }): Promise<{ found: boolean; locationId: number; onHand: number }> {
+    await this.stockCompany(input.companyName);
+    const locationId = input.locationId
+      ? input.locationId
+      : input.sellerId
+        ? await this.sellerLocation(input.sellerId)
+        : await this.storageLocationId();
+    const summary = await this.stockSummary(input.sku);
+    return {
+      found: summary.found,
+      locationId,
+      onHand: summary.locations.find(location => location.id === locationId)?.on_hand ?? 0,
+    };
+  }
+
   async stockSummary(sku: string): Promise<{
     found: boolean;
     product_id: number | null;
@@ -489,6 +514,8 @@ export class TrytonErp {
     sku: string;
     quantity: number;
     sellerId?: string;
+    locationId?: number;
+    companyName?: string;
     costPrice?: string;
   }): Promise<{
     moveId: number;
@@ -516,14 +543,16 @@ export class TrytonErp {
     }
 
     const product = await this.findProductBySku(input.sku);
-    const storage = input.sellerId
-      ? await this.sellerLocation(input.sellerId)
-      : await this.storageLocationId();
+    const storage = input.locationId
+      ? input.locationId
+      : input.sellerId
+        ? await this.sellerLocation(input.sellerId)
+        : await this.storageLocationId();
     const quantity = Math.abs(input.quantity);
     const positive = input.quantity > 0;
     const fromLocation = positive ? await this.supplierLocationId() : storage;
     const toLocation = positive ? storage : await this.customerLocationId();
-    const company = await this.companyId();
+    const company = await this.stockCompany(input.companyName);
     const unit = await this.uomId();
     const currencies = await this.client.search(
       "currency.currency",

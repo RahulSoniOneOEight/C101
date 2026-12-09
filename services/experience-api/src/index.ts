@@ -1000,7 +1000,12 @@ function serviceOperatorAuthentication(req: Request): AuthenticationResult | nul
   const userId = req.headers.get("x-operator-user-id")?.trim() || "admin_console";
   const authorization: PilotAuthorization = {
     userId,
-    roles: ["marketplace_operator", "support_operator", "finance_operator"],
+    roles: [
+      "marketplace_operator",
+      "support_operator",
+      "finance_operator",
+      "erp_operator",
+    ],
   };
   return {
     user: {
@@ -10925,6 +10930,103 @@ ${input.body}
     }
   }
 
+  if (url.pathname === "/v1/internal/inventory/count" && req.method === "POST") {
+    const operator = await requireOperator(req);
+    if ("response" in operator) return operator.response;
+    let body: {
+      sku?: string;
+      counted_quantity?: number;
+      reason?: string;
+      seller_id?: string | null;
+      location_id?: number;
+      company_name?: string;
+    } = {};
+    try {
+      body = (await req.json()) as typeof body;
+    } catch {
+      return problem(400, "invalid-request-body", "Expected a JSON body.");
+    }
+    const sku = String(body.sku ?? "").trim();
+    const counted = Number(body.counted_quantity);
+    const reason = String(body.reason ?? "").trim();
+    if (!sku || !Number.isInteger(counted) || counted < 0 || !reason) {
+      return problem(
+        422,
+        "invalid-stock-count",
+        "sku, a non-negative integer counted_quantity and reason are required.",
+      );
+    }
+    const companyName = String(body.company_name ?? "").trim() || "BazarBee India";
+    const sellerId = body.seller_id?.trim() || null;
+    const locationId =
+      Number.isSafeInteger(body.location_id) && Number(body.location_id) > 0
+        ? Number(body.location_id)
+        : null;
+    const countErp = trytonCompanies.erpFor(companyName);
+    let snapshot: Awaited<ReturnType<typeof countErp.stockOnHand>>;
+    try {
+      snapshot = await countErp.stockOnHand({
+        sku,
+        ...(sellerId ? { sellerId } : {}),
+        ...(locationId ? { locationId } : {}),
+        companyName,
+      });
+    } catch (error) {
+      return problem(422, "stock-count-lookup-failed", (error as Error).message);
+    }
+    if (!snapshot.found) {
+      return problem(404, "inventory-sku-not-found", `Tryton has no product for SKU ${sku}.`);
+    }
+    const delta = counted - snapshot.onHand;
+    const request = await inventoryRequests.create({
+      sku,
+      offer_id: null,
+      product_id: null,
+      seller_id: sellerId,
+      quantity_delta: delta,
+      reason,
+      requested_by: operator.user.id,
+      acting_for_seller_id: null,
+      reference: null,
+      correlation_id: cid,
+      request_kind: "stock_count",
+      counted_quantity: counted,
+      on_hand_before: snapshot.onHand,
+      company_name: companyName,
+      location_id: snapshot.locationId,
+    });
+    await events.append({
+      event_type: "inventory.stock_count_requested",
+      aggregate_type: "inventory",
+      aggregate_id: sku,
+      correlation_id: cid,
+      payload: {
+        request_id: request.id,
+        sku,
+        request_kind: "stock_count",
+        counted_quantity: counted,
+        on_hand_before: snapshot.onHand,
+        quantity_delta: delta,
+        reason,
+        seller_id: sellerId,
+        company_name: companyName,
+        location_id: snapshot.locationId,
+        actor_user_id: operator.user.id,
+        stock_effect: "none",
+      },
+    });
+    return json(
+      {
+        request,
+        stock_effect: "none",
+        environment: config.environment,
+        test_data: true,
+        correlation_id: cid,
+      },
+      201,
+    );
+  }
+
   if (url.pathname === "/v1/internal/inventory/request" && req.method === "POST") {
     // Sellers may submit their own requests through the vendor proxy. Their seller id and actor
     // come from the signed scope; a payload naming another seller is rejected, not silently fixed.
@@ -11064,6 +11166,16 @@ ${input.body}
     }
     const existing = await inventoryRequests.get(inventoryDecision[1]);
     if (!existing) return problem(404, "inventory-request-not-found");
+    if (
+      inventoryDecision[2] === "approve" &&
+      existing.requested_by === operator.user.id
+    ) {
+      return problem(
+        409,
+        "inventory-request-self-approval",
+        "The requester cannot approve their own inventory request.",
+      );
+    }
     const status = inventoryDecision[2] === "approve" ? "approved" : "rejected";
     const request = await inventoryRequests.decide(
       existing.id,
@@ -11075,14 +11187,21 @@ ${input.body}
       return problem(409, "inventory-request-already-decided");
     }
     await events.append({
-      event_type: `inventory.adjustment_${status}`,
+      event_type:
+        request.request_kind === "stock_count"
+          ? `inventory.stock_count_${status}`
+          : `inventory.adjustment_${status}`,
       aggregate_type: "inventory",
       aggregate_id: request.sku,
       correlation_id: cid,
       payload: {
         request_id: request.id,
+        request_kind: request.request_kind,
         sku: request.sku,
+        counted_quantity: request.counted_quantity,
+        on_hand_before: request.on_hand_before,
         quantity_delta: request.quantity_delta,
+        company_name: request.company_name,
         status,
         note: request.decision_note,
         actor_user_id: operator.user.id,
@@ -11116,8 +11235,11 @@ ${input.body}
     if (request.status !== "approved") {
       return problem(409, "inventory-request-not-approved");
     }
+    const isStockCount = request.request_kind === "stock_count";
+    const flowErp = trytonCompanies.erpFor(request.company_name);
     const operationKey =
-      body.operation_key?.trim() || `inventory-adjustment:${request.id}`;
+      body.operation_key?.trim() ||
+      (isStockCount ? `stock-count:${request.id}` : `inventory-adjustment:${request.id}`);
     const posting = await inventoryRequests.beginPosting(
       request.id,
       operationKey,
@@ -11127,30 +11249,53 @@ ${input.body}
       return json({ posting, idempotent: true, environment: config.environment, test_data: true, correlation_id: cid });
     }
     try {
-      const result = await erp.postStockAdjustment({
-        operationKey,
-        sku: request.sku,
-        quantity: request.quantity_delta,
-      });
+      const result = isStockCount
+        ? await flowErp.stockCount({
+            operationKey,
+            sku: request.sku,
+            countedQuantity:
+              request.counted_quantity ??
+              (request.on_hand_before ?? 0) + request.quantity_delta,
+            ...(request.seller_id ? { sellerId: request.seller_id } : {}),
+            ...(request.location_id ? { locationId: request.location_id } : {}),
+            ...(request.company_name ? { companyName: request.company_name } : {}),
+          })
+        : await flowErp.postStockAdjustment({
+            operationKey,
+            sku: request.sku,
+            quantity: request.quantity_delta,
+            ...(request.seller_id ? { sellerId: request.seller_id } : {}),
+            ...(request.location_id ? { locationId: request.location_id } : {}),
+            ...(request.company_name ? { companyName: request.company_name } : {}),
+          });
+      const moveId = result.moveId;
+      const movementRef = moveId != null ? `tryton:stock.move:${moveId}` : null;
       const finished = await inventoryRequests.finishPosting(request.id, {
         status: "posted",
-        trytonMoveId: result.moveId,
-        movementRef: `tryton:stock.move:${result.moveId}`,
+        trytonMoveId: moveId,
+        movementRef,
         error: null,
-        reconciliationStatus: "pending",
+        reconciliationStatus: moveId != null ? "pending" : "not_required",
       });
       await events.append({
-        event_type: "inventory.adjustment_posted",
+        event_type: isStockCount
+          ? "inventory.stock_count_posted"
+          : "inventory.adjustment_posted",
         aggregate_type: "inventory",
         aggregate_id: request.sku,
         correlation_id: cid,
         payload: {
           request_id: request.id,
+          request_kind: request.request_kind,
           operation_key: operationKey,
-          tryton_move_id: result.moveId,
-          movement_ref: `tryton:stock.move:${result.moveId}`,
+          counted_quantity: request.counted_quantity,
+          on_hand_before: request.on_hand_before,
+          quantity_delta: request.quantity_delta,
+          tryton_move_id: moveId,
+          movement_ref: movementRef,
+          no_stock_change: moveId == null,
           actor_user_id: operator.user.id,
-          stock_effect: "tryton",
+          stock_effect: moveId != null ? "tryton" : "none",
         },
       });
       return json({
@@ -11167,13 +11312,18 @@ ${input.body}
         error: message,
       });
       await events.append({
-        event_type: "inventory.adjustment_posting_failed",
+        event_type: isStockCount
+          ? "inventory.stock_count_posting_failed"
+          : "inventory.adjustment_posting_failed",
         aggregate_type: "inventory",
         aggregate_id: request.sku,
         correlation_id: cid,
         payload: {
           request_id: request.id,
+          request_kind: request.request_kind,
           operation_key: operationKey,
+          counted_quantity: request.counted_quantity,
+          on_hand_before: request.on_hand_before,
           error: message,
           actor_user_id: operator.user.id,
           stock_effect: "none",
@@ -11194,10 +11344,11 @@ ${input.body}
     if ("response" in operator) return operator.response;
     const request = await inventoryRequests.get(inventoryPosting[1]);
     if (!request) return problem(404, "inventory-request-not-found");
+    const flowErp = trytonCompanies.erpFor(request.company_name);
     const posting = await inventoryRequests.getPosting(request.id);
     const tryton =
       posting?.tryton_move_id != null
-        ? await erp.readStockMove(posting.tryton_move_id)
+        ? await flowErp.readStockMove(posting.tryton_move_id)
         : null;
     return json({
       request,
@@ -11217,11 +11368,42 @@ ${input.body}
     if ("response" in operator) return operator.response;
     const request = await inventoryRequests.get(inventoryReconcile[1]);
     if (!request) return problem(404, "inventory-request-not-found");
+    const flowErp = trytonCompanies.erpFor(request.company_name);
     const posting = await inventoryRequests.getPosting(request.id);
     if (!posting?.tryton_move_id) {
+      if (request.request_kind === "stock_count" && request.quantity_delta === 0) {
+        const reconciled = await inventoryRequests.finishPosting(request.id, {
+          status: "reconciled",
+          reconciliationStatus: "matched",
+          error: null,
+        });
+        await events.append({
+          event_type: "inventory.stock_count_reconciled",
+          aggregate_type: "inventory",
+          aggregate_id: request.sku,
+          correlation_id: cid,
+          payload: {
+            request_id: request.id,
+            counted_quantity: request.counted_quantity,
+            on_hand_before: request.on_hand_before,
+            no_stock_change: true,
+            matches: true,
+            actor_user_id: operator.user.id,
+            stock_effect: "none",
+          },
+        });
+        return json({
+          posting: reconciled,
+          tryton: null,
+          matches: true,
+          environment: config.environment,
+          test_data: true,
+          correlation_id: cid,
+        });
+      }
       return problem(409, "inventory-posting-not-found");
     }
-    const move = await erp.readStockMove(posting.tryton_move_id);
+    const move = await flowErp.readStockMove(posting.tryton_move_id);
     const expected = Math.abs(request.quantity_delta);
     const actual = Math.abs(move?.quantity ?? 0);
     const matches = Boolean(move && move.state === "done" && actual === expected);
@@ -11233,16 +11415,23 @@ ${input.body}
         : `Expected ${expected} in state done; found ${actual} in ${move?.state ?? "missing"}.`,
     });
     await events.append({
-      event_type: "inventory.adjustment_reconciled",
+      event_type:
+        request.request_kind === "stock_count"
+          ? "inventory.stock_count_reconciled"
+          : "inventory.adjustment_reconciled",
       aggregate_type: "inventory",
       aggregate_id: request.sku,
       correlation_id: cid,
       payload: {
         request_id: request.id,
+        request_kind: request.request_kind,
+        counted_quantity: request.counted_quantity,
+        on_hand_before: request.on_hand_before,
         tryton_move_id: posting.tryton_move_id,
         expected,
         actual,
         matches,
+        no_stock_change: false,
         actor_user_id: operator.user.id,
         stock_effect: "none",
       },

@@ -26,6 +26,11 @@ type InventoryRequest = {
   status: "requested" | "approved" | "rejected";
   requested_by: string;
   requested_at: string;
+  request_kind: "adjustment" | "stock_count";
+  counted_quantity: number | null;
+  on_hand_before: number | null;
+  company_name: string | null;
+  location_id: number | null;
   decided_by: string | null;
   decided_at: string | null;
   decision_note: string | null;
@@ -83,6 +88,31 @@ async function decide(
   }
 }
 
+async function createStockCount(input: {
+  sku: string;
+  countedQuantity: number;
+  companyName: string;
+  sellerId: string;
+  reason: string;
+}): Promise<void> {
+  const response = await fetch(`${backend}/admin/buildkart/inventory/counts`, {
+    method: "POST",
+    credentials: "include",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      sku: input.sku,
+      counted_quantity: input.countedQuantity,
+      company_name: input.companyName,
+      seller_id: input.sellerId.trim() || null,
+      reason: input.reason,
+    }),
+  });
+  if (!response.ok) {
+    const body = (await response.json().catch(() => ({}))) as { message?: string };
+    throw new Error(body.message ?? `Stock count request failed (${response.status}).`);
+  }
+}
+
 const statusColor = (status: InventoryRequest["status"]) =>
   status === "approved" ? "green" : status === "rejected" ? "red" : "orange";
 
@@ -97,6 +127,38 @@ export default function InventoryRequestsPage() {
   const [error, setError] = useState("");
   const [postings, setPostings] = useState<Record<string, Posting>>({});
   const [postingId, setPostingId] = useState<string | null>(null);
+  const [count, setCount] = useState({
+    sku: "",
+    counted: "",
+    company: "BazarBee India",
+    seller: "",
+    reason: "",
+  });
+
+  const createCount = useMutation({
+    mutationFn: () =>
+      createStockCount({
+        sku: count.sku.trim(),
+        countedQuantity: Number(count.counted),
+        companyName: count.company.trim() || "BazarBee India",
+        sellerId: count.seller,
+        reason: count.reason.trim(),
+      }),
+    onSuccess: async () => {
+      setError("");
+      setCount({
+        sku: "",
+        counted: "",
+        company: "BazarBee India",
+        seller: "",
+        reason: "",
+      });
+      await queryClient.invalidateQueries({
+        queryKey: ["buildkart", "inventory-requests"],
+      });
+    },
+    onError: (err) => setError((err as Error).message),
+  });
 
   const postToTryton = async (id: string) => {
     setPostingId(id);
@@ -157,14 +219,86 @@ export default function InventoryRequestsPage() {
               <StatusBadge color="orange">Simulated data</StatusBadge>
             </div>
             <Text size="small" className="mt-1 text-ui-fg-subtle">
-              Seller and admin requests for stock adjustments. Approval records a
-              decision only; Tryton stock remains unchanged until an ERP operator
-              posts the movement.
+              Seller and admin stock adjustments plus admin stock counts. Approval
+              records a decision only; Tryton stock remains unchanged until an ERP
+              operator posts the movement.
             </Text>
           </div>
           <StatusBadge color="grey">
             {requests.data?.length ?? 0} requests
           </StatusBadge>
+        </div>
+
+        <div className="px-6 py-4">
+          <div className="flex flex-wrap items-baseline gap-2">
+            <Text size="small" weight="plus">
+              New stock count
+            </Text>
+            <Text size="xsmall" className="text-ui-fg-subtle">
+              Draft a physical count. A different operator must approve it before an ERP
+              operator posts it to Tryton.
+            </Text>
+          </div>
+          <div
+            className="mt-3"
+            style={{
+              display: "grid",
+              gridTemplateColumns: "repeat(auto-fit, minmax(160px, 1fr))",
+              gap: 8,
+            }}
+          >
+            <Input
+              placeholder="SKU"
+              value={count.sku}
+              onChange={(event) =>
+                setCount((current) => ({ ...current, sku: event.target.value }))
+              }
+            />
+            <Input
+              type="number"
+              min={0}
+              placeholder="Counted qty"
+              value={count.counted}
+              onChange={(event) =>
+                setCount((current) => ({ ...current, counted: event.target.value }))
+              }
+            />
+            <Input
+              placeholder="Company"
+              value={count.company}
+              onChange={(event) =>
+                setCount((current) => ({ ...current, company: event.target.value }))
+              }
+            />
+            <Input
+              placeholder="Seller id (optional)"
+              value={count.seller}
+              onChange={(event) =>
+                setCount((current) => ({ ...current, seller: event.target.value }))
+              }
+            />
+            <Input
+              placeholder="Reason"
+              value={count.reason}
+              onChange={(event) =>
+                setCount((current) => ({ ...current, reason: event.target.value }))
+              }
+            />
+            <Button
+              size="small"
+              variant="secondary"
+              isLoading={createCount.isPending}
+              disabled={
+                !count.sku.trim() ||
+                count.counted === "" ||
+                Number(count.counted) < 0 ||
+                !count.reason.trim()
+              }
+              onClick={() => createCount.mutate()}
+            >
+              Request count
+            </Button>
+          </div>
         </div>
 
         {error ? (
@@ -191,9 +325,10 @@ export default function InventoryRequestsPage() {
               <Table.Header>
                 <Table.Row>
                   <Table.HeaderCell>When</Table.HeaderCell>
-                  <Table.HeaderCell>Seller</Table.HeaderCell>
+                  <Table.HeaderCell>Kind</Table.HeaderCell>
+                  <Table.HeaderCell>Seller / company</Table.HeaderCell>
                   <Table.HeaderCell>SKU</Table.HeaderCell>
-                  <Table.HeaderCell>Qty</Table.HeaderCell>
+                  <Table.HeaderCell>Count / delta</Table.HeaderCell>
                   <Table.HeaderCell>Reason</Table.HeaderCell>
                   <Table.HeaderCell>Status</Table.HeaderCell>
                   <Table.HeaderCell>Decision</Table.HeaderCell>
@@ -216,18 +351,45 @@ export default function InventoryRequestsPage() {
                       </Text>
                     </Table.Cell>
                     <Table.Cell>
+                      <StatusBadge
+                        color={request.request_kind === "stock_count" ? "blue" : "grey"}
+                      >
+                        {request.request_kind === "stock_count"
+                          ? "stock count"
+                          : "adjustment"}
+                      </StatusBadge>
+                    </Table.Cell>
+                    <Table.Cell>
                       <Text size="small" weight="plus">
                         {request.seller_id ?? "—"}
                       </Text>
+                      {request.company_name ? (
+                        <Text size="xsmall" className="text-ui-fg-subtle">
+                          {request.company_name}
+                        </Text>
+                      ) : null}
                     </Table.Cell>
                     <Table.Cell>
                       <Text size="small">{request.sku}</Text>
                     </Table.Cell>
                     <Table.Cell>
-                      <Text size="small">
-                        {request.quantity_delta > 0 ? "+" : ""}
-                        {request.quantity_delta}
-                      </Text>
+                      {request.request_kind === "stock_count" ? (
+                        <>
+                          <Text size="small" weight="plus">
+                            {request.counted_quantity ?? "—"} counted
+                          </Text>
+                          <Text size="xsmall" className="text-ui-fg-subtle">
+                            on hand {request.on_hand_before ?? "—"} · delta{" "}
+                            {request.quantity_delta > 0 ? "+" : ""}
+                            {request.quantity_delta}
+                          </Text>
+                        </>
+                      ) : (
+                        <Text size="small">
+                          {request.quantity_delta > 0 ? "+" : ""}
+                          {request.quantity_delta}
+                        </Text>
+                      )}
                     </Table.Cell>
                     <Table.Cell>
                       <Text size="small">{request.reason}</Text>

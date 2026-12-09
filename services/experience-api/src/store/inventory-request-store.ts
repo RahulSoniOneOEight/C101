@@ -1,6 +1,8 @@
 import { randomUUID } from "node:crypto";
 import pg from "pg";
 
+export type InventoryRequestKind = "adjustment" | "stock_count";
+
 export interface InventoryAdjustmentRequest {
   id: string;
   sku: string;
@@ -15,6 +17,11 @@ export interface InventoryAdjustmentRequest {
   acting_for_seller_id: string | null;
   reference: string | null;
   correlation_id: string | null;
+  request_kind: InventoryRequestKind;
+  counted_quantity: number | null;
+  on_hand_before: number | null;
+  company_name: string | null;
+  location_id: number | null;
   decided_by: string | null;
   decided_at: string | null;
   decision_note: string | null;
@@ -67,12 +74,22 @@ export class InventoryRequestStore {
         decision_note  text,
         acting_for_seller_id text,
         reference      text,
-        correlation_id text
+        correlation_id text,
+        request_kind   text NOT NULL DEFAULT 'adjustment',
+        counted_quantity integer,
+        on_hand_before integer,
+        company_name   text,
+        location_id    integer
       );
       ALTER TABLE inventory_adjustment_request
         ADD COLUMN IF NOT EXISTS acting_for_seller_id text,
         ADD COLUMN IF NOT EXISTS reference text,
-        ADD COLUMN IF NOT EXISTS correlation_id text;
+        ADD COLUMN IF NOT EXISTS correlation_id text,
+        ADD COLUMN IF NOT EXISTS request_kind text NOT NULL DEFAULT 'adjustment',
+        ADD COLUMN IF NOT EXISTS counted_quantity integer,
+        ADD COLUMN IF NOT EXISTS on_hand_before integer,
+        ADD COLUMN IF NOT EXISTS company_name text,
+        ADD COLUMN IF NOT EXISTS location_id integer;
       CREATE INDEX IF NOT EXISTS idx_inventory_request_status
         ON inventory_adjustment_request (status, requested_at DESC);
       CREATE INDEX IF NOT EXISTS idx_inventory_request_seller
@@ -97,16 +114,33 @@ export class InventoryRequestStore {
   async create(
     input: Omit<
       InventoryAdjustmentRequest,
-      "id" | "status" | "requested_at" | "decided_by" | "decided_at" | "decision_note"
-    >,
+      | "id"
+      | "status"
+      | "requested_at"
+      | "decided_by"
+      | "decided_at"
+      | "decision_note"
+      | "request_kind"
+      | "counted_quantity"
+      | "on_hand_before"
+      | "company_name"
+      | "location_id"
+    > & {
+      request_kind?: InventoryRequestKind;
+      counted_quantity?: number | null;
+      on_hand_before?: number | null;
+      company_name?: string | null;
+      location_id?: number | null;
+    },
   ): Promise<InventoryAdjustmentRequest> {
     await this.ready;
     const id = `invreq_${randomUUID().replaceAll("-", "")}`;
     const result = await this.pool.query(
       `INSERT INTO inventory_adjustment_request
          (id, sku, offer_id, product_id, seller_id, quantity_delta, reason, requested_by,
-          acting_for_seller_id, reference, correlation_id)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+          acting_for_seller_id, reference, correlation_id, request_kind, counted_quantity,
+          on_hand_before, company_name, location_id)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
        RETURNING *`,
       [
         id,
@@ -120,6 +154,11 @@ export class InventoryRequestStore {
         input.acting_for_seller_id,
         input.reference,
         input.correlation_id,
+        input.request_kind ?? "adjustment",
+        input.counted_quantity ?? null,
+        input.on_hand_before ?? null,
+        input.company_name ?? null,
+        input.location_id ?? null,
       ],
     );
     return result.rows[0] as InventoryAdjustmentRequest;
@@ -162,7 +201,7 @@ export class InventoryRequestStore {
     const result = await this.pool.query(
       `UPDATE inventory_adjustment_request
        SET status = $2, decided_by = $3, decided_at = now(), decision_note = $4
-       WHERE id = $1 AND status = 'requested'
+       WHERE id = $1 AND status = 'requested' AND requested_by <> $3
        RETURNING *`,
       [id, status, decidedBy, note],
     );

@@ -114,6 +114,9 @@ The foundation and posting slice are implemented but **not deployed to productio
 - Seller-owned shipment, return and stock-count flows are idempotent (10 → 8 → 9 → 8).
 - Seller stock can be returned to the supplier idempotently (5 → 3, move 55) and an
   over-return is blocked by the stock guard.
+- Admin stock counts snapshot Tryton on-hand, require a different approver, and post with
+  an idempotent key. QC: 8 → 7 (move 56) and a zero-variance no-op, with
+  requested/approved/posted/reconciled audit events.
 - Trial Balance/P&L, Balance Sheet and direct Cash Flow are generated from posted
   lines. The isolated India TB balances at ₹316.32, the Balance Sheet balances at
   ₹158.16 with ₹119.70 current profit, and cash flow reconciles to ₹158.16 of COD

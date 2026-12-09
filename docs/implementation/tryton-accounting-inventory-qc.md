@@ -36,6 +36,10 @@ network, separate from production
 | Reconciliation UI | Admin-vs-Tryton monitor screen | `services/backend/apps/admin/src/routes/reconciliation/page.tsx` |
 | Stock flows | Idempotent ship/return/count/supplier-return on seller stock | `services/experience-api/src/tryton/erp.ts` |
 | Stock-flow QC | Supplier return seed/return/idempotency and stock guard | `services/experience-api/src/scripts/tryton-supplier-return-qc.ts` |
+| Inventory request store | Adjustment/count drafts, decisions and postings | `services/experience-api/src/store/inventory-request-store.ts` |
+| Stock count API | Admin stock-count draft proxy | `services/backend/packages/api/src/api/admin/buildkart/inventory/counts/route.ts` |
+| Stock count UI | Count form, approval and Tryton post | `services/backend/apps/admin/src/routes/inventory-requests/page.tsx` |
+| Stock count QC | API workflow, approval separation, idempotency, audit | `services/experience-api/src/scripts/stock-count-workflow-qc.ts` |
 | Financial reports | Trial Balance, P&L, Balance Sheet and Cash Flow from posted lines | `services/experience-api/src/tryton/financial-reports.ts` |
 | Stock valuation | GL-backed weighted-average value by product/location | `services/experience-api/src/tryton/stock-valuation.ts` |
 | Stock valuation API | Finance proxy for the valuation report | `services/backend/packages/api/src/api/admin/buildkart/finance/reports/stock-valuation/route.ts` |
@@ -700,6 +704,51 @@ The screen-facing proxy is
 `services/backend/packages/api/src/api/admin/buildkart/finance/reports/stock-valuation/route.ts`;
 QC is `services/experience-api/src/scripts/tryton-stock-valuation-qc.ts`.
 
+## 8.10 Admin stock-count approval
+
+`POST /v1/internal/inventory/count` drafts a count. It reads the current Tryton
+on-hand for the SKU/seller/location, stores `counted_quantity`, `on_hand_before` and
+the computed `quantity_delta`, and appends `inventory.stock_count_requested`. The admin
+proxy is `services/backend/packages/api/src/api/admin/buildkart/inventory/counts/route.ts`.
+
+Approval is separate from requesting: the approve route rejects the requester with
+`409 inventory-request-self-approval`, and the store's update also requires
+`requested_by <> decided_by`. Posting is restricted to an ERP operator and uses
+`stock-count:<request-id>` as the idempotent operation key.
+
+Variance count, request `invreq_3b51…`:
+
+```
+on hand 8, counted 7, delta -1
+requester qc.requester -> approver qc.approver -> poster qc.poster
+Tryton move 56, state done, quantity 1
+posting posted; retry idempotent; reconcile matched
+on hand 8 -> 7
+```
+
+Zero-variance count, request `invreq_2f9a…`:
+
+```
+on hand 7, counted 7, delta 0
+posting posted, tryton_move_id null, state unchanged
+retry idempotent; reconcile matched (no_stock_change)
+```
+
+Audit events for the zero-variance flow:
+
+```
+inventory.stock_count_requested  qc.script.requester
+inventory.stock_count_approved   qc.script.approver
+inventory.stock_count_posted     qc.script.poster
+inventory.stock_count_reconciled qc.script.poster
+```
+
+The screen is `services/backend/apps/admin/src/routes/inventory-requests/page.tsx`
+with the count form, separation-of-duties approval, and post action. Render QC is
+`docs/implementation/qc/inventory-requests.png`; the harness is
+`services/backend/apps/admin/preview/inventory-requests.tsx`. The repeatable API check is
+`services/experience-api/src/scripts/stock-count-workflow-qc.ts`.
+
 ## 9. Outbox QC
 
 The outbox was exercised against a real PostgreSQL database and the isolated Tryton:
@@ -764,9 +813,6 @@ built successfully
 9. **Company isolation rollout.** Code, service users and QC are complete in the isolated
    database. Staging/production still need the users, credentials and rebuilt image;
    authenticated browser QC and production authorization remain.
-10. **Stock flow scope.** Seller-owned ship/return/count/supplier-return and Trading
-    shipment COGS are verified. The Trading stock-valuation report ties to GL 1100 and
-    the Balance Sheet. Admin stock-count approval UI remains.
 
 ## 12. Cleanup
 
