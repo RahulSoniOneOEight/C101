@@ -126,6 +126,10 @@ The foundation and posting slice are implemented but **not deployed to productio
   posted lines and one draft statement.
 - Financial and stock-valuation reports export to XLSX and PDF; QC verifies the file
   signatures, sheet names and row counts.
+- Prepaid, payout, refund and adjustment events post through the outbox with stable
+  references. QC posted moves 69–72, retried each event to the same move, and recorded
+  one audit event per type. The staging rollout checklist is
+  `docs/implementation/tryton-staging-rollout-checklist.md`.
 - BazaarBee Trading shipment COGS posts through `stock.move.do` (2 units at ₹15 →
   inventory credit ₹30, COGS debit ₹30) and is idempotent on the operation key.
 - The Trading stock-valuation report is GL-backed by product/location: ₹1,035.00 at

@@ -37,6 +37,12 @@ import pg from "pg";
 import { TrytonPostingOutbox } from "./tryton/outbox.js";
 import { TrytonPostingService } from "./tryton/posting.js";
 import { enqueueCodSettlements } from "./tryton/settlements.js";
+import {
+  adjustmentPosting,
+  prepaidSalePosting,
+  refundPosting,
+  sellerPayoutPosting,
+} from "./tryton/posting-maps.js";
 import { CorrelationStore } from "./store/correlation-store.js";
 import { GuestCheckoutStore } from "./store/guest-checkout-store.js";
 import { CodStore, currentPeriod, type CodOrderDue } from "./store/cod-store.js";
@@ -621,6 +627,15 @@ const attachment = (file: {
       "cache-control": "no-store",
     },
   });
+
+async function postOutboxEntry(
+  outbox: TrytonPostingOutbox,
+  posting: Parameters<TrytonPostingOutbox["enqueue"]>[0],
+) {
+  const queued = await outbox.enqueue(posting);
+  await outbox.postPending(500);
+  return (await outbox.get(posting.reference)) ?? queued;
+}
 
 const problem = (
   status: number,
@@ -2679,6 +2694,18 @@ async function completeCanonicalCart(input: {
           ...(guest ? { guest_checkout: true, guest_contact: orderGroupPayload.guest_contact } : {}),
         },
       });
+      if (!isCod) {
+        void enqueuePrepaidSales({
+          orderGroupId: String(result.order_group?.id ?? cartId),
+          lines: orderGroupPayload.lines as Array<Record<string, unknown>>,
+          date: new Date().toISOString().slice(0, 10),
+        }).catch((error: Error) => {
+          console.warn(
+            "[experience-api] Prepaid Tryton outbox enqueue failed:",
+            error.message,
+          );
+        });
+      }
       return json({
         type: "order_group",
         order_group: result.order_group,
@@ -3463,6 +3490,60 @@ async function postCodDues(input: {
     codFeeMinor: input.policy.cod_fee_minor,
     invoiceRef: existingDue?.invoice_ref ?? null,
   });
+}
+
+async function enqueuePrepaidSales(input: {
+  orderGroupId: string;
+  lines: Array<Record<string, unknown>>;
+  date: string;
+}): Promise<string[]> {
+  if (!trytonOutbox) return [];
+  const sellerIds = [
+    ...new Set(
+      input.lines
+        .map(line => (typeof line.seller_id === "string" ? line.seller_id.trim() : ""))
+        .filter(Boolean),
+    ),
+  ];
+  const references: string[] = [];
+  for (const sellerId of sellerIds) {
+    const lines = input.lines.filter(line => line.seller_id === sellerId);
+    const goodsMinor = lines.reduce(
+      (total, line) =>
+        total + Math.round(Number(line.unit_price ?? 0)) * Number(line.quantity ?? 0),
+      0,
+    );
+    if (goodsMinor <= 0) continue;
+    const policy = await codStore.getPolicy(sellerId).catch(() => null);
+    const commissionBps = policy?.commission_bps ?? 300;
+    const commission = Math.round((goodsMinor * commissionBps) / 10000);
+    const gstOnCommission = Math.round((commission * BAZARBEE_GST_RATE_BPS) / 10000);
+    let tcs = 0;
+    for (const line of lines) {
+      const { rate } = await productGstRate(line.product_id);
+      const lineTotal =
+        Math.round(Number(line.unit_price ?? 0)) * Number(line.quantity ?? 0);
+      const taxable = Math.round(lineTotal / (1 + rate / 100));
+      tcs += Math.round((taxable * COD_TCS_RATE_BPS) / 10000);
+    }
+    const sellerPayable = goodsMinor - commission - gstOnCommission - tcs;
+    if (sellerPayable < 0) continue;
+    const posting = prepaidSalePosting({
+      company: process.env.TRYTON_COMPANY ?? "BazarBee India",
+      date: input.date,
+      sourceId: `${input.orderGroupId}:${sellerId}`,
+      sellerId,
+      grossMinor: goodsMinor,
+      sellerPayableMinor: sellerPayable,
+      commissionMinor: commission,
+      gstOnCommissionMinor: gstOnCommission,
+      tcsMinor: tcs,
+      feeMinor: 0,
+    });
+    await trytonOutbox.enqueue(posting);
+    references.push(posting.reference);
+  }
+  return references;
 }
 
 function duesTotals(entries: Array<{ amount_minor: number }>): number {
@@ -6468,6 +6549,269 @@ ${input.body}
       });
     } catch (error) {
       return problem(409, "settlement-posting-failed", (error as Error).message);
+    }
+  }
+
+  // Record a prepaid marketplace sale in the Tryton outbox.
+  if (url.pathname === "/v1/admin/finance/prepaid" && req.method === "POST") {
+    const operator = await requireAnyRole(req, ["super_admin", "finance_operator"]);
+    if ("response" in operator) return operator.response;
+    if (!trytonOutbox) {
+      return problem(503, "tryton-posting-disabled", "Tryton posting is not enabled in this environment.");
+    }
+    let body: Record<string, unknown> = {};
+    try {
+      body = (await req.json()) as Record<string, unknown>;
+    } catch {
+      return problem(400, "invalid-request-body", "Expected a JSON body.");
+    }
+    const sourceId = String(body.source_id ?? "").trim();
+    const sellerId = String(body.seller_id ?? "").trim();
+    const values = {
+      gross: Number(body.gross_minor),
+      payable: Number(body.seller_payable_minor),
+      commission: Number(body.commission_minor ?? 0),
+      gst: Number(body.gst_on_commission_minor ?? 0),
+      tcs: Number(body.tcs_minor ?? 0),
+      fee: Number(body.fee_minor ?? 0),
+    };
+    if (
+      !sourceId ||
+      !sellerId ||
+      !Object.values(values).every(value => Number.isSafeInteger(value) && value >= 0) ||
+      values.gross <= 0
+    ) {
+      return problem(422, "invalid-prepaid-event", "source_id, seller_id and non-negative integer amounts are required.");
+    }
+    const date = /^\d{4}-\d{2}-\d{2}$/.test(String(body.date ?? ""))
+      ? String(body.date)
+      : new Date().toISOString().slice(0, 10);
+    try {
+      const posting = prepaidSalePosting({
+        company: String(body.company ?? process.env.TRYTON_COMPANY ?? "BazarBee India"),
+        date,
+        sourceId,
+        sellerId,
+        grossMinor: values.gross,
+        sellerPayableMinor: values.payable,
+        commissionMinor: values.commission,
+        gstOnCommissionMinor: values.gst,
+        tcsMinor: values.tcs,
+        feeMinor: values.fee,
+      });
+      const existing = await trytonOutbox.get(posting.reference);
+      const entry = await postOutboxEntry(trytonOutbox, posting);
+      if (existing?.status !== "posted") {
+        await events.append({
+          event_type: "finance.prepaid_recorded",
+          aggregate_type: "finance",
+          aggregate_id: sourceId,
+          correlation_id: cid,
+          payload: { source_id: sourceId, seller_id: sellerId, reference: posting.reference, status: entry.status, tryton_move_id: entry.moveId, amounts_minor: values },
+        });
+      }
+      return json({
+        prepaid: { source_id: sourceId, seller_id: sellerId, reference: posting.reference, status: entry.status, tryton_move_id: entry.moveId, move_number: entry.moveNumber, last_error: entry.lastError },
+        test_data: config.environment !== "production",
+        correlation_id: cid,
+      }, entry.status === "failed" ? 502 : 200);
+    } catch (error) {
+      return problem(422, "prepaid-posting-failed", (error as Error).message);
+    }
+  }
+
+  // Record a seller payout against the bank (execution is outside Tryton).
+  if (url.pathname === "/v1/admin/finance/payouts" && req.method === "POST") {
+    const operator = await requireAnyRole(req, ["super_admin", "finance_operator"]);
+    if ("response" in operator) return operator.response;
+    if (!trytonOutbox) {
+      return problem(503, "tryton-posting-disabled", "Tryton posting is not enabled in this environment.");
+    }
+    let body: Record<string, unknown> = {};
+    try {
+      body = (await req.json()) as Record<string, unknown>;
+    } catch {
+      return problem(400, "invalid-request-body", "Expected a JSON body.");
+    }
+    const payoutId = String(body.payout_id ?? "").trim();
+    const sellerId = String(body.seller_id ?? "").trim();
+    const amount = Number(body.amount_minor);
+    if (!payoutId || !sellerId || !Number.isSafeInteger(amount) || amount <= 0) {
+      return problem(422, "invalid-payout-event", "payout_id, seller_id and a positive integer amount_minor are required.");
+    }
+    const date = /^\d{4}-\d{2}-\d{2}$/.test(String(body.date ?? ""))
+      ? String(body.date)
+      : new Date().toISOString().slice(0, 10);
+    try {
+      const posting = sellerPayoutPosting({
+        company: String(body.company ?? process.env.TRYTON_COMPANY ?? "BazarBee India"),
+        date,
+        payoutId,
+        sellerId,
+        amountMinor: amount,
+      });
+      const existing = await trytonOutbox.get(posting.reference);
+      const entry = await postOutboxEntry(trytonOutbox, posting);
+      if (existing?.status !== "posted") {
+        await events.append({
+          event_type: "finance.payout_recorded",
+          aggregate_type: "finance",
+          aggregate_id: payoutId,
+          correlation_id: cid,
+          payload: { payout_id: payoutId, seller_id: sellerId, amount_minor: amount, reference: posting.reference, status: entry.status, tryton_move_id: entry.moveId },
+        });
+      }
+      return json({
+        payout: { payout_id: payoutId, seller_id: sellerId, reference: posting.reference, status: entry.status, tryton_move_id: entry.moveId, move_number: entry.moveNumber, last_error: entry.lastError },
+        test_data: config.environment !== "production",
+        correlation_id: cid,
+      }, entry.status === "failed" ? 502 : 200);
+    } catch (error) {
+      return problem(422, "payout-posting-failed", (error as Error).message);
+    }
+  }
+
+  // Record a buyer refund/credit note and reverse marketplace deductions.
+  if (url.pathname === "/v1/admin/finance/refunds" && req.method === "POST") {
+    const operator = await requireAnyRole(req, ["super_admin", "finance_operator"]);
+    if ("response" in operator) return operator.response;
+    if (!trytonOutbox) {
+      return problem(503, "tryton-posting-disabled", "Tryton posting is not enabled in this environment.");
+    }
+    let body: Record<string, unknown> = {};
+    try {
+      body = (await req.json()) as Record<string, unknown>;
+    } catch {
+      return problem(400, "invalid-request-body", "Expected a JSON body.");
+    }
+    const refundId = String(body.refund_id ?? "").trim();
+    const sellerId = String(body.seller_id ?? "").trim();
+    const values = {
+      gross: Number(body.gross_minor),
+      payable: Number(body.seller_payable_minor),
+      commission: Number(body.commission_minor ?? 0),
+      gst: Number(body.gst_on_commission_minor ?? 0),
+      tcs: Number(body.tcs_minor ?? 0),
+      fee: Number(body.fee_minor ?? 0),
+    };
+    if (
+      !refundId ||
+      !sellerId ||
+      !Object.values(values).every(value => Number.isSafeInteger(value) && value >= 0) ||
+      values.gross <= 0
+    ) {
+      return problem(422, "invalid-refund-event", "refund_id, seller_id and non-negative integer amounts are required.");
+    }
+    const settlement = body.settlement === "bank" ? "bank" : "clearing";
+    const date = /^\d{4}-\d{2}-\d{2}$/.test(String(body.date ?? ""))
+      ? String(body.date)
+      : new Date().toISOString().slice(0, 10);
+    try {
+      const posting = refundPosting({
+        company: String(body.company ?? process.env.TRYTON_COMPANY ?? "BazarBee India"),
+        date,
+        refundId,
+        sellerId,
+        grossMinor: values.gross,
+        sellerPayableMinor: values.payable,
+        commissionMinor: values.commission,
+        gstOnCommissionMinor: values.gst,
+        tcsMinor: values.tcs,
+        feeMinor: values.fee,
+        settlement,
+      });
+      const existing = await trytonOutbox.get(posting.reference);
+      const entry = await postOutboxEntry(trytonOutbox, posting);
+      if (existing?.status !== "posted") {
+        await events.append({
+          event_type: "finance.refund_recorded",
+          aggregate_type: "finance",
+          aggregate_id: refundId,
+          correlation_id: cid,
+          payload: { refund_id: refundId, seller_id: sellerId, settlement, amounts_minor: values, reference: posting.reference, status: entry.status, tryton_move_id: entry.moveId },
+        });
+      }
+      return json({
+        refund: { refund_id: refundId, seller_id: sellerId, reference: posting.reference, status: entry.status, tryton_move_id: entry.moveId, move_number: entry.moveNumber, last_error: entry.lastError },
+        test_data: config.environment !== "production",
+        correlation_id: cid,
+      }, entry.status === "failed" ? 502 : 200);
+    } catch (error) {
+      return problem(422, "refund-posting-failed", (error as Error).message);
+    }
+  }
+
+  // Record a finance adjustment against a seller receivable or payable.
+  if (url.pathname === "/v1/admin/finance/adjustments" && req.method === "POST") {
+    const operator = await requireAnyRole(req, ["super_admin", "finance_operator"]);
+    if ("response" in operator) return operator.response;
+    if (!trytonOutbox) {
+      return problem(503, "tryton-posting-disabled", "Tryton posting is not enabled in this environment.");
+    }
+    let body: Record<string, unknown> = {};
+    try {
+      body = (await req.json()) as Record<string, unknown>;
+    } catch {
+      return problem(400, "invalid-request-body", "Expected a JSON body.");
+    }
+    const adjustmentId = String(body.adjustment_id ?? "").trim();
+    const sellerId = String(body.seller_id ?? "").trim();
+    const amount = Number(body.amount_minor);
+    if (!adjustmentId || !sellerId || !Number.isSafeInteger(amount) || amount === 0) {
+      return problem(422, "invalid-adjustment-event", "adjustment_id, seller_id and a non-zero integer amount_minor are required.");
+    }
+    const ledger = body.ledger === "payable" ? "payable" : "receivable";
+    const date = /^\d{4}-\d{2}-\d{2}$/.test(String(body.date ?? ""))
+      ? String(body.date)
+      : new Date().toISOString().slice(0, 10);
+    try {
+      const posting = adjustmentPosting({
+        company: String(body.company ?? process.env.TRYTON_COMPANY ?? "BazarBee India"),
+        date,
+        adjustmentId,
+        sellerId,
+        amountMinor: amount,
+        ledger,
+      });
+      const existing = await trytonOutbox.get(posting.reference);
+      const entry = await postOutboxEntry(trytonOutbox, posting);
+      if (existing?.status !== "posted") {
+        await events.append({
+          event_type: "finance.adjustment_recorded",
+          aggregate_type: "finance",
+          aggregate_id: adjustmentId,
+          correlation_id: cid,
+          payload: { adjustment_id: adjustmentId, seller_id: sellerId, amount_minor: amount, ledger, reason: String(body.reason ?? ""), reference: posting.reference, status: entry.status, tryton_move_id: entry.moveId },
+        });
+      }
+      return json({
+        adjustment: { adjustment_id: adjustmentId, seller_id: sellerId, reference: posting.reference, status: entry.status, tryton_move_id: entry.moveId, move_number: entry.moveNumber, last_error: entry.lastError },
+        test_data: config.environment !== "production",
+        correlation_id: cid,
+      }, entry.status === "failed" ? 502 : 200);
+    } catch (error) {
+      return problem(422, "adjustment-posting-failed", (error as Error).message);
+    }
+  }
+
+  // Drain pending outbox entries (worker fallback / operator action).
+  if (url.pathname === "/v1/admin/finance/outbox/drain" && req.method === "POST") {
+    const operator = await requireAnyRole(req, ["super_admin", "finance_operator"]);
+    if ("response" in operator) return operator.response;
+    if (!trytonOutbox) {
+      return problem(503, "tryton-posting-disabled", "Tryton posting is not enabled in this environment.");
+    }
+    try {
+      const processed = await trytonOutbox.postPending(500);
+      return json({
+        processed: processed.length,
+        posted: processed.filter(entry => entry.status === "posted").length,
+        failed: processed.filter(entry => entry.status === "failed"),
+        test_data: config.environment !== "production",
+        correlation_id: cid,
+      });
+    } catch (error) {
+      return problem(502, "outbox-drain-failed", (error as Error).message);
     }
   }
 

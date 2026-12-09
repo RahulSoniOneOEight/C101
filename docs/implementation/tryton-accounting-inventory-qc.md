@@ -50,6 +50,11 @@ network, separate from production
 | Bank reconciliation QC | Statement/direct-GL/draft reconciliation check | `services/experience-api/src/scripts/tryton-bank-reconciliation-qc.ts` |
 | Report exports | XLSX/PDF builders for financials and valuation | `services/experience-api/src/tryton/report-exports.ts` |
 | Report export QC | File signatures, sheet names and row counts | `services/experience-api/src/scripts/report-exports-qc.ts` |
+| Finance events | Prepaid/payout/refund/adjustment posting maps | `services/experience-api/src/tryton/posting-maps.ts` |
+| Finance event API | Admin event endpoints and outbox drain | `services/experience-api/src/index.ts` |
+| Finance event proxies | Admin proxies for the four event types | `services/backend/packages/api/src/api/admin/buildkart/finance/` |
+| Finance event QC | Outbox, idempotency and audit check | `services/experience-api/src/scripts/finance-events-qc.ts` |
+| Staging checklist | Rollout, QC gates, rollback and sign-off | `docs/implementation/tryton-staging-rollout-checklist.md` |
 | Financial reports UI | Trial Balance and P&L screen | `services/backend/apps/admin/src/routes/finance-reports/page.tsx` |
 | Render QC | Mocked authenticated bank-statement harness | `services/backend/apps/admin/preview/bank-statements.tsx` |
 | Admin API | Match proxy for draft bank statements | `services/backend/packages/api/src/api/admin/buildkart/finance/bank-statements/[id]/match/route.ts` |
@@ -814,6 +819,47 @@ Screens: `docs/implementation/qc/financial-reports.png` and
 `docs/implementation/qc/stock-valuation.png`. QC script:
 `services/experience-api/src/scripts/report-exports-qc.ts`.
 
+## 8.13 Prepaid, payout, refund and adjustment events
+
+Admin finance events now enqueue through the same durable outbox as COD:
+
+```
+POST /v1/admin/finance/prepaid       PREPAID:<source_id>
+POST /v1/admin/finance/payouts       PAYOUT:<payout_id>
+POST /v1/admin/finance/refunds       REFUND:<refund_id>
+POST /v1/admin/finance/adjustments   ADJ:<adjustment_id>
+POST /v1/admin/finance/outbox/drain
+```
+
+- Prepaid sales debit the platform clearing account `1120` and credit seller payable,
+  commission, GST on commission and TCS.
+- Payouts debit seller payable and credit `1120`; execution stays outside Tryton.
+- Refunds reverse seller payable and the deductions, crediting `1120` (or `1320` for a
+  bank refund where that account exists).
+- Adjustments post against the seller receivable or payable and account `4100`.
+- Non-COD order completion enqueues one prepaid posting per seller, best-effort.
+
+QC ran on a cloned ledger (`tryton_finance_qc`) with a fresh experience database:
+
+```
+prepaid     move 69  BBI-000004  Dr 1120 100.00
+                                  Cr 2100 95.96, 4000 3.00, 2200 0.54, 2210 0.50
+payout      move 70  BBI-000005  Dr 2100 50.00 / Cr 1120 50.00
+refund      move 71  BBI-000006  Dr 2100 18.50, 4000 1.00, 2200 0.18, 2210 0.32
+                                  Cr 1120 20.00
+adjustment  move 72  BBI-000007  Dr 4100 5.00 / Cr 1200 5.00
+```
+
+Each event was posted twice with the same reference: the second call returned the same
+Tryton move. All four outbox rows are `posted`, and the audit contains exactly one
+`finance.prepaid_recorded`, `finance.payout_recorded`, `finance.refund_recorded` and
+`finance.adjustment_recorded` event.
+
+The India platform chart uses `1120` for COD/UPI clearing; `1320/1350` exist only in the
+Trading chart. Refund simulations remain non-posting by design; real credit notes use
+the admin refund endpoint. Staging rollout steps are in
+`docs/implementation/tryton-staging-rollout-checklist.md`.
+
 ## 9. Outbox QC
 
 The outbox was exercised against a real PostgreSQL database and the isolated Tryton:
@@ -831,9 +877,9 @@ The second run did not create a second Tryton move.
 
 ```
 bun test src/tryton
-45 pass
+49 pass
 0 fail
-173 expect() calls
+190 expect() calls
 
 bun run typecheck
 (no output; exit 0)
@@ -866,12 +912,9 @@ built successfully
    Record rules scope AR to customer invoices/receivable payments and AP to supplier
    bills/payable payments, and hide cash/statement journals from both. Remaining:
    periodic access review and any party-master/bank-account rules outside these models.
-6. **Admin event wiring.** The COD settlement statement path is wired to the outbox and
-   exposed as **Post to Tryton**. Prepaid, payout, refund and adjustment events are not
-   yet enqueued automatically.
-7. **Production module environment.** `TRYTOND_MODULES` in the deployment environment must
+6. **Production module environment.** `TRYTOND_MODULES` in the deployment environment must
    include the new modules; otherwise the image contains them but they are not activated.
-8. **Company isolation rollout.** Code, service users and QC are complete in the isolated
+7. **Company isolation rollout.** Code, service users and QC are complete in the isolated
    database. Staging/production still need the users, credentials and rebuilt image;
    authenticated browser QC and production authorization remain.
 
