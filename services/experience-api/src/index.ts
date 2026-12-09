@@ -18,6 +18,7 @@ import { SimulatedPaymentAdapter } from "./payment/simulated-adapter.js";
 import type { Money, SimulatorOutcome } from "./payment/types.js";
 import { TrytonClient } from "./tryton/client.js";
 import { listBankStatements, matchBankStatement, StatementNotDraftError, StatementNotFoundError } from "./tryton/bank-matching.js";
+import { BankStatementParseError, importBankStatement } from "./tryton/bank-statement-import.js";
 import { TrytonErp } from "./tryton/erp.js";
 import pg from "pg";
 import { TrytonPostingOutbox } from "./tryton/outbox.js";
@@ -6420,6 +6421,72 @@ ${input.body}
       });
     } catch (error) {
       return problem(409, "settlement-posting-failed", (error as Error).message);
+    }
+  }
+
+  // Import a CSV or MT940 bank statement as a draft Tryton statement.
+  if (url.pathname === "/v1/admin/finance/bank-statements/import" && req.method === "POST") {
+    const operator = await requireAnyRole(req, ["super_admin", "finance_operator"]);
+    if ("response" in operator) return operator.response;
+    let body: Record<string, unknown> = {};
+    try {
+      body = (await req.json()) as Record<string, unknown>;
+    } catch {
+      return problem(400, "invalid-request-body", "Expected a JSON body.");
+    }
+    const companyId = Number(body.company_id);
+    const statementJournalId = Number(body.statement_journal_id);
+    const format =
+      body.format === "csv" || body.format === "mt940" ? body.format : null;
+    const content = typeof body.content === "string" ? body.content : "";
+    if (!Number.isSafeInteger(companyId) || companyId <= 0) {
+      return problem(422, "company-required", "company_id is required.");
+    }
+    if (!Number.isSafeInteger(statementJournalId) || statementJournalId <= 0) {
+      return problem(422, "journal-required", "statement_journal_id is required.");
+    }
+    if (!format) {
+      return problem(422, "format-required", "format must be csv or mt940.");
+    }
+    if (!content.trim()) {
+      return problem(422, "content-required", "The statement file is empty.");
+    }
+    if (content.length > 2_000_000) {
+      return problem(413, "statement-too-large", "Statement files are limited to 2 MB.");
+    }
+    const importClient = new TrytonClient(config);
+    try {
+      await importClient.clearRuleCache();
+    } catch {
+      // Older images without the helper fall back to the current context.
+    }
+    importClient.setContext({ company: companyId, companies: [companyId] });
+    try {
+      const statement = await importBankStatement(importClient, {
+        companyId,
+        statementJournalId,
+        format,
+        content,
+        ...(typeof body.name === "string" && body.name.trim()
+          ? { name: body.name.trim() }
+          : {}),
+        ...(typeof body.date === "string" && body.date.trim()
+          ? { date: body.date.trim() }
+          : {}),
+      });
+      return json(
+        {
+          statement,
+          test_data: config.environment !== "production",
+          correlation_id: cid,
+        },
+        201,
+      );
+    } catch (error) {
+      if (error instanceof BankStatementParseError) {
+        return problem(400, "bank-statement-parse-failed", error.message);
+      }
+      return problem(422, "bank-statement-import-failed", (error as Error).message);
     }
   }
 

@@ -29,6 +29,8 @@ network, separate from production
 | Bank matching | Exact statement-to-invoice matching with ambiguity guard | `services/experience-api/src/tryton/bank-matching.ts` |
 | Bank statements API | List statements and line match state | `services/backend/packages/api/src/api/admin/buildkart/finance/bank-statements/route.ts` |
 | Bank statements UI | List/match screen with unmatched details | `services/backend/apps/admin/src/routes/bank-statements/page.tsx` |
+| Bank import | CSV/MT940 parser that creates draft statements | `services/experience-api/src/tryton/bank-statement-import.ts` |
+| Bank import API | Import proxy for CSV/MT940 | `services/backend/packages/api/src/api/admin/buildkart/finance/bank-statements/import/route.ts` |
 | Render QC | Mocked authenticated bank-statement harness | `services/backend/apps/admin/preview/bank-statements.tsx` |
 | Admin API | Match proxy for draft bank statements | `services/backend/packages/api/src/api/admin/buildkart/finance/bank-statements/[id]/match/route.ts` |
 | Procurement | Create/list/receive Tryton purchase orders and post bills | `services/experience-api/src/tryton/erp.ts` |
@@ -404,6 +406,38 @@ The harness is dev-only (`apps/admin/preview/bank-statements.tsx`). A real logge
 browser session still needs staging credentials; the render harness injects the
 authenticated finance API response instead.
 
+## 8.4 Bank statement import
+
+`POST /v1/admin/finance/bank-statements/import` accepts CSV or MT940 text and creates a
+draft `account.statement` with numbered lines. CSV supports date/narration plus either
+signed amount or debit/credit columns, quoted descriptions, `DD/MM/YYYY`, comma amounts
+and `Dr`/`Cr` suffixes. MT940 supports `:60F:`, `:61:` and `:86:` fields.
+
+QC imports:
+
+```
+Statement 3  QC CSV import 2026-12-09   draft  -100.00  1 line  (line account 1320)
+Statement 4  QC MT940 import 2026-12-10 draft   +50.00  1 line  (line account 1320)
+Re-import same names: same IDs, created=false
+```
+
+The CSV statement was validated and posted as move `BBT-000034`. A supplier advance
+`BBT-000035` was posted with a ₹100 bank credit, and its bank line was reconciled to the
+imported statement bank debit:
+
+```
+Payment bank line 106: BBT-000035, credit 100.00
+Statement bank line 103: BBT-000034, debit 100.00
+Reconciliation id: 4 (both lines)
+```
+
+The statement still reports `to_reconcile=True` because the balancing bank line on the
+statement move remains open; the imported bank line itself is reconciled to the GL
+payment. Full statement-level clearing is still outstanding.
+
+The screen upload form is shown in `docs/implementation/qc/bank-statements.png`; the
+match action result is `docs/implementation/qc/bank-statements-match.png`.
+
 ## 9. Outbox QC
 
 The outbox was exercised against a real PostgreSQL database and the isolated Tryton:
@@ -421,9 +455,9 @@ The second run did not create a second Tryton move.
 
 ```
 bun test src/tryton
-26 pass
+31 pass
 0 fail
-70 expect() calls
+86 expect() calls
 
 bun run typecheck
 (no output; exit 0)
@@ -443,9 +477,10 @@ built successfully
    for 15 units from 10 @ ₹10 + 10 @ ₹20). Production rollout must run
    `configure-costing.py` before the first Trading stock move; otherwise templates can
    fall back to `fixed`.
-3. **Bank statement workflow.** Exact invoice matching and the admin list/match screen
-   are verified. A posted statement settled the bill to `paid`. Bank-statement import,
-   statement-level bank reconciliation and a real authenticated browser session remain.
+3. **Bank statement workflow.** CSV/MT940 import and the admin list/match screen are
+   verified; one imported bank line was reconciled to a posted payment (id 4). Full
+   statement-level clearing (`to_reconcile=False`) and a real authenticated browser
+   session remain.
 4. **Admin procurement.** The admin creates and receives Tryton purchase orders and
    posts supplier bills; create/receive/bill are idempotent by reference/move state.
    Browser-level visual QC and payment allocation remain.
