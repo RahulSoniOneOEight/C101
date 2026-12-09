@@ -199,6 +199,13 @@ Expected FIFO COGS was ₹200.00 (10 @ ₹10 + 5 @ ₹20). The outgoing move's
 `fifo_quantity` stayed `0` and `cost_price` stayed `20`. The module is therefore not
 applying its FIFO cost on this move path; costing remains blocked.
 
+**MRO diagnosis:** `stock.move._do` resolves to
+`trytond.modules.product_cost_fifo.move`, so the FIFO override is loaded. Its `_do`
+calls `super()._do()` first (which reduces the storage quantity), then calls
+`get_fifo_move()` using the already-reduced on-hand quantity. At that point only the
+newest 5 units remain, so the FIFO lookup returns one layer at ₹20 and posts ₹300.
+This is an ordering defect in the FIFO module’s outgoing path, not a missing module.
+
 ## 6. Procurement QC
 
 A complete purchase cycle was posted in the Trading company:
