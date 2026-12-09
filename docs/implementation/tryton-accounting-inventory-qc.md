@@ -945,12 +945,12 @@ built successfully
 
 ## 11. Not yet verified
 
-1. **Production deployment.** No production image was built or deployed; human
-   authorization is required.
+1. **Production deployment.** Completed on 2026-12-09; evidence in §13. The
+   deployment skipped staging on explicit owner instruction.
 2. **BazaarBee Trading weighted average.** Verified on the rebuilt image (₹225 COGS
-   for 15 units from 10 @ ₹10 + 10 @ ₹20). Production rollout must run
-   `configure-costing.py` before the first Trading stock move; otherwise templates can
-   fall back to `fixed`.
+   for 15 units from 10 @ ₹10 + 10 @ ₹20). Production `configure-costing.py` now
+   creates the missing `product.configuration` singleton, sets the default to
+   `average`, and confirms all 8 Trading templates use `average`.
 3. **Bank statement workflow.** CSV/MT940 import, the admin list/match screen, and
    bank-line reconciliation are verified. Statement 3 is fully cleared with
    `to_reconcile=False` using reconciliation ids 4 and 5. A real authenticated browser
@@ -965,13 +965,99 @@ built successfully
    Record rules scope AR to customer invoices/receivable payments and AP to supplier
    bills/payable payments, and hide cash/statement journals from both. Remaining:
    periodic access review and any party-master/bank-account rules outside these models.
-6. **Production module environment.** `TRYTOND_MODULES` in the deployment environment must
-   include the new modules; otherwise the image contains them but they are not activated.
-7. **Company isolation rollout.** Code, service users and QC are complete in the isolated
-   database. Staging/production still need the users, credentials and rebuilt image;
-   authenticated browser QC and production authorization remain.
+6. **Production module environment.** Completed on 2026-12-09: `TRYTOND_MODULES`
+   includes `account_payment`, `account_statement`, `account_stock_continental`,
+   `purchase`, `purchase_request`, `product_cost_fifo` and `bazarbee`; all are
+   activated in the production database.
+7. **Company isolation rollout.** Completed on 2026-12-09: `bazarbee.india` and
+   `bazarbee.trading` exist in production with company marker groups; interleaved
+   read-only QC shows zero cross-company rows. Authenticated browser QC remains.
 
 ## 12. Cleanup
 
 The QC containers, network, databases and generated credentials are disposable. They are
 not part of production and can be removed after evidence is accepted.
+
+## 13. Production deployment and read-only QC (2026-12-09)
+
+Production was deployed directly, without staging, on owner instruction. The
+pre-change backup and rollback record is in
+`docs/implementation/production-authorization.md`.
+
+### Images
+
+```
+tryton            bazarbee-prod-tryton:4de8d378-tryton
+experience-api    bazarbee-prod-experience-api:a011ca45-finance
+event-workers     bazarbee-prod-experience-api:a011ca45-finance
+medusa-api        bazarbee-prod-medusa:a011ca45-finance
+medusa-worker     bazarbee-prod-medusa:a011ca45-finance
+```
+
+All services report running; `experience-api`, `medusa-api` and the stateful
+dependencies report healthy. `web`, `workspace` and `cms` were not changed.
+
+### Provisioning evidence
+
+```
+GROUPS 5 (BazarBee AP, AR, Auditor, Finance Manager, Warehouse)
+ACCESS_COUNT 63
+RECORD_RULES 12
+SERVICE_USER bazarbee.india  company 1
+SERVICE_USER bazarbee.trading company 2
+DEFAULT_METHOD average
+TRADING_TEMPLATES 8, all cost_price_method=average
+INDEXES account_move_bazarbee_reference_uniq, stock_move_bazarbee_reference_uniq
+OUTBOX rows 0
+```
+
+`configure-costing.py` initially failed with `_TransactionLockError` because
+production had no `product.configuration` singleton; the script now creates the
+singleton before writing. It was rerun with `--lock-table product_configuration
+product_template` and reported `fixed → average`.
+
+### QC results
+
+```
+Company isolation (3 interleaved rounds)
+  India    accountMoves 0  stockMoves 17  violations 0
+  Trading  accountMoves 0  stockMoves 0   violations 0
+
+Financial reports, India 2026-12
+  TB rows 0, debit 0, credit 0, difference 0, balanced true
+  P&L income 0, expenses 0, net 0
+  Balance Sheet assets/liabilities/equity 0, difference 0, balanced true
+  Cash flow opening 0, closing 0, reconciled true
+
+Trading stock valuation, 2026-12-31
+  method weighted_average_gl_backed, products [], totalQuantity 0, total 0
+
+Exports
+  financial XLSX 200, 9,419 bytes, sheets TB/P&L/BS/CF
+  financial PDF  200, %PDF
+  stock XLSX     200, 7,689 bytes, sheets Valuation/Reconciliation
+  stock PDF      200, %PDF
+
+Bank-vs-GL monitor, Trading
+  accounts [], glMinor 0, difference 0, reconciled true, explained true
+
+API reads
+  inventory summary 200 (2MY47-HR-AF onHand 0, reserved 1, ATP -1)
+  financial reports 200, bank monitor 200
+
+Outbox
+  no pending, posted or failed rows
+```
+
+The zero figures are expected: production had no accounting moves before the
+deployment and none were created during QC. The `2MY47-HR-AF` reservation is a
+pre-existing production stock move, not QC data; ATP is -1 and needs an
+operational review of that reservation.
+
+### Still open
+
+- Authenticated browser QC of the finance/procurement/admin screens (Cloudflare
+  Access redirects unauthenticated requests; a production admin/SSO account is
+  required).
+- Observe the first real posting from a live order/settlement.
+- Operational period-close and GST/TCS filing checks.

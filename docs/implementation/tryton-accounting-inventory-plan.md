@@ -1,6 +1,7 @@
 # Tryton accounting and inventory implementation plan
 
-**Status:** Implementation in progress — foundation and posting slice verified in isolation; production not authorized
+**Status:** Deployed to production 2026-12-09 (release `a011ca45`); read-only QC
+passed; authenticated browser QC pending
 **Scope:** BazaarBee marketplace on Tryton as the single accounting and inventory system of record
 **Decision owner:** Finance/CA with engineering and operations
 **Related:**
@@ -81,9 +82,11 @@ records operational events and posts them to Tryton; it does not own balances or
 - Shipment tables exist in the database while their modules are absent from the image.
   The database and image module sets must be reconciled before shipment features are used.
 
-### Implemented in source and verified in isolation
+### Implemented and deployed to production
 
-The foundation and posting slice are implemented but **not deployed to production**:
+The foundation and posting slice are **deployed to production** (2026-12-09,
+release `a011ca45`; backup and rollback in `production-authorization.md`). The
+isolated QC evidence below was completed before deployment:
 
 - The Tryton image definition now pins `account_payment`, `account_statement`,
   `account_stock_continental`, `account_dunning`, `purchase` and `purchase_request`.

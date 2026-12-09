@@ -35,12 +35,17 @@ if not company:
 company = company[0]
 
 with Transaction().set_context(company=company.id):
-    configuration = Configuration(1)
-    previous_method = configuration.default_cost_price_method
-    Configuration.write([configuration], {
+    singleton = Configuration.get_singleton()
+    if singleton is None:
+        Configuration.create([{}])
+        singleton = Configuration.get_singleton()
+    if singleton is None:
+        raise SystemExit('product.configuration singleton could not be created')
+    previous_method = singleton.default_cost_price_method
+    Configuration.write([singleton], {
         'default_cost_price_method': method,
     })
-    configuration = Configuration(1)
+    configuration = Configuration.get_singleton()
 
     template_ids = {
         move.product.template.id
@@ -69,7 +74,7 @@ with Transaction().set_context(company=company.id):
         'company': company.rec_name,
         'default_cost_price_method': {
             'before': previous_method,
-            'after': Configuration(1).default_cost_price_method,
+            'after': configuration.default_cost_price_method,
         },
         'method': method,
         'templates_checked': len(template_ids),
