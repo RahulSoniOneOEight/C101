@@ -1,8 +1,12 @@
+import json
+
 from trytond.pool import Pool
 from trytond.transaction import Transaction
 
 Group = pool.get('res.group')
 Access = pool.get('ir.model.access')
+RuleGroup = pool.get('ir.rule.group')
+Rule = pool.get('ir.rule')
 
 ROLES = {
     'BazarBee Finance Manager': {
@@ -127,4 +131,59 @@ for model in DENY_BASELINE_MODELS:
     baseline_changes.append((model, 'created'))
 
 print('DEFAULT_DENY_BASELINE', baseline_changes)
+
+# Record-level party/bank scoping for AR and AP. Rules are additive per group:
+# AR sees customer invoices/receivable payments; AP sees supplier bills/payable
+# payments. Neither sees cash or statement journals.
+RECORD_RULES = {
+    'BazarBee AR': {
+        'account.invoice': [['type', '=', 'out']],
+        'account.payment': [['kind', '=', 'receivable']],
+        'account.journal': [['type', 'not in', ['cash', 'statement']]],
+    },
+    'BazarBee AP': {
+        'account.invoice': [['type', '=', 'in']],
+        'account.payment': [['kind', '=', 'payable']],
+        'account.journal': [['type', 'not in', ['cash', 'statement']]],
+    },
+}
+rule_changes = []
+for role, scopes in RECORD_RULES.items():
+    group = Group.search([('name', '=', role)], limit=1)[0]
+    for model, domain in scopes.items():
+        name = f'{role} {model} scope'
+        groups = RuleGroup.search([('name', '=', name)], limit=1)
+        if groups:
+            rule_group = groups[0]
+            if group not in rule_group.groups:
+                RuleGroup.write([rule_group], {
+                    'groups': [('add', [group.id])],
+                })
+        else:
+            rule_group = RuleGroup.create([{
+                'name': name,
+                'model': model,
+                'groups': [('add', [group.id])],
+                'global_p': False,
+                'default_p': False,
+                'perm_read': True,
+                'perm_write': True,
+                'perm_create': True,
+                'perm_delete': True,
+            }])[0]
+            rule_changes.append((name, 'group'))
+        serialized = json.dumps(domain)
+        rules = Rule.search([('rule_group', '=', rule_group.id)], limit=1)
+        if rules:
+            if rules[0].domain != serialized:
+                Rule.write([rules[0]], {'domain': serialized})
+                rule_changes.append((name, 'updated'))
+        else:
+            Rule.create([{
+                'rule_group': rule_group.id,
+                'domain': serialized,
+            }])
+            rule_changes.append((name, 'rule'))
+
+print('RECORD_RULES', rule_changes)
 transaction.commit()

@@ -313,6 +313,38 @@ Actual record checks confirmed the same result: Warehouse read/write denied, Aud
 read allowed and write denied, Finance/AR/AP read and write allowed.
 The repeatable check is `services/backend/scripts/tryton/qc-invoice-payment-roles.py`.
 
+### 7.1 Record-level party and bank scoping
+
+`provision-roles.py` also creates six group rule groups (one per role/model) and six
+rules:
+
+```
+AR account.invoice  type = out
+AR account.payment  kind = receivable
+AR account.journal  type not in [cash, statement]
+AP account.invoice  type = in
+AP account.payment  kind = payable
+AP account.journal  type not in [cash, statement]
+```
+
+QC with `_check_access=True`:
+
+```
+qc.ar      invoice_types ['out']       payment_kinds ['receivable']  journals no cash/statement
+qc.ap      invoice_types ['in']        payment_kinds ['payable']     journals no cash/statement
+qc.finance invoice_types ['in','out']  payment_kinds both            journals all
+qc.auditor invoice_types ['in','out']  payment_kinds both            journals all
+
+qc.ar  supplier invoice DENIED, customer invoice READ_OK, payable payment DENIED,
+       receivable payment READ_OK, supplier write DENIED, customer write ALLOWED
+qc.ap  supplier invoice READ_OK, customer invoice DENIED, payable payment READ_OK,
+       receivable payment DENIED, supplier write ALLOWED, customer write DENIED
+qc.finance/auditor see both sides; auditor writes are denied by model access
+```
+
+Provisioning is idempotent: rerunning reports `RECORD_RULES []`. The repeatable check
+is `services/backend/scripts/tryton/qc-record-rules.py`.
+
 ## 8. Bank, GST/TCS and period close
 
 ### Bank statement
@@ -512,7 +544,9 @@ built successfully
 5. **Roles and segregation of duties.** Verified for `account.move`, `account.invoice`,
    `account.invoice.line`, `account.payment` and `account.payment.journal`: warehouse
    denied, auditor read-only, AR/AP read/write/create without delete, Finance full.
-   Remaining: record-level rules (party/bank restrictions) and periodic access review.
+   Record rules scope AR to customer invoices/receivable payments and AP to supplier
+   bills/payable payments, and hide cash/statement journals from both. Remaining:
+   periodic access review and any party-master/bank-account rules outside these models.
 6. **Admin event wiring.** The COD settlement statement path is wired to the outbox and
    exposed as **Post to Tryton**. Prepaid, payout, refund and adjustment events are not
    yet enqueued automatically.

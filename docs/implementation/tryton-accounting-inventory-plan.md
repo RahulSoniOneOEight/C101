@@ -117,6 +117,8 @@ The foundation and posting slice are implemented but **not deployed to productio
   `_check_access=True`, warehouse is denied account moves, invoices and payments;
   auditor is read-only; AR/AP have read/write/create without delete; Finance has full
   access. `provision-roles.py` maintains the default-deny baseline.
+- Record rules scope AR to customer invoices/receivable payments and AP to supplier
+  bills/payable payments, and hide cash/statement journals from both.
 
 QC evidence is recorded in `docs/implementation/tryton-accounting-inventory-qc.md`.
 
