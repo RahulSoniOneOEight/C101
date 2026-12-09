@@ -5,6 +5,7 @@ import {
   chooseInvoice,
   decimalToMinor,
   formatMinor,
+  listBankStatements,
   matchBankStatement,
   type InvoiceCandidate,
   type TrytonStatementRpc,
@@ -16,6 +17,8 @@ class FakeClient implements TrytonStatementRpc {
   statements: Row[] = [];
   lines: Row[] = [];
   invoices: Row[] = [];
+  parties: Row[] = [];
+  accounts: Row[] = [];
   writes: Array<{ model: string; id: number; values: Row }> = [];
   searches: Array<{ model: string; domain: unknown[] }> = [];
 
@@ -23,6 +26,9 @@ class FakeClient implements TrytonStatementRpc {
     this.searches.push({ model, domain });
     if (model === "account.invoice") {
       return this.invoices.map(invoice => Number(invoice.id)).slice(0, limit);
+    }
+    if (model === "account.statement") {
+      return this.statements.map(statement => Number(statement.id)).slice(0, limit);
     }
     return [];
   }
@@ -35,7 +41,11 @@ class FakeClient implements TrytonStatementRpc {
           ? this.lines
           : model === "account.invoice"
             ? this.invoices
-            : [];
+            : model === "party.party"
+              ? this.parties
+              : model === "account.account"
+                ? this.accounts
+                : [];
     return ids
       .map(id => rows.find(row => Number(row.id) === id))
       .filter((row): row is Row => row !== undefined)
@@ -224,8 +234,26 @@ describe("bank statement matching", () => {
     expect(result.matched[0].invoiceId).toBe(100);
   });
 
-  test("parses and formats two-decimal amounts exactly", () => {
-    expect(decimalToMinor("100.00")).toBe(10000n);
+  test("lists statements with line match state and names", async () => {
+    const fake = client();
+    fake.statements = [
+      statement({ state: "posted", total_amount: "-100.00" }),
+    ];
+    fake.lines = [line({ related_to: "account.invoice,100" })];
+    fake.parties = [{ id: 5, name: "QC Supplier" }];
+    fake.accounts = [{ id: 20, code: "2000" }];
+
+    const rows = await listBankStatements(fake, { companyId: 2, limit: 10 });
+    expect(rows).toHaveLength(1);
+    expect(rows[0].matchedCount).toBe(1);
+    expect(rows[0].lineCount).toBe(1);
+    expect(rows[0].totalAmount).toBe("-100.00");
+    expect(rows[0].lines[0].partyName).toBe("QC Supplier");
+    expect(rows[0].lines[0].accountCode).toBe("2000");
+    expect(rows[0].lines[0].matched).toBe(true);
+  });
+
+  test("parses and formats two-decimal amounts exactly", () => {    expect(decimalToMinor("100.00")).toBe(10000n);
     expect(decimalToMinor("-58.16")).toBe(-5816n);
     expect(decimalToMinor("100.0000")).toBe(10000n);
     expect(formatMinor(-5816n)).toBe("-58.16");

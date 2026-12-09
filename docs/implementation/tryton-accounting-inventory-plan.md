@@ -105,6 +105,8 @@ The foundation and posting slice are implemented but **not deployed to productio
 - Bank-statement line reconciliation, automatic statement-to-invoice matching, a
   GST/TCS report from posted tax lines, and a closed period that rejects new postings
   are verified in isolation.
+- The admin lists bank statements with per-line match state and runs invoice matching
+  from a review screen; a mocked authenticated render QC is captured.
 - Admin procurement creates and receives Tryton purchase orders and posts supplier
   bills; the same reference/move state is idempotent.
 - A custom `bazarbee.rule_cache.clear` RPC resets Tryton's per-process company-rule

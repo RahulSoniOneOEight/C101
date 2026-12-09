@@ -27,6 +27,9 @@ network, separate from production
 | Provisioning | Finance/AR/AP/Warehouse/Auditor groups, access records and default-deny baselines | `services/backend/scripts/tryton/provision-roles.py` |
 | Reporting | GST/TCS totals from posted tax accounts | `services/backend/scripts/tryton/report-gst-tcs.py` |
 | Bank matching | Exact statement-to-invoice matching with ambiguity guard | `services/experience-api/src/tryton/bank-matching.ts` |
+| Bank statements API | List statements and line match state | `services/backend/packages/api/src/api/admin/buildkart/finance/bank-statements/route.ts` |
+| Bank statements UI | List/match screen with unmatched details | `services/backend/apps/admin/src/routes/bank-statements/page.tsx` |
+| Render QC | Mocked authenticated bank-statement harness | `services/backend/apps/admin/preview/bank-statements.tsx` |
 | Admin API | Match proxy for draft bank statements | `services/backend/packages/api/src/api/admin/buildkart/finance/bank-statements/[id]/match/route.ts` |
 | Procurement | Create/list/receive Tryton purchase orders and post bills | `services/experience-api/src/tryton/erp.ts` |
 | Procurement API | Purchase-order proxies | `services/backend/packages/api/src/api/admin/buildkart/procurement/` |
@@ -381,6 +384,26 @@ The UI is `services/backend/apps/admin/src/routes/procurement/page.tsx`; it expo
 Create purchase order, Receive, and Post bill. Browser-level visual QC still needs an
 authenticated admin session; the production build and TypeScript checks pass.
 
+## 8.3 Bank statement screen
+
+`GET /v1/admin/finance/bank-statements?company_id=2` returns the statement list with
+per-line match state. Against the isolated data it returned the posted match statement
+(1/1 matched) and the earlier posted bank statement (0/1 matched), including party and
+account codes.
+
+The admin screen is `services/backend/apps/admin/src/routes/bank-statements/page.tsx`.
+Render QC uses the real page component with a mocked authenticated finance response:
+
+- `docs/implementation/qc/bank-statements.png` — list with draft/posted states,
+  matched counts and unmatched detail.
+- `docs/implementation/qc/bank-statements-match.png` — Match invoices result:
+  `Line 2 -150.00 -> BBT-BILL-000004 (exact_amount)`, 1 matched, 0 unmatched,
+  1 already matched.
+
+The harness is dev-only (`apps/admin/preview/bank-statements.tsx`). A real logged-in
+browser session still needs staging credentials; the render harness injects the
+authenticated finance API response instead.
+
 ## 9. Outbox QC
 
 The outbox was exercised against a real PostgreSQL database and the isolated Tryton:
@@ -398,9 +421,9 @@ The second run did not create a second Tryton move.
 
 ```
 bun test src/tryton
-25 pass
+26 pass
 0 fail
-63 expect() calls
+70 expect() calls
 
 bun run typecheck
 (no output; exit 0)
@@ -420,10 +443,9 @@ built successfully
    for 15 units from 10 @ ₹10 + 10 @ ₹20). Production rollout must run
    `configure-costing.py` before the first Trading stock move; otherwise templates can
    fall back to `fixed`.
-3. **Bank statement workflow.** Automatic invoice matching is verified for exact
-   company/party/account/currency/amount matches, and a posted statement settled the
-   bill to `paid`. Bank-statement import, statement-level bank reconciliation and an
-   admin review screen remain.
+3. **Bank statement workflow.** Exact invoice matching and the admin list/match screen
+   are verified. A posted statement settled the bill to `paid`. Bank-statement import,
+   statement-level bank reconciliation and a real authenticated browser session remain.
 4. **Admin procurement.** The admin creates and receives Tryton purchase orders and
    posts supplier bills; create/receive/bill are idempotent by reference/move state.
    Browser-level visual QC and payment allocation remain.

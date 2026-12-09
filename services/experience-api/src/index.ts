@@ -17,7 +17,7 @@ import {
 import { SimulatedPaymentAdapter } from "./payment/simulated-adapter.js";
 import type { Money, SimulatorOutcome } from "./payment/types.js";
 import { TrytonClient } from "./tryton/client.js";
-import { matchBankStatement, StatementNotDraftError, StatementNotFoundError } from "./tryton/bank-matching.js";
+import { listBankStatements, matchBankStatement, StatementNotDraftError, StatementNotFoundError } from "./tryton/bank-matching.js";
 import { TrytonErp } from "./tryton/erp.js";
 import pg from "pg";
 import { TrytonPostingOutbox } from "./tryton/outbox.js";
@@ -6420,6 +6420,47 @@ ${input.body}
       });
     } catch (error) {
       return problem(409, "settlement-posting-failed", (error as Error).message);
+    }
+  }
+
+  // List draft/posted bank statements and their match state for the finance screen.
+  if (url.pathname === "/v1/admin/finance/bank-statements" && req.method === "GET") {
+    const operator = await requireAnyRole(req, ["super_admin", "finance_operator"]);
+    if ("response" in operator) return operator.response;
+    const companyId = Number(
+      url.searchParams.get("company_id") ?? process.env.TRYTON_BANK_COMPANY_ID ?? 0,
+    );
+    if (!Number.isSafeInteger(companyId) || companyId <= 0) {
+      return problem(
+        400,
+        "company-required",
+        "company_id is required for bank statement reads.",
+      );
+    }
+    const state = url.searchParams.get("state")?.trim() || undefined;
+    const limit = Math.min(
+      200,
+      Math.max(1, Number.parseInt(url.searchParams.get("limit") ?? "50", 10) || 50),
+    );
+    const listClient = new TrytonClient(config);
+    try {
+      await listClient.clearRuleCache();
+    } catch {
+      // Older images without the helper fall back to the current context.
+    }
+    listClient.setContext({ company: companyId, companies: [companyId] });
+    try {
+      return json({
+        statements: await listBankStatements(listClient, {
+          companyId,
+          ...(state ? { state } : {}),
+          limit,
+        }),
+        test_data: config.environment !== "production",
+        correlation_id: cid,
+      });
+    } catch (error) {
+      return problem(502, "bank-statement-list-failed", (error as Error).message);
     }
   }
 

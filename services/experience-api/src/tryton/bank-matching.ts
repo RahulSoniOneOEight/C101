@@ -69,6 +69,38 @@ export interface BankMatchResult {
   alreadyMatchedLineIds: number[];
 }
 
+export interface BankStatementLineSummary {
+  id: number;
+  number: string | null;
+  date: string;
+  amount: string;
+  description: string;
+  partyId: number | null;
+  partyName: string;
+  accountId: number | null;
+  accountCode: string;
+  matched: boolean;
+  relatedTo: string | null;
+}
+
+export interface BankStatementSummary {
+  id: number;
+  name: string;
+  state: string;
+  companyId: number | null;
+  date: string;
+  totalAmount: string;
+  lineCount: number;
+  matchedCount: number;
+  lines: BankStatementLineSummary[];
+}
+
+export interface ListBankStatementsOptions {
+  companyId?: number;
+  state?: string;
+  limit?: number;
+}
+
 export class StatementNotFoundError extends Error {}
 export class StatementNotDraftError extends Error {}
 
@@ -177,8 +209,7 @@ export async function matchBankStatement(
   client: TrytonStatementRpc,
   statementId: number,
   options: BankMatchOptions = {},
-): Promise<BankMatchResult> {
-  if (!Number.isSafeInteger(statementId) || statementId <= 0) {
+): Promise<BankMatchResult> {  if (!Number.isSafeInteger(statementId) || statementId <= 0) {
     throw new Error("statementId must be a positive integer");
   }
 
@@ -383,4 +414,107 @@ export async function matchBankStatement(
     unmatched,
     alreadyMatchedLineIds,
   };
+}
+
+export async function listBankStatements(
+  client: TrytonStatementRpc,
+  options: ListBankStatementsOptions = {},
+): Promise<BankStatementSummary[]> {
+  const domain: unknown[] = [];
+  if (options.companyId) domain.push(["company", "=", options.companyId]);
+  if (options.state) domain.push(["state", "=", options.state]);
+  const limit = Math.max(1, Math.min(options.limit ?? 50, 200));
+  const statementIds = await client.search("account.statement", domain, limit);
+  if (!statementIds.length) return [];
+
+  const statements = await client.read("account.statement", statementIds, [
+    "id",
+    "name",
+    "state",
+    "company",
+    "date",
+    "total_amount",
+    "lines",
+  ]);
+  const lineIds = statements.flatMap(statement =>
+    Array.isArray(statement.lines)
+      ? statement.lines.map(idOf).filter((id): id is number => id !== null)
+      : [],
+  );
+  const lines = lineIds.length
+    ? await client.read("account.statement.line", lineIds, [
+        "id",
+        "number",
+        "date",
+        "amount",
+        "description",
+        "party",
+        "account",
+        "related_to",
+      ])
+    : [];
+
+  const partyIds = [
+    ...new Set(
+      lines.map(line => idOf(line.party)).filter((id): id is number => id !== null),
+    ),
+  ];
+  const parties = partyIds.length
+    ? await client.read("party.party", partyIds, ["id", "name"])
+    : [];
+  const partyNames = new Map(parties.map(party => [Number(party.id), String(party.name ?? "")]));
+
+  const accountIds = [
+    ...new Set(
+      lines.map(line => idOf(line.account)).filter((id): id is number => id !== null),
+    ),
+  ];
+  const accounts = accountIds.length
+    ? await client.read("account.account", accountIds, ["id", "code"])
+    : [];
+  const accountCodes = new Map(
+    accounts.map(account => [Number(account.id), String(account.code ?? "")]),
+  );
+  const lineById = new Map(lines.map(line => [Number(line.id), line]));
+
+  return statements
+    .slice()
+    .sort((left, right) => Number(right.id) - Number(left.id))
+    .map(statement => {
+      const statementLines = (Array.isArray(statement.lines) ? statement.lines : [])
+        .map(idOf)
+        .filter((id): id is number => id !== null)
+        .map(id => lineById.get(id))
+        .filter((line): line is Record<string, unknown> => line !== undefined)
+        .map(line => {
+          const relatedTo =
+            line.related_to === null || line.related_to === undefined
+              ? null
+              : String(line.related_to);
+          return {
+            id: Number(line.id),
+            number: line.number === null || line.number === undefined ? null : String(line.number),
+            date: dateOf(line.date),
+            amount: formatMinor(decimalToMinor(line.amount)),
+            description: String(line.description ?? ""),
+            partyId: idOf(line.party),
+            partyName: partyNames.get(idOf(line.party) ?? 0) ?? "",
+            accountId: idOf(line.account),
+            accountCode: accountCodes.get(idOf(line.account) ?? 0) ?? "",
+            matched: relatedTo !== null && relatedTo !== "",
+            relatedTo,
+          };
+        });
+      return {
+        id: Number(statement.id),
+        name: String(statement.name ?? ""),
+        state: String(statement.state ?? ""),
+        companyId: idOf(statement.company),
+        date: dateOf(statement.date),
+        totalAmount: formatMinor(decimalToMinor(statement.total_amount)),
+        lineCount: statementLines.length,
+        matchedCount: statementLines.filter(line => line.matched).length,
+        lines: statementLines,
+      };
+    });
 }
