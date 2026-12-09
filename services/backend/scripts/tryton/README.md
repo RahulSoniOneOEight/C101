@@ -29,7 +29,6 @@ The image can also apply it on startup with `TRYTON_APPLY_IDEMPOTENCY_INDEXES=1`
 ## Seller locations
 
 Create one storage location per seller party:
-
 ```sh
 docker cp services/backend/scripts/tryton/provision-stock.py \
   bazarbee-production-tryton-1:/tmp/provision-stock.py
@@ -37,6 +36,21 @@ docker exec bazarbee-production-tryton-1 \
   trytond-console -c /etc/tryton/trytond.conf -d buildkart_tryton \
   --lock-table stock_location -f /tmp/provision-stock.py
 ```
+
+## Roles and access
+
+Provision the finance, AR, AP, warehouse and auditor groups:
+
+```sh
+docker cp services/backend/scripts/tryton/provision-roles.py \
+  bazarbee-production-tryton-1:/tmp/provision-roles.py
+docker exec bazarbee-production-tryton-1 \
+  trytond-console -c /etc/tryton/trytond.conf -d buildkart_tryton \
+  --lock-table res_group ir_model_access -f /tmp/provision-roles.py
+```
+
+Assign users to the groups and review global access records; group provisioning alone
+does not override Tryton's default model access.
 
 ## Input
 

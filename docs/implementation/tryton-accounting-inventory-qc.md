@@ -1,4 +1,4 @@
-# Tryton accounting and inventory QC
+﻿# Tryton accounting and inventory QC
 
 **Scope:** Isolated verification of the implementation described in
 `docs/implementation/tryton-accounting-inventory-plan.md`
@@ -105,9 +105,9 @@ stock_move_bazarbee_reference_uniq
 
 A duplicate create with the same reference is rejected by PostgreSQL.
 
-### 4.1 COD dues → receipt cycle
+### 4.1 COD dues â†’ receipt cycle
 
-A statement with ₹158.16 dues and two receipts (₹58.16 + ₹100.00) was passed through
+A statement with â‚¹158.16 dues and two receipts (â‚¹58.16 + â‚¹100.00) was passed through
 `enqueueCodSettlements` into the outbox and processed against Tryton:
 
 ```
@@ -169,24 +169,86 @@ No valuation entries were created for seller-owned stock, as required.
 `account_stock_continental` posted stock accounting for the Trading company:
 
 ```
-Incoming 10 units @ ₹10:
+Incoming 10 units @ â‚¹10:
   1100 Inventory - Finished Goods   debit 100.00
   1150 Stock Input                  credit 100.00
 
-Outgoing 3 units @ ₹10:
+Outgoing 3 units @ â‚¹10:
   1100 Inventory - Finished Goods   credit 30.00
   1160 Stock Output / COGS          debit 30.00
 ```
 
 The product cost method is `average` and the standard account-stock posting works.
 
-**Weighted-average blocker:** a second inbound layer of 10 units @ ₹20 left the product
-cost price at ₹20, not the expected weighted average of ₹15.00. The standard Tryton
+**Weighted-average blocker:** a second inbound layer of 10 units @ â‚¹20 left the product
+cost price at â‚¹20, not the expected weighted average of â‚¹15.00. The standard Tryton
 8.0.11 continental module therefore posted the outgoing move at the last cost, not a
 recalculated weighted average. This needs either a custom average-cost module or a
 change to FIFO (`product_cost_fifo`) with finance approval. It is not claimed as working.
 
-## 6. Outbox QC
+## 6. Procurement QC
+
+A complete purchase cycle was posted in the Trading company:
+
+```
+Purchase 5: done, shipment_state received, invoice_state paid
+Stock move 13: done, 10 units, cost 10.00
+Supplier bill BBT-BILL-000001: posted, paid, amount_to_pay 0.00
+Payment move BBT-000008: posted
+```
+
+Accounting entries:
+
+```
+Receipt BBT-000006
+  1100 Inventory - Finished Goods   debit 100.00
+  1150 Stock Input                  credit 100.00
+
+Supplier bill BBT-000007
+  2000 Trade Payables - Goods       credit 100.00
+  5000 Purchases - Goods            debit 100.00
+
+Payment BBT-000008
+  2000 Trade Payables - Goods       debit 100.00
+  1320 Bank - Current Account       credit 100.00
+```
+
+The payable line on the bill and the payment line share reconciliation id `1`; the
+invoice reports `paid` with `amount_to_pay 0.00`.
+
+## 7. Roles and segregation
+
+Provisioned groups:
+
+```
+BazarBee Finance Manager
+BazarBee AR
+BazarBee AP
+BazarBee Warehouse
+BazarBee Auditor
+```
+
+Created 59 model-access records across accounting, purchasing and stock models, and
+assigned test users `qc.finance`, `qc.ar`, `qc.ap`, `qc.warehouse` and `qc.auditor`.
+
+Read checks passed for the intended model:
+
+```
+FINANCE_ACCOUNT_READ True
+AR_INVOICE_READ True
+AP_PURCHASE_READ True
+WAREHOUSE_STOCK_READ True
+AUDITOR_ACCOUNT_READ True
+AUDITOR_STOCK_READ True
+```
+
+**Enforcement caveat:** the negative checks did not pass cleanly because Tryton's
+default global access records still grant some reads/writes, and a posted-move write can
+fail with a posting/validation error rather than `AccessError`. Group-level access is
+provisioned, but strict segregation still needs removal/override of default access or a
+dedicated rule layer before it can be claimed as enforced.
+
+## 8. Outbox QC
 
 The outbox was exercised against a real PostgreSQL database and the isolated Tryton:
 
@@ -199,7 +261,7 @@ stored:    QC-OUTBOX-2026-12-08-001 | posted  | attempts 1 | move 8 | BBI-000004
 
 The second run did not create a second Tryton move.
 
-## 7. Automated checks
+## 9. Automated checks
 
 ```
 bun test src/tryton
@@ -217,7 +279,7 @@ bun run build                        # services/backend/apps/admin
 built successfully
 ```
 
-## 8. Not yet verified
+## 10. Not yet verified
 
 1. **Production deployment.** No production image was built or deployed; human
    authorization is required.
@@ -225,19 +287,20 @@ built successfully
    (inventory, stock input and COGS entries), but a second cost layer did not produce a
    weighted average; the product cost remained at the last cost. This needs a custom
    average-cost module or a finance-approved switch to FIFO (`product_cost_fifo`).
-3. **Payments and bank reconciliation.** `account_payment` and `account_statement` are
-   active but no receipt/payment or bank-statement cycle was exercised.
-4. **Procurement.** `purchase` and `purchase_request` are active but no PO → receipt →
-   bill → payment cycle was exercised.
-5. **Roles and segregation of duties.** The role matrix is documented; Tryton groups,
-   record rules and approval thresholds are not configured yet.
+3. **Bank reconciliation and tax/close.** A supplier payment journal was posted and
+   reconciled, but no bank-statement import, GST/TCS return or period close was exercised.
+4. **Admin inventory/procurement integration.** Procurement was exercised inside Tryton;
+   the admin does not yet create POs or receipts.
+5. **Roles and segregation of duties.** Groups and 59 access records are provisioned,
+   but Tryton's default global access still needs tightening before strict denial is
+   proven.
 6. **Admin event wiring.** The COD settlement statement path is wired to the outbox and
    exposed as **Post to Tryton**. Prepaid, payout, refund and adjustment events are not
    yet enqueued automatically.
 7. **Production module environment.** `TRYTOND_MODULES` in the deployment environment must
    include the new modules; otherwise the image contains them but they are not activated.
 
-## 9. Cleanup
+## 11. Cleanup
 
 The QC containers, network, databases and generated credentials are disposable. They are
 not part of production and can be removed after evidence is accepted.

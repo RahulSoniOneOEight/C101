@@ -100,6 +100,10 @@ The foundation and posting slice are implemented but **not deployed to productio
   reference indexes.
 - The repository `services/tryton` image builds with all required modules and the custom
   module present.
+- A complete purchase → receipt → supplier bill → reconciled payment cycle is verified in
+  isolation, including stock valuation and payable reconciliation.
+- Finance/AR/AP/Warehouse/Auditor groups and model access are provisioned; strict denial
+  still needs default-access tightening.
 
 QC evidence is recorded in `docs/implementation/tryton-accounting-inventory-qc.md`.
 
