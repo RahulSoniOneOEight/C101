@@ -12,6 +12,7 @@ ROLES = {
     'BazarBee Finance Manager': {
         'account.move': 'crwd',
         'account.move.line': 'crwd',
+        'account.move.reconciliation': 'crwd',
         'account.invoice': 'crwd',
         'account.invoice.line': 'crwd',
         'account.payment': 'crwd',
@@ -29,6 +30,7 @@ ROLES = {
         'account.invoice.line': 'crw',
         'account.move': 'crw',
         'account.move.line': 'crw',
+        'account.move.reconciliation': 'crw',
         'account.payment': 'crw',
         'party.party': 'crw',
         'account.journal': 'r',
@@ -42,6 +44,7 @@ ROLES = {
         'account.invoice.line': 'crw',
         'account.move': 'crw',
         'account.move.line': 'crw',
+        'account.move.reconciliation': 'crw',
         'account.payment': 'crw',
         'party.party': 'crw',
         'stock.move': 'r',

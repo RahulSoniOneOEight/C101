@@ -95,6 +95,9 @@ Run each with staging credentials; record the output in the QC log.
       `finance-events-qc.ts`
       Prepaid/payout/refund/adjustment post exactly once with stable references and
       one audit event each.
+- [ ] Procurement payment:
+      `tryton-procurement-payment-qc.ts`
+      Invoice paid, one payment move, payable line reconciled, retry returns the same move.
 - [ ] Procurement and bank matching smoke tests.
 
 ## 6. Shadow operation
@@ -122,6 +125,26 @@ Run each with staging credentials; record the output in the QC log.
 - [ ] Operations: seller locations, bank mappings, payout/refund procedures.
 - [ ] Security: service users, secrets and least privilege.
 - [ ] Business owner: written production authorization (separate change).
+
+## 9. Access and authorization request
+
+Needed from the business owner before the remaining gates can run:
+
+- [ ] Staging admin console URL and disposable test accounts for:
+      `super_admin`, `finance_operator`, `erp_operator`, and a seller admin.
+- [ ] Staging API/console credentials delivered through the secret manager or a
+      time-bound vault link — never pasted into chat or committed.
+- [ ] Written confirmation that staging data is disposable and may be mutated by QC.
+- [ ] Written production authorization naming the release commit/image digest, the
+      target window and the accountable business owner.
+- [ ] Finance/CA note approving TCS 0.5% and confirming that 194-O stays disabled (or
+      approving its activation).
+- [ ] Secret-manager access to set `TRYTON_INDIA_*` / `TRYTON_TRADING_*`,
+      `BUILDKART_ADMIN_SERVICE_SECRET` and the staging database URLs.
+- [ ] Named approver for the shadow-mode cutover and rollback decision.
+
+Do not send production passwords in chat. The staging checklist can be run by
+engineering once these items are supplied.
 
 ## Known assumptions and limits
 

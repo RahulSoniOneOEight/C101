@@ -58,9 +58,11 @@ network, separate from production
 | Financial reports UI | Trial Balance and P&L screen | `services/backend/apps/admin/src/routes/finance-reports/page.tsx` |
 | Render QC | Mocked authenticated bank-statement harness | `services/backend/apps/admin/preview/bank-statements.tsx` |
 | Admin API | Match proxy for draft bank statements | `services/backend/packages/api/src/api/admin/buildkart/finance/bank-statements/[id]/match/route.ts` |
-| Procurement | Create/list/receive Tryton purchase orders and post bills | `services/experience-api/src/tryton/erp.ts` |
+| Procurement | Create/list/receive Tryton purchase orders, post and pay supplier bills | `services/experience-api/src/tryton/erp.ts` |
 | Procurement API | Purchase-order proxies | `services/backend/packages/api/src/api/admin/buildkart/procurement/` |
-| Procurement UI | Admin procurement screen | `services/backend/apps/admin/src/routes/procurement/page.tsx` |
+| Procurement payment API | Pay a bill and reconcile the payable line | `services/backend/packages/api/src/api/admin/buildkart/procurement/purchases/[id]/pay/route.ts` |
+| Procurement UI | Admin procurement screen with Pay bill | `services/backend/apps/admin/src/routes/procurement/page.tsx` |
+| Procurement payment QC | Payment, reconciliation and idempotency check | `services/experience-api/src/scripts/tryton-procurement-payment-qc.ts` |
 | Tryton module | Rule-cache reset for multi-company switching | `services/tryton/modules/bazarbee/cache.py` |
 | Provisioning | One single-company Tryton service user per company | `services/backend/scripts/tryton/provision-service-users.py` |
 | Provisioning | Chart uses the configured INR currency instead of hard-coded currency id | `services/backend/scripts/tryton/provision-chart.py` |
@@ -860,6 +862,34 @@ Trading chart. Refund simulations remain non-posting by design; real credit note
 the admin refund endpoint. Staging rollout steps are in
 `docs/implementation/tryton-staging-rollout-checklist.md`.
 
+## 8.14 Procurement payment allocation
+
+`POST /v1/admin/procurement/purchases/:id/pay` pays the posted supplier bill through
+the `PAYOUT` journal (Dr trade payables `2000` / Cr bank `1320`) and reconciles the
+payment line to the invoice payable line. A retry returns the existing payment move.
+
+QC on the cloned Trading ledger:
+
+```
+invoice 15  BBT-BILL-000004  37.50
+  payment move 73  BBT-000041
+  lines: 2000 debit 37.50 (party SUP-QC), 1320 credit 37.50
+  invoice paid, amount_to_pay 0, reconciliation 7 (lines 124 and 155)
+  retry -> move 73 again
+
+repeatable run, purchase 11 / bill BBT-BILL-000005 / invoice 16
+  payment move 78  BBT-000044, 12.50
+  one PAY-BILL move, retry same move, invoice paid, line reconciled
+```
+
+`provision-roles.py` now grants `account.move.reconciliation` to Finance Manager, AR
+and AP. The admin screen is `services/backend/apps/admin/src/routes/procurement/page.tsx`
+with the **Pay bill** action; render QC is `docs/implementation/qc/procurement.png`.
+QC script: `services/experience-api/src/scripts/tryton-procurement-payment-qc.ts`.
+
+Payment posting records an already-authorized payment; it does not execute a bank
+transfer.
+
 ## 9. Outbox QC
 
 The outbox was exercised against a real PostgreSQL database and the isolated Tryton:
@@ -903,9 +933,10 @@ built successfully
    bank-line reconciliation are verified. Statement 3 is fully cleared with
    `to_reconcile=False` using reconciliation ids 4 and 5. A real authenticated browser
    session remains.
-4. **Admin procurement.** The admin creates and receives Tryton purchase orders and
-   posts supplier bills; create/receive/bill are idempotent by reference/move state.
-   Browser-level visual QC and payment allocation remain.
+4. **Admin procurement.** The admin creates and receives Tryton purchase orders,
+   posts supplier bills, and pays/reconciles them (invoice 15 paid via move 73; repeatable
+   bill 16 via move 78). Render QC is captured; a real authenticated browser session
+   remains under item 3.
 5. **Roles and segregation of duties.** Verified for `account.move`, `account.invoice`,
    `account.invoice.line`, `account.payment` and `account.payment.journal`: warehouse
    denied, auditor read-only, AR/AP read/write/create without delete, Finance full.

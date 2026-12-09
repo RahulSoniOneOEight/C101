@@ -1,4 +1,4 @@
-import { ArchiveBox, CheckCircle, DocumentText } from "@medusajs/icons";
+import { ArchiveBox, CheckCircle, CreditCard, DocumentText } from "@medusajs/icons";
 import {
   Button,
   Container,
@@ -118,6 +118,45 @@ async function purchaseAction(
   return body.purchase;
 }
 
+async function payPurchaseBill(id: number): Promise<{
+  invoiceId: number;
+  invoiceNumber: string | null;
+  amountMinor: number;
+  paymentMoveId: number | null;
+  paymentNumber: string | null;
+  invoiceState: string;
+  amountToPay: string;
+  reconciled: boolean;
+}> {
+  const response = await fetch(
+    `${backend}/admin/buildkart/procurement/purchases/${id}/pay`,
+    {
+      method: "POST",
+      credentials: "include",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({}),
+    },
+  );
+  const body = (await response.json().catch(() => ({}))) as {
+    payment?: {
+      invoiceId: number;
+      invoiceNumber: string | null;
+      amountMinor: number;
+      paymentMoveId: number | null;
+      paymentNumber: string | null;
+      invoiceState: string;
+      amountToPay: string;
+      reconciled: boolean;
+    };
+    message?: string;
+    error?: string;
+  };
+  if (!response.ok || !body.payment) {
+    throw new Error(body.message ?? body.error ?? `Payment failed (${response.status}).`);
+  }
+  return body.payment;
+}
+
 const statusColor = (value: string) =>
   value === "done" || value === "received" || value === "paid"
     ? "green"
@@ -171,6 +210,25 @@ export default function ProcurementPage() {
         action === "receive"
           ? `${purchase.number ?? `#${purchase.id}`} receipt: ${purchase.shipmentState}`
           : `${purchase.number ?? `#${purchase.id}`} bill: ${purchase.invoiceState}`,
+      );
+      await queryClient.invalidateQueries({
+        queryKey: ["buildkart", "procurement-purchases"],
+      });
+    } catch (actionError) {
+      setError((actionError as Error).message);
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const runPay = async (id: number) => {
+    setBusy(`${id}:pay`);
+    setError("");
+    setNotice("");
+    try {
+      const payment = await payPurchaseBill(id);
+      setNotice(
+        `${payment.invoiceNumber ?? `bill #${payment.invoiceId}`} paid: ${payment.invoiceState}, balance ${payment.amountToPay}`,
       );
       await queryClient.invalidateQueries({
         queryKey: ["buildkart", "procurement-purchases"],
@@ -293,6 +351,9 @@ export default function ProcurementPage() {
                     purchase.moves.some(
                       (move) => move.state !== "done" && move.state !== "cancelled",
                     );
+                  const canPay = purchase.invoices.some(
+                    (invoice) => invoice.state === "posted" && Number(invoice.amountToPay) > 0,
+                  );
                   return (
                     <Table.Row key={purchase.id}>
                       <Table.Cell>
@@ -345,6 +406,15 @@ export default function ProcurementPage() {
                             onClick={() => runAction(purchase.id, "bill")}
                           >
                             <DocumentText /> Post bill
+                          </Button>
+                          <Button
+                            size="small"
+                            variant="secondary"
+                            disabled={!canPay}
+                            isLoading={busy === `${purchase.id}:pay`}
+                            onClick={() => runPay(purchase.id)}
+                          >
+                            <CreditCard /> Pay bill
                           </Button>
                         </div>
                       </Table.Cell>

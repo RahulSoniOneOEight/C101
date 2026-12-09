@@ -135,7 +135,9 @@ The foundation and posting slice are implemented but **not deployed to productio
 - The Trading stock-valuation report is GL-backed by product/location: ₹1,035.00 at
   2026-12-31, equal to GL 1100 and the Balance Sheet 1100, with unallocated GL ₹0.00.
 - Admin procurement creates and receives Tryton purchase orders and posts supplier
-  bills; the same reference/move state is idempotent.
+  bills; the same reference/move state is idempotent. Supplier bills can be paid
+  through the PAYOUT journal and reconciled to the payable line (invoice 15 via move
+  73; repeatable invoice 16 via move 78).
 - One Tryton service user per company (`bazarbee.india`, `bazarbee.trading`) with
   distinct marker groups fixes the rule-cache flapping. `TrytonCompanies` routes
   reports, stock, procurement and bank reads to the company client. Interleaved QC:

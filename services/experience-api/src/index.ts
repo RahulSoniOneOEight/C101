@@ -7220,6 +7220,24 @@ ${input.body}
     }
   }
 
+  const procurementPay = /^\/v1\/admin\/procurement\/purchases\/(\d+)\/pay$/.exec(
+    url.pathname,
+  );
+  if (procurementPay && req.method === "POST") {
+    const operator = await requireAnyRole(req, ["finance_operator", "super_admin"]);
+    if ("response" in operator) return operator.response;
+    try {
+      const payment = await tradingErp.payPurchaseBill(Number(procurementPay[1]));
+      return json({
+        payment,
+        test_data: config.environment !== "production",
+        correlation_id: cid,
+      });
+    } catch (error) {
+      return problem(502, "procurement-payment-failed", (error as Error).message);
+    }
+  }
+
   // Per-order commission override. Applies to one seller on one COD order, with a reason.
   if (
     url.pathname === "/v1/admin/cod/commission" &&

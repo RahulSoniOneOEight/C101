@@ -1,4 +1,6 @@
 import { TrytonClient } from "./client.js";
+import { TrytonPostingService } from "./posting.js";
+import { decimalToMinor } from "./bank-matching.js";
 
 /**
  * Staging ERP integration: maps Medusa variants to Tryton products and models the
@@ -1301,6 +1303,159 @@ export class TrytonErp {
       await this.client.execute("account.invoice", "post", [drafts.map(invoice => invoice.id)]);
     }
     return this.getPurchase(purchaseId);
+  }
+
+  async payPurchaseBill(purchaseId: number): Promise<{
+    purchaseId: number;
+    invoiceId: number;
+    invoiceNumber: string | null;
+    amountMinor: number;
+    paymentMoveId: number | null;
+    paymentNumber: string | null;
+    invoiceState: string;
+    amountToPay: string;
+    reconciled: boolean;
+  }> {
+    const purchase = await this.getPurchase(purchaseId);
+    const invoice = purchase.invoices.find(
+      candidate => candidate.state !== "paid" && Number(candidate.amountToPay) > 0,
+    );
+    if (!invoice) {
+      const existing = purchase.invoices[0];
+      let paymentMoveId: number | null = null;
+      let paymentNumber: string | null = null;
+      if (existing) {
+        const moves = await this.client.search(
+          "account.move",
+          [["bazarbee_reference", "=", `PAY-BILL:${existing.id}`]],
+          1,
+        );
+        if (moves.length) {
+          const [move] = await this.client.read("account.move", moves, ["id", "number"]);
+          paymentMoveId = Number(move.id);
+          paymentNumber = move.number ? String(move.number) : null;
+        }
+      }
+      return {
+        purchaseId,
+        invoiceId: existing?.id ?? 0,
+        invoiceNumber: existing?.number ?? null,
+        amountMinor: 0,
+        paymentMoveId,
+        paymentNumber,
+        invoiceState: existing?.state ?? "paid",
+        amountToPay: existing?.amountToPay ?? "0",
+        reconciled: true,
+      };
+    }
+
+    const amountMinor = Number(decimalToMinor(invoice.amountToPay));
+    if (amountMinor <= 0) throw new Error("Supplier bill has no amount to pay");
+    const [invoiceRow] = await this.client.read("account.invoice", [invoice.id], [
+      "lines_to_pay",
+      "party",
+      "state",
+    ]);
+    const invoiceLineIds = Array.isArray(invoiceRow?.lines_to_pay)
+      ? invoiceRow.lines_to_pay.map(Number)
+      : [];
+    const invoiceLineId = invoiceLineIds[0];
+    if (!invoiceLineId) throw new Error(`Supplier bill ${invoice.id} has no payable line`);
+    const partyId = idOf(invoiceRow?.party);
+    if (!partyId) throw new Error(`Supplier bill ${invoice.id} has no party`);
+    const [party] = await this.client.read("party.party", [partyId], ["code", "name"]);
+    const partyCode = String(party?.code ?? "").trim();
+    if (!partyCode) {
+      throw new Error(`Supplier ${partyId} has no party code for payment posting`);
+    }
+
+    const [invoiceLine] = await this.client.read("account.move.line", [invoiceLineId], [
+      "reconciliation",
+    ]);
+    if (invoiceLine?.reconciliation) {
+      return {
+        purchaseId,
+        invoiceId: invoice.id,
+        invoiceNumber: invoice.number,
+        amountMinor,
+        paymentMoveId: null,
+        paymentNumber: null,
+        invoiceState: invoice.state,
+        amountToPay: invoice.amountToPay,
+        reconciled: true,
+      };
+    }
+
+    const companyName =
+      this.defaultCompanyName ??
+      process.env.TRYTON_PROCUREMENT_COMPANY ??
+      "BazarBee Trading";
+    const posting = new TrytonPostingService(this.client);
+    const result = await posting.postJournal({
+      company: companyName,
+      journal: "PAYOUT",
+      date: invoice.invoiceDate || new Date().toISOString().slice(0, 10),
+      description: `Supplier bill payment ${invoice.number ?? invoice.id}`,
+      reference: `PAY-BILL:${invoice.id}`,
+      amountUnit: "minor",
+      lines: [
+        { account: "2000", debit: amountMinor, party: partyCode },
+        { account: "1320", credit: amountMinor },
+      ],
+    });
+
+    const [paymentMove] = await this.client.read("account.move", [result.moveId], ["lines"]);
+    const paymentLineIds = Array.isArray(paymentMove?.lines)
+      ? paymentMove.lines.map(Number)
+      : [];
+    const paymentLines = paymentLineIds.length
+      ? await this.client.read("account.move.line", paymentLineIds, [
+        "id",
+        "account",
+        "debit",
+        "credit",
+      ])
+      : [];
+    const payableAccount = await this.accountIdByCode(
+      await this.companyByName(companyName),
+      "2000",
+    );
+    const paymentLine = paymentLines.find(
+      line =>
+        idOf(line.account) === payableAccount &&
+        Number(decimalToMinor(line.debit)) > 0,
+    );
+    if (!paymentLine) {
+      throw new Error(`Payment move ${result.moveId} has no payable debit line`);
+    }
+    const [currentInvoiceLine] = await this.client.read(
+      "account.move.line",
+      [invoiceLineId],
+      ["reconciliation"],
+    );
+    if (!currentInvoiceLine?.reconciliation) {
+      await this.client.create("account.move.reconciliation", {
+        date: new Date().toISOString().slice(0, 10),
+        lines: [["add", [invoiceLineId, Number(paymentLine.id)]]],
+      });
+    }
+
+    const [updated] = await this.client.read("account.invoice", [invoice.id], [
+      "state",
+      "amount_to_pay",
+      "number",
+    ]);
+    return {
+      purchaseId,
+      invoiceId: invoice.id,
+      invoiceNumber: updated?.number ? String(updated.number) : invoice.number,
+      amountMinor,
+      paymentMoveId: result.moveId,
+      paymentNumber: result.number,
+      invoiceState: String(updated?.state ?? invoice.state),
+      amountToPay: decimalOf(updated?.amount_to_pay ?? invoice.amountToPay),
+      reconciled: true,
+    };
   }
 
   getMoveIdByRef(checkoutRef: string): number | undefined {
