@@ -34,8 +34,9 @@ network, separate from production
 | Reconciliation | COD dues/receipts admin-vs-Tryton monitor | `services/experience-api/src/tryton/reconciliation.ts` |
 | Reconciliation API | Finance reconciliation proxy | `services/backend/packages/api/src/api/admin/buildkart/finance/reconciliation/cod/route.ts` |
 | Reconciliation UI | Admin-vs-Tryton monitor screen | `services/backend/apps/admin/src/routes/reconciliation/page.tsx` |
-| Stock flows | Idempotent ship/return/count on seller stock | `services/experience-api/src/tryton/erp.ts` |
-| Financial reports | Trial Balance and P&L from posted lines | `services/experience-api/src/tryton/financial-reports.ts` |
+| Stock flows | Idempotent ship/return/count/supplier-return on seller stock | `services/experience-api/src/tryton/erp.ts` |
+| Stock-flow QC | Supplier return seed/return/idempotency and stock guard | `services/experience-api/src/scripts/tryton-supplier-return-qc.ts` |
+| Financial reports | Trial Balance, P&L, Balance Sheet and Cash Flow from posted lines | `services/experience-api/src/tryton/financial-reports.ts` |
 | Financial reports UI | Trial Balance and P&L screen | `services/backend/apps/admin/src/routes/finance-reports/page.tsx` |
 | Render QC | Mocked authenticated bank-statement harness | `services/backend/apps/admin/preview/bank-statements.tsx` |
 | Admin API | Match proxy for draft bank statements | `services/backend/packages/api/src/api/admin/buildkart/finance/bank-statements/[id]/match/route.ts` |
@@ -43,6 +44,7 @@ network, separate from production
 | Procurement API | Purchase-order proxies | `services/backend/packages/api/src/api/admin/buildkart/procurement/` |
 | Procurement UI | Admin procurement screen | `services/backend/apps/admin/src/routes/procurement/page.tsx` |
 | Tryton module | Rule-cache reset for multi-company switching | `services/tryton/modules/bazarbee/cache.py` |
+| Provisioning | One single-company Tryton service user per company | `services/backend/scripts/tryton/provision-service-users.py` |
 | Provisioning | Chart uses the configured INR currency instead of hard-coded currency id | `services/backend/scripts/tryton/provision-chart.py` |
 | Tests | Posting and posting-map unit tests | `services/experience-api/src/tryton/posting.test.ts`, `posting-maps.test.ts` |
 | QC script | Posts a journal and stock adjustment twice against an isolated database | `services/experience-api/src/scripts/tryton-accounting-qc.ts` |
@@ -534,6 +536,8 @@ still requires staging credentials.
 
 - `shipStock` — storage/seller location → customer, reference `SHIP:<key>`
 - `returnStock` — customer → storage/seller location, reference `RETURN:<key>`
+- `returnToSupplier` — storage/seller location → supplier, reference
+  `SUPPLIER-RETURN:<key>`; optional valuation/origin for owned goods
 - `stockCount` — count at a location, reference `COUNT:<key>`; variance posts through
   the inventory-loss location
 
@@ -549,6 +553,16 @@ rerun same keys -> moves 38/39/40/41 reused; quantities unchanged
 
 The seller-owned cycle uses direct done moves and has no valuation.
 
+**Supplier return (verified).** QC for a separate seller-owned SKU,
+`QC-SUPPLIER-RETURN`, in BazarBee India:
+
+```
+seed 5 -> return 2 to Supplier -> on hand 3, move 55
+from Seller qc-supplier-return-seller (storage) to Supplier (supplier)
+retry same key -> move 55 reused, on hand still 3
+over-return 99 -> blocked: "Insufficient stock at location 14: 3 available"
+```
+
 **Trading shipment COGS (verified).** `shipStock` with `valuation: true` writes the move
 to `assigned` and calls `stock.move.do`, using a stock move as origin (required by
 Tryton’s origin warning check). QC for `QC-TRADING-AVG`:
@@ -561,7 +575,8 @@ retry same operation key -> move 45 reused, no second GL entry
 ```
 
 The internal stock-flow API accepts `valuation: true`, `cost_price` and
-`origin_move_id` for this path.
+`origin_move_id` for this path, plus `action: "supplier-return"` (or
+`"return-to-supplier"`) with an optional `location_id`.
 
 ## 8.7 Trial Balance, P&L, Balance Sheet and Cash Flow
 
@@ -621,7 +636,7 @@ and the COD monitor route through the company-specific client.
 Isolation QC, both clients in one Node process, three interleaved rounds:
 
 ```
-india     account moves 3   stock moves 8   companies [1]
+india     account moves 3   stock moves 10  companies [1]
 trading   account moves 42  stock moves 38  companies [2]
 interleaved rounds: stable; violations 0
 conflicting-context probe: india visible 3 / leaked 0
@@ -714,8 +729,8 @@ built successfully
 9. **Company isolation rollout.** Code, service users and QC are complete in the isolated
    database. Staging/production still need the users, credentials and rebuilt image;
    authenticated browser QC and production authorization remain.
-10. **Stock flow scope.** Seller-owned ship/return/count and Trading shipment COGS are
-    verified. Return-to-supplier, stock-valuation report, and admin stock-count approval
+10. **Stock flow scope.** Seller-owned ship/return/count/supplier-return and Trading
+    shipment COGS are verified. Stock-valuation report and admin stock-count approval
     UI remain.
 
 ## 12. Cleanup

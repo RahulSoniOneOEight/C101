@@ -112,6 +112,8 @@ The foundation and posting slice are implemented but **not deployed to productio
 - The admin-vs-Tryton COD dues/receipts monitor returns zero unexplained difference
   (₹158.16 on both sides) with a rendered finance screen.
 - Seller-owned shipment, return and stock-count flows are idempotent (10 → 8 → 9 → 8).
+- Seller stock can be returned to the supplier idempotently (5 → 3, move 55) and an
+  over-return is blocked by the stock guard.
 - Trial Balance/P&L, Balance Sheet and direct Cash Flow are generated from posted
   lines. The isolated India TB balances at ₹316.32, the Balance Sheet balances at
   ₹158.16 with ₹119.70 current profit, and cash flow reconciles to ₹158.16 of COD
@@ -123,7 +125,7 @@ The foundation and posting slice are implemented but **not deployed to productio
 - One Tryton service user per company (`bazarbee.india`, `bazarbee.trading`) with
   distinct marker groups fixes the rule-cache flapping. `TrytonCompanies` routes
   reports, stock, procurement and bank reads to the company client. Interleaved QC:
-  India 3 account/8 stock moves, Trading 42/38, zero cross-company rows and zero
+  India 3 account/10 stock moves, Trading 42/38, zero cross-company rows and zero
   context leaks. The image was rebuilt with the latest `cache.py`
   (`bazarbee-tryton:qc-plan2`); the reset RPC remains as a fallback.
 - Finance/AR/AP/Warehouse/Auditor groups and model access are provisioned. With

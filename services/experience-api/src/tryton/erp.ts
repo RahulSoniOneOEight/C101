@@ -753,6 +753,62 @@ export class TrytonErp {
     return { ...move, operationKey: input.operationKey };
   }
 
+  async returnToSupplier(input: {
+    operationKey: string;
+    sku: string;
+    quantity: number;
+    sellerId?: string;
+    locationId?: number;
+    companyName?: string;
+    costPrice?: string;
+    valuation?: boolean;
+    originMoveId?: number;
+  }): Promise<{
+    moveId: number;
+    state: string;
+    quantity: number;
+    operationKey: string;
+  }> {
+    const reference = `SUPPLIER-RETURN:${input.operationKey}`;
+    const existing = await this.client.search(
+      "stock.move",
+      [["bazarbee_reference", "=", reference]],
+      1,
+    );
+    if (existing.length) {
+      const move = await this.readStockMove(existing[0]);
+      if (!move) throw new Error(`Supplier return move ${existing[0]} could not be read`);
+      return { ...move, operationKey: input.operationKey };
+    }
+    if (!Number.isInteger(input.quantity) || input.quantity <= 0) {
+      throw new Error("quantity must be a positive integer");
+    }
+    const product = await this.findProductBySku(input.sku);
+    const storage = input.locationId
+      ? input.locationId
+      : input.sellerId
+        ? await this.sellerLocation(input.sellerId)
+        : await this.storageLocationId();
+    const company = await this.stockCompany(input.companyName);
+    const summary = await this.stockSummary(input.sku);
+    const available = summary.locations.find(location => location.id === storage)?.on_hand ?? 0;
+    if (available < input.quantity) {
+      throw new Error(`Insufficient stock at location ${storage}: ${available} available`);
+    }
+    const move = await this.createDoneMove({
+      operationKey: reference,
+      product,
+      fromLocation: storage,
+      toLocation: await this.supplierLocationId(),
+      quantity: input.quantity,
+      company,
+      ...(input.costPrice ? { costPrice: input.costPrice } : {}),
+      ...(input.valuation ? { postValuation: true } : {}),
+      ...(input.originMoveId ? { originMoveId: input.originMoveId } : {}),
+    });
+    return { ...move, operationKey: input.operationKey };
+  }
+
   async stockCount(input: {
     operationKey: string;
     sku: string;

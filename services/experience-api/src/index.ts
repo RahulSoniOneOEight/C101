@@ -10805,6 +10805,7 @@ ${input.body}
       quantity?: number;
       counted_quantity?: number;
       seller_id?: string | null;
+      location_id?: number;
       company_name?: string;
       cost_price?: string;
       valuation?: boolean;
@@ -10822,6 +10823,10 @@ ${input.body}
       return problem(422, "invalid-stock-flow", "operation_key and sku are required.");
     }
     const flowErp = trytonCompanies.erpFor(body.company_name);
+    const location =
+      Number.isSafeInteger(body.location_id) && Number(body.location_id) > 0
+        ? { locationId: Number(body.location_id) }
+        : {};
     try {
       if (action === "ship") {
         return json({
@@ -10831,6 +10836,7 @@ ${input.body}
             sku,
             quantity: Number(body.quantity),
             ...(body.seller_id ? { sellerId: body.seller_id } : {}),
+            ...location,
             ...(body.company_name ? { companyName: body.company_name } : {}),
             ...(body.cost_price ? { costPrice: body.cost_price } : {}),
             ...(body.valuation === true ? { valuation: true } : {}),
@@ -10849,6 +10855,7 @@ ${input.body}
             sku,
             quantity: Number(body.quantity),
             ...(body.seller_id ? { sellerId: body.seller_id } : {}),
+            ...location,
             ...(body.company_name ? { companyName: body.company_name } : {}),
             ...(body.cost_price ? { costPrice: body.cost_price } : {}),
           }),
@@ -10863,13 +10870,33 @@ ${input.body}
             sku,
             countedQuantity: Number(body.counted_quantity),
             ...(body.seller_id ? { sellerId: body.seller_id } : {}),
+            ...location,
             ...(body.company_name ? { companyName: body.company_name } : {}),
             ...(body.cost_price ? { costPrice: body.cost_price } : {}),
           }),
           correlation_id: cid,
         });
       }
-      return problem(422, "invalid-stock-flow", "action must be ship, return or count.");
+      if (action === "supplier-return" || action === "return-to-supplier") {
+        return json({
+          flow: "supplier-return",
+          result: await flowErp.returnToSupplier({
+            operationKey,
+            sku,
+            quantity: Number(body.quantity),
+            ...(body.seller_id ? { sellerId: body.seller_id } : {}),
+            ...location,
+            ...(body.company_name ? { companyName: body.company_name } : {}),
+            ...(body.cost_price ? { costPrice: body.cost_price } : {}),
+            ...(body.valuation === true ? { valuation: true } : {}),
+            ...(Number.isSafeInteger(body.origin_move_id) && Number(body.origin_move_id) > 0
+              ? { originMoveId: Number(body.origin_move_id) }
+              : {}),
+          }),
+          correlation_id: cid,
+        });
+      }
+      return problem(422, "invalid-stock-flow", "action must be ship, return, count or supplier-return.");
     } catch (error) {
       return problem(422, "stock-flow-failed", (error as Error).message);
     }
