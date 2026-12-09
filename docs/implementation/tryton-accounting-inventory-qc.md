@@ -44,6 +44,12 @@ network, separate from production
 | Stock valuation | GL-backed weighted-average value by product/location | `services/experience-api/src/tryton/stock-valuation.ts` |
 | Stock valuation API | Finance proxy for the valuation report | `services/backend/packages/api/src/api/admin/buildkart/finance/reports/stock-valuation/route.ts` |
 | Stock valuation QC | Ties report total to GL 1100 and the Balance Sheet | `services/experience-api/src/scripts/tryton-stock-valuation-qc.ts` |
+| Bank reconciliation | Bank statements vs GL with direct/draft breakdown | `services/experience-api/src/tryton/bank-reconciliation.ts` |
+| Bank reconciliation API | Finance monitor proxy | `services/backend/packages/api/src/api/admin/buildkart/finance/reconciliation/bank/route.ts` |
+| Bank reconciliation UI | GL vs statement monitor screen | `services/backend/apps/admin/src/routes/bank-reconciliation/page.tsx` |
+| Bank reconciliation QC | Statement/direct-GL/draft reconciliation check | `services/experience-api/src/scripts/tryton-bank-reconciliation-qc.ts` |
+| Report exports | XLSX/PDF builders for financials and valuation | `services/experience-api/src/tryton/report-exports.ts` |
+| Report export QC | File signatures, sheet names and row counts | `services/experience-api/src/scripts/report-exports-qc.ts` |
 | Financial reports UI | Trial Balance and P&L screen | `services/backend/apps/admin/src/routes/finance-reports/page.tsx` |
 | Render QC | Mocked authenticated bank-statement harness | `services/backend/apps/admin/preview/bank-statements.tsx` |
 | Admin API | Match proxy for draft bank statements | `services/backend/packages/api/src/api/admin/buildkart/finance/bank-statements/[id]/match/route.ts` |
@@ -617,8 +623,8 @@ is `docs/implementation/qc/financial-reports.png`.
 
 **Chart note:** the platform ledger uses account `1120` for “Cash / UPI Clearing - COD”
 (posting maps debit it for COD receipts), while the generic chart document describes
-`1120` as damaged inventory. The report follows the live account name; the chart document
-needs an alignment decision. XLSX/PDF exports and a broader bank-vs-GL monitor remain.
+`1120` as damaged inventory. The report follows the live account name; the chart document needs an alignment
+decision. Exports and the bank-vs-GL monitor are covered in §8.11–8.12.
 
 ## 8.8 Company isolation and rebuilt image
 
@@ -749,6 +755,65 @@ with the count form, separation-of-duties approval, and post action. Render QC i
 `services/backend/apps/admin/preview/inventory-requests.tsx`. The repeatable API check is
 `services/experience-api/src/scripts/stock-count-workflow-qc.ts`.
 
+## 8.11 Bank-vs-GL monitor
+
+`GET /v1/admin/finance/reconciliation/bank?company=…&as_of=…` compares the bank
+account in the Tryton GL with posted/draft bank statements and separates direct GL
+entries from statement-backed movements. Each statement row also compares its total
+with the GL movement produced by its posting.
+
+BazarBee Trading, as of 2026-12-31:
+
+```
+GL bank 1320          ₹-200.00
+posted statements      ₹-100.00
+difference             ₹-100.00
+direct GL              ₹-100.00   explained
+unmatched posted lines  2 (net ₹0.00)
+draft statements        1 (₹50.00)
+
+statement 1  +₹100.00  GL ₹0.00      difference +₹100.00
+statement 2  -₹100.00  GL ₹-100.00   difference ₹0.00  (matched)
+statement 3  -₹100.00  GL ₹0.00      difference -₹100.00
+statement 4  +₹50.00   draft, GL ₹0.00
+```
+
+The account-level difference is fully explained by the direct GL entry; the monitor
+still shows `reconciled: false` because the legacy ledger has two unmatched posted
+statement lines and one draft statement. This is the intended diagnostic: it does not
+hide timing or default-account postings.
+
+The screen is `services/backend/apps/admin/src/routes/bank-reconciliation/page.tsx`,
+the proxy is `services/backend/packages/api/src/api/admin/buildkart/finance/reconciliation/bank/route.ts`,
+and render QC is `docs/implementation/qc/bank-reconciliation.png`. QC script:
+`services/experience-api/src/scripts/tryton-bank-reconciliation-qc.ts`.
+
+## 8.12 XLSX and PDF exports
+
+```
+GET /v1/admin/finance/reports/financials/export?period=YYYY-MM&company=…&format=xlsx|pdf
+GET /v1/admin/finance/reports/stock-valuation/export?company=…&as_of=…&format=xlsx|pdf
+```
+
+Both return `Content-Disposition: attachment` files. Financial XLSX contains Trial
+Balance, Profit & Loss, Balance Sheet and Cash Flow sheets; stock XLSX contains Stock
+Valuation and Reconciliation sheets. PDFs are A4 landscape summaries with the same
+totals. The admin proxies stream the binary responses, and both screens have XLSX/PDF
+buttons.
+
+Export QC:
+
+```
+financial XLSX  9,872 bytes  sheets: Trial Balance, Profit and Loss, Balance Sheet, Cash Flow
+financial PDF   3,426 bytes  %PDF
+stock XLSX      8,094 bytes  sheets: Stock Valuation, Reconciliation
+stock PDF       2,646 bytes  %PDF
+```
+
+Screens: `docs/implementation/qc/financial-reports.png` and
+`docs/implementation/qc/stock-valuation.png`. QC script:
+`services/experience-api/src/scripts/report-exports-qc.ts`.
+
 ## 9. Outbox QC
 
 The outbox was exercised against a real PostgreSQL database and the isolated Tryton:
@@ -766,9 +831,9 @@ The second run did not create a second Tryton move.
 
 ```
 bun test src/tryton
-43 pass
+45 pass
 0 fail
-154 expect() calls
+173 expect() calls
 
 bun run typecheck
 (no output; exit 0)
@@ -806,11 +871,7 @@ built successfully
    yet enqueued automatically.
 7. **Production module environment.** `TRYTOND_MODULES` in the deployment environment must
    include the new modules; otherwise the image contains them but they are not activated.
-8. **Finance reporting.** Trial Balance, P&L, Balance Sheet and direct Cash Flow are
-   verified (TB balanced at 316.32; P&L net 119.70; assets 158.16 = liabilities 38.46 +
-   equity 119.70; cash flow reconciled). XLSX/PDF exports and a broader bank-vs-GL
-   monitor remain.
-9. **Company isolation rollout.** Code, service users and QC are complete in the isolated
+8. **Company isolation rollout.** Code, service users and QC are complete in the isolated
    database. Staging/production still need the users, credentials and rebuilt image;
    authenticated browser QC and production authorization remain.
 

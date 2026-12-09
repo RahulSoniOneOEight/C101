@@ -108,6 +108,8 @@ export default function FinancialReportsPage() {
   const queryClient = useQueryClient();
   const [period, setPeriod] = useState(currentPeriod);
   const [company, setCompany] = useState("BazarBee India");
+  const [exporting, setExporting] = useState<"xlsx" | "pdf" | null>(null);
+  const [exportError, setExportError] = useState("");
   const reports = useQuery({
     queryKey: ["buildkart", "financial-reports", period, company],
     queryFn: () => fetchReports(period, company),
@@ -135,6 +137,35 @@ export default function FinancialReportsPage() {
       },
     ]
     : [];
+
+  const download = async (format: "xlsx" | "pdf") => {
+    setExporting(format);
+    setExportError("");
+    try {
+      const query = new URLSearchParams({ period, company, format });
+      const response = await fetch(
+        `${backend}/admin/buildkart/finance/reports/financials/export?${query}`,
+        { credentials: "include" },
+      );
+      if (!response.ok) {
+        const body = (await response.json().catch(() => ({}))) as {
+          message?: string;
+        };
+        throw new Error(body.message ?? `Export failed (${response.status}).`);
+      }
+      const blob = await response.blob();
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = `financial-reports-${period}.${format}`;
+      anchor.click();
+      URL.revokeObjectURL(url);
+    } catch (error) {
+      setExportError((error as Error).message);
+    } finally {
+      setExporting(null);
+    }
+  };
 
   return (
     <SingleColumnPage>
@@ -188,8 +219,30 @@ export default function FinancialReportsPage() {
             >
               Refresh
             </Button>
+            <Button
+              size="small"
+              variant="secondary"
+              isLoading={exporting === "xlsx"}
+              onClick={() => download("xlsx")}
+            >
+              XLSX
+            </Button>
+            <Button
+              size="small"
+              variant="secondary"
+              isLoading={exporting === "pdf"}
+              onClick={() => download("pdf")}
+            >
+              PDF
+            </Button>
           </div>
         </div>
+
+        {exportError ? (
+          <Text size="small" className="px-6 py-3 text-ui-fg-error">
+            {exportError}
+          </Text>
+        ) : null}
 
         {data ? (
           <div

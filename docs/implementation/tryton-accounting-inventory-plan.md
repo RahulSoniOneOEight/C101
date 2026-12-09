@@ -121,6 +121,11 @@ The foundation and posting slice are implemented but **not deployed to productio
   lines. The isolated India TB balances at ₹316.32, the Balance Sheet balances at
   ₹158.16 with ₹119.70 current profit, and cash flow reconciles to ₹158.16 of COD
   receipts.
+- The bank-vs-GL monitor compares posted/draft statements with the GL bank account and
+  separates direct GL. Trading QC explains the ₹100 difference and flags two unmatched
+  posted lines and one draft statement.
+- Financial and stock-valuation reports export to XLSX and PDF; QC verifies the file
+  signatures, sheet names and row counts.
 - BazaarBee Trading shipment COGS posts through `stock.move.do` (2 units at ₹15 →
   inventory credit ₹30, COGS debit ₹30) and is idempotent on the operation key.
 - The Trading stock-valuation report is GL-backed by product/location: ₹1,035.00 at

@@ -91,3 +91,33 @@ export async function experienceAdminFetch(
   }
   return { status: response.status, body };
 }
+
+/** Binary download from the Experience API (report exports). */
+export async function experienceAdminDownload(
+  path: string,
+  options: { actorId?: string | null; query?: string } = {},
+): Promise<{
+  status: number;
+  body: ArrayBuffer;
+  contentType: string;
+  contentDisposition: string | null;
+}> {
+  const { baseUrl, secret } = experienceAdminConfig();
+  const response = await fetch(
+    `${baseUrl}${path}${options.query ? `?${options.query}` : ""}`,
+    {
+      method: "GET",
+      headers: {
+        "x-buildkart-admin-service-secret": secret,
+        "x-operator-user-id": options.actorId ?? "admin_console",
+      },
+    },
+  );
+  return {
+    status: response.status,
+    body: await response.arrayBuffer(),
+    contentType:
+      response.headers.get("content-type") ?? "application/octet-stream",
+    contentDisposition: response.headers.get("content-disposition"),
+  };
+}

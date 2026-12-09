@@ -65,8 +65,10 @@
     "test:manual-transitions-http": "bun run src/scripts/manual-transition-http-test.ts"
   },
   "dependencies": {
+    "exceljs": "^4.4.0",
     "firebase-admin": "^14.5.0",
     "nats": "^2.29.3",
+    "pdf-lib": "^1.17.1",
     "pg": "^8.23.1"
   },
   "devDependencies": {

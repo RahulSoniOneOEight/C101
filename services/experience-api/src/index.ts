@@ -20,8 +20,13 @@ import { TrytonClient } from "./tryton/client.js";
 import { listBankStatements, matchBankStatement, StatementNotDraftError, StatementNotFoundError } from "./tryton/bank-matching.js";
 import { BankStatementParseError, importBankStatement } from "./tryton/bank-statement-import.js";
 import { loadCodReconciliation } from "./tryton/reconciliation.js";
+import { loadBankReconciliation } from "./tryton/bank-reconciliation.js";
 import { loadFinancialReports } from "./tryton/financial-reports.js";
 import { loadStockValuation } from "./tryton/stock-valuation.js";
+import {
+  exportFinancialReports,
+  exportStockValuation,
+} from "./tryton/report-exports.js";
 import { TrytonErp } from "./tryton/erp.js";
 import {
   INDIA_COMPANY,
@@ -600,6 +605,20 @@ const json = (body: unknown, status = 200) =>
       "access-control-allow-origin": "*",
       "access-control-allow-headers": "authorization, content-type, idempotency-key, x-device-id, x-correlation-id",
       "access-control-allow-methods": "GET, POST, PATCH, OPTIONS",
+    },
+  });
+
+const attachment = (file: {
+  body: Uint8Array;
+  contentType: string;
+  filename: string;
+}) =>
+  new Response(file.body, {
+    status: 200,
+    headers: {
+      "content-type": file.contentType,
+      "content-disposition": `attachment; filename="${file.filename}"`,
+      "cache-control": "no-store",
     },
   });
 
@@ -6551,6 +6570,28 @@ ${input.body}
     }
   }
 
+  // Bank statement vs GL reconciliation monitor.
+  if (url.pathname === "/v1/admin/finance/reconciliation/bank" && req.method === "GET") {
+    const operator = await requireAnyRole(req, ["finance_operator", "super_admin"]);
+    if ("response" in operator) return operator.response;
+    const companyName = url.searchParams.get("company")?.trim() || "BazarBee India";
+    const asOf = url.searchParams.get("as_of")?.trim() || undefined;
+    try {
+      const bankClient = trytonCompanies.clientFor(companyName);
+      const result = await loadBankReconciliation(bankClient, {
+        companyName,
+        ...(asOf ? { asOf } : {}),
+      });
+      return json({
+        ...result,
+        test_data: config.environment !== "production",
+        correlation_id: cid,
+      });
+    } catch (error) {
+      return problem(502, "bank-reconciliation-failed", (error as Error).message);
+    }
+  }
+
   // Trial Balance and P&L from posted Tryton move lines.
   if (url.pathname === "/v1/admin/finance/reports/financials" && req.method === "GET") {
     const operator = await requireAnyRole(req, ["finance_operator", "super_admin"]);
@@ -6576,6 +6617,26 @@ ${input.body}
     }
   }
 
+  if (url.pathname === "/v1/admin/finance/reports/financials/export" && req.method === "GET") {
+    const operator = await requireAnyRole(req, ["finance_operator", "super_admin"]);
+    if ("response" in operator) return operator.response;
+    const period = (url.searchParams.get("period") ?? currentPeriod()).slice(0, 7);
+    if (!/^\d{4}-\d{2}$/.test(period)) {
+      return problem(400, "invalid-period", "period must be YYYY-MM.");
+    }
+    const companyName = url.searchParams.get("company")?.trim() || "BazarBee India";
+    const format = url.searchParams.get("format") === "pdf" ? "pdf" : "xlsx";
+    try {
+      const reports = await loadFinancialReports(
+        trytonCompanies.clientFor(companyName),
+        { companyName, period },
+      );
+      return attachment(await exportFinancialReports(reports, format));
+    } catch (error) {
+      return problem(502, "financial-report-export-failed", (error as Error).message);
+    }
+  }
+
   // Trading stock valuation, reconciled to the posted inventory GL.
   if (url.pathname === "/v1/admin/finance/reports/stock-valuation" && req.method === "GET") {
     const operator = await requireAnyRole(req, ["finance_operator", "super_admin"]);
@@ -6595,6 +6656,23 @@ ${input.body}
       });
     } catch (error) {
       return problem(502, "stock-valuation-failed", (error as Error).message);
+    }
+  }
+
+  if (url.pathname === "/v1/admin/finance/reports/stock-valuation/export" && req.method === "GET") {
+    const operator = await requireAnyRole(req, ["finance_operator", "super_admin"]);
+    if ("response" in operator) return operator.response;
+    const companyName = url.searchParams.get("company")?.trim() || "BazarBee Trading";
+    const asOf = url.searchParams.get("as_of")?.trim() || undefined;
+    const format = url.searchParams.get("format") === "pdf" ? "pdf" : "xlsx";
+    try {
+      const valuation = await loadStockValuation(
+        trytonCompanies.clientFor(companyName),
+        { companyName, ...(asOf ? { asOf } : {}) },
+      );
+      return attachment(await exportStockValuation(valuation, format));
+    } catch (error) {
+      return problem(502, "stock-valuation-export-failed", (error as Error).message);
     }
   }
 
