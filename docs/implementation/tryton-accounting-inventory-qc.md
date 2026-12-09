@@ -311,6 +311,7 @@ qc.ap         account.invoice RWC-  invoice.line RWC-  payment RWC-  payment.jou
 
 Actual record checks confirmed the same result: Warehouse read/write denied, Auditor
 read allowed and write denied, Finance/AR/AP read and write allowed.
+The repeatable check is `services/backend/scripts/tryton/qc-invoice-payment-roles.py`.
 
 ## 8. Bank, GST/TCS and period close
 
