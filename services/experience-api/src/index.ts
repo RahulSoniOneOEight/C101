@@ -22,6 +22,11 @@ import { BankStatementParseError, importBankStatement } from "./tryton/bank-stat
 import { loadCodReconciliation } from "./tryton/reconciliation.js";
 import { loadFinancialReports } from "./tryton/financial-reports.js";
 import { TrytonErp } from "./tryton/erp.js";
+import {
+  INDIA_COMPANY,
+  TRADING_COMPANY,
+  TrytonCompanies,
+} from "./tryton/company-clients.js";
 import pg from "pg";
 import { TrytonPostingOutbox } from "./tryton/outbox.js";
 import { TrytonPostingService } from "./tryton/posting.js";
@@ -156,10 +161,25 @@ import {
 const config = loadConfig(process.env);
 const payment = new SimulatedPaymentAdapter();
 const medusa = new MedusaStoreClient(config);
-const tryton = new TrytonClient(config);
-const erp = new TrytonErp(tryton, config.trytonUsername);
+// One Tryton login per company. Dedicated service users keep the rule-domain
+// cache scoped to a single company instead of switching with the request.
+const trytonCompanies = new TrytonCompanies(config);
+const tryton = trytonCompanies.india;
+const erp = trytonCompanies.erpFor(INDIA_COMPANY);
+const tradingErp = trytonCompanies.erpFor(TRADING_COMPANY);
 // Pre-resolve Tryton company/UoM/locations so concurrent reserves don't race setup.
 erp.warmup().catch((e) => console.warn("[experience-api] Tryton warmup skipped:", (e as Error).message));
+if (trytonCompanies.isolated) {
+  tradingErp
+    .warmup()
+    .catch((e) =>
+      console.warn("[experience-api] Trading Tryton warmup skipped:", (e as Error).message),
+    );
+} else {
+  console.warn(
+    "[experience-api] TRYTON_INDIA_USERNAME/PASSWORD and TRYTON_TRADING_USERNAME/PASSWORD are not both set; company cache isolation is incomplete.",
+  );
+}
 const trytonPostingEnabled = process.env.TRYTON_POSTING_ENABLED === "1";
 const trytonPostingPool = trytonPostingEnabled
   ? new pg.Pool({ connectionString: config.experienceDatabaseUrl, max: 3 })
@@ -6456,12 +6476,7 @@ ${input.body}
     if (content.length > 2_000_000) {
       return problem(413, "statement-too-large", "Statement files are limited to 2 MB.");
     }
-    const importClient = new TrytonClient(config);
-    try {
-      await importClient.clearRuleCache();
-    } catch {
-      // Older images without the helper fall back to the current context.
-    }
+    const importClient = trytonCompanies.clientForId(companyId);
     importClient.setContext({ company: companyId, companies: [companyId] });
     try {
       const statement = await importBankStatement(importClient, {
@@ -6507,12 +6522,7 @@ ${input.body}
         codStore.listOrderDues({ period, sellerId, limit: 5000 }),
         codStore.listReceipts({ period, sellerId, limit: 5000 }),
       ]);
-      const reconciliationClient = new TrytonClient(config);
-      try {
-        await reconciliationClient.clearRuleCache();
-      } catch {
-        // Older images without the helper fall back to the current context.
-      }
+      const reconciliationClient = trytonCompanies.clientFor(companyName);
       const result = await loadCodReconciliation(reconciliationClient, {
         companyName,
         period,
@@ -6544,12 +6554,7 @@ ${input.body}
       return problem(400, "invalid-period", "period must be YYYY-MM.");
     }
     const companyName = url.searchParams.get("company")?.trim() || "BazarBee India";
-    const reportClient = new TrytonClient(config);
-    try {
-      await reportClient.clearRuleCache();
-    } catch {
-      // Older images without the helper fall back to the current context.
-    }
+    const reportClient = trytonCompanies.clientFor(companyName);
     try {
       const reports = await loadFinancialReports(reportClient, {
         companyName,
@@ -6584,12 +6589,7 @@ ${input.body}
       200,
       Math.max(1, Number.parseInt(url.searchParams.get("limit") ?? "50", 10) || 50),
     );
-    const listClient = new TrytonClient(config);
-    try {
-      await listClient.clearRuleCache();
-    } catch {
-      // Older images without the helper fall back to the current context.
-    }
+    const listClient = trytonCompanies.clientForId(companyId);
     listClient.setContext({ company: companyId, companies: [companyId] });
     try {
       return json({
@@ -6639,14 +6639,9 @@ ${input.body}
     } catch (error) {
       return problem(400, "invalid-match-options", (error as Error).message);
     }
-    const matchClient = new TrytonClient(config);
     const companyId = Number(body.company_id ?? 0);
+    const matchClient = trytonCompanies.clientForId(companyId);
     if (Number.isSafeInteger(companyId) && companyId > 0) {
-      try {
-        await matchClient.clearRuleCache();
-      } catch {
-        // Older images without the cache helper fall back to the current context.
-      }
       matchClient.setContext({ company: companyId, companies: [companyId] });
     }
     try {
@@ -6686,7 +6681,7 @@ ${input.body}
       );
       try {
         return json({
-          purchases: await erp.listPurchases(limit),
+          purchases: await tradingErp.listPurchases(limit),
           test_data: config.environment !== "production",
           correlation_id: cid,
         });
@@ -6712,7 +6707,7 @@ ${input.body}
             ? body.unit_price.trim()
             : "";
       try {
-        const purchase = await erp.createPurchase({
+        const purchase = await tradingErp.createPurchase({
           supplierCode,
           sku,
           quantity,
@@ -6746,7 +6741,7 @@ ${input.body}
     const operator = await requireAnyRole(req, ["erp_operator", "super_admin"]);
     if ("response" in operator) return operator.response;
     try {
-      const purchase = await erp.receivePurchase(Number(procurementReceive[1]));
+      const purchase = await tradingErp.receivePurchase(Number(procurementReceive[1]));
       return json({
         purchase,
         test_data: config.environment !== "production",
@@ -6764,7 +6759,7 @@ ${input.body}
     const operator = await requireAnyRole(req, ["finance_operator", "super_admin"]);
     if ("response" in operator) return operator.response;
     try {
-      const purchase = await erp.postPurchaseBill(Number(procurementBill[1]));
+      const purchase = await tradingErp.postPurchaseBill(Number(procurementBill[1]));
       return json({
         purchase,
         test_data: config.environment !== "production",
@@ -10826,11 +10821,12 @@ ${input.body}
     if (!operationKey || !sku) {
       return problem(422, "invalid-stock-flow", "operation_key and sku are required.");
     }
+    const flowErp = trytonCompanies.erpFor(body.company_name);
     try {
       if (action === "ship") {
         return json({
           flow: "ship",
-          result: await erp.shipStock({
+          result: await flowErp.shipStock({
             operationKey,
             sku,
             quantity: Number(body.quantity),
@@ -10848,7 +10844,7 @@ ${input.body}
       if (action === "return") {
         return json({
           flow: "return",
-          result: await erp.returnStock({
+          result: await flowErp.returnStock({
             operationKey,
             sku,
             quantity: Number(body.quantity),
@@ -10862,7 +10858,7 @@ ${input.body}
       if (action === "count") {
         return json({
           flow: "count",
-          result: await erp.stockCount({
+          result: await flowErp.stockCount({
             operationKey,
             sku,
             countedQuantity: Number(body.counted_quantity),

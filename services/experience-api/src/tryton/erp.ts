@@ -99,10 +99,16 @@ export class TrytonErp {
   private moveByRef = new Map<string, number>();
   private storageLocations?: Array<{ id: number; name: string }>;
   private sellerLocations = new Map<string, number>();
+  private companyIdCache?: number;
 
   constructor(
     private readonly client: TrytonClient,
     private readonly username = "admin",
+    /**
+     * Fixes every operation to one company. Dedicated service users are
+     * provisioned with a single-company scope, so the rule cache cannot flip.
+     */
+    private readonly defaultCompanyName?: string,
   ) {}
 
   private async uomId(): Promise<number> {
@@ -133,6 +139,13 @@ export class TrytonErp {
   }
 
   private async companyId(): Promise<number> {
+    if (this.companyIdCache) return this.companyIdCache;
+    if (this.defaultCompanyName) {
+      const companyId = await this.companyByName(this.defaultCompanyName);
+      await this.setCompanyContext(companyId);
+      this.companyIdCache = companyId;
+      return companyId;
+    }
     let companyId: number;
     const existing = await this.client.search("company.company", [], 1);
     if (existing.length) {
@@ -158,15 +171,22 @@ export class TrytonErp {
     }
 
     // Bind the admin user to the company so record rules (e.g. "User in companies") pass.
-    const users = await this.client.search("res.user", [["login", "=", this.username]], 1);
-    if (users.length) {
-      // many2many write uses [["add", [ids]]] command format.
-      await this.client.write("res.user", users, {
-        companies: [["add", [companyId]]],
-      });
+    // Dedicated service users are provisioned with their company scope and cannot
+    // write res.user, so this is best-effort.
+    try {
+      const users = await this.client.search("res.user", [["login", "=", this.username]], 1);
+      if (users.length) {
+        // many2many write uses [["add", [ids]]] command format.
+        await this.client.write("res.user", users, {
+          companies: [["add", [companyId]]],
+        });
+      }
+    } catch {
+      // Service users keep the scope set by provision-service-users.py.
     }
     // Record rules evaluate against the context company; set it globally.
-    this.client.setContext({ company: companyId });
+    await this.setCompanyContext(companyId);
+    this.companyIdCache = companyId;
     return companyId;
   }
 
@@ -567,9 +587,11 @@ export class TrytonErp {
   }
 
   private async stockCompany(companyName?: string): Promise<number> {
-    const company = companyName
-      ? await this.companyByName(companyName)
-      : await this.companyId();
+    const company = this.defaultCompanyName
+      ? await this.companyByName(this.defaultCompanyName)
+      : companyName
+        ? await this.companyByName(companyName)
+        : await this.companyId();
     await this.setCompanyContext(company);
     return company;
   }
@@ -824,15 +846,19 @@ export class TrytonErp {
 
   private async procurementCompanyId(): Promise<number> {
     return this.companyByName(
-      process.env.TRYTON_PROCUREMENT_COMPANY ?? "BazarBee Trading",
+      this.defaultCompanyName ??
+        process.env.TRYTON_PROCUREMENT_COMPANY ??
+        "BazarBee Trading",
     );
   }
 
   private async setCompanyContext(company: number): Promise<void> {
-    try {
-      await this.client.clearRuleCache();
-    } catch {
-      // Older images without the helper still work for a single company.
+    if (!this.defaultCompanyName) {
+      try {
+        await this.client.clearRuleCache();
+      } catch {
+        // Older images without the helper still work for a single company.
+      }
     }
     this.client.setContext({ company, companies: [company] });
   }

@@ -52,6 +52,43 @@ docker exec bazarbee-production-tryton-1 \
 Assign users to the groups and review global access records; group provisioning alone
 does not override Tryton's default model access.
 
+## Company service users (multi-company isolation)
+
+Tryton caches the evaluated company rule per model and group set. Use one service user
+per company instead of switching companies on one login:
+
+```sh
+docker cp services/backend/scripts/tryton/provision-service-users.py \
+  bazarbee-production-tryton-1:/tmp/provision-service-users.py
+docker exec \
+  -e TRYTON_INDIA_SERVICE_PASSWORD="$TRYTON_INDIA_SERVICE_PASSWORD" \
+  -e TRYTON_TRADING_SERVICE_PASSWORD="$TRYTON_TRADING_SERVICE_PASSWORD" \
+  bazarbee-production-tryton-1 \
+  trytond-console -c /etc/tryton/trytond.conf -d buildkart_tryton \
+  -f /tmp/provision-service-users.py
+```
+
+The script creates `bazarbee.india` and `bazarbee.trading` with a single company,
+finance/warehouse/purchase/statement access, and a distinct cache-marker group. Then set:
+
+```sh
+TRYTON_USERNAME=bazarbee.india
+TRYTON_PASSWORD=...
+TRYTON_INDIA_USERNAME=bazarbee.india
+TRYTON_INDIA_PASSWORD=...
+TRYTON_TRADING_USERNAME=bazarbee.trading
+TRYTON_TRADING_PASSWORD=...
+TRYTON_INDIA_COMPANY_ID=1
+TRYTON_TRADING_COMPANY_ID=2
+```
+
+When the Trading credentials are absent the service falls back to one shared login and
+logs that multi-company isolation is off. Do not use the shared admin login for
+production traffic across both companies.
+
+Run the provisioner before starting Tryton. If you change an existing service user's
+groups while Tryton is running, restart Tryton so the new group set is picked up.
+
 ## Input
 
 Download **Journal JSON** from Admin → Finance → Settlements for the period. The file uses

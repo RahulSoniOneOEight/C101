@@ -13,8 +13,16 @@ export class TrytonClient {
   private token = "";
   private authHeader = "";
   private context: Record<string, unknown> = {};
+  private readonly username: string;
+  private readonly password: string;
 
-  constructor(private readonly config: Config) {}
+  constructor(
+    private readonly config: Config,
+    credentials?: { username: string; password: string },
+  ) {
+    this.username = credentials?.username ?? config.trytonUsername;
+    this.password = credentials?.password ?? config.trytonPassword;
+  }
 
   setContext(context: Record<string, unknown>): void {
     this.context = context;
@@ -42,13 +50,13 @@ export class TrytonClient {
 
   async login(): Promise<void> {
     const result = (await this.rpc("common.db.login", [
-      this.config.trytonUsername,
-      { password: this.config.trytonPassword },
+      this.username,
+      { password: this.password },
     ])) as [number, string];
     this.userid = result[0];
     this.token = result[1];
     const encoded = Buffer.from(
-      `${this.config.trytonUsername}:${this.userid}:${this.token}`,
+      `${this.username}:${this.userid}:${this.token}`,
     ).toString("base64");
     this.authHeader = `Session ${encoded}`;
   }

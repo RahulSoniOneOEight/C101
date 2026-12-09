@@ -5,18 +5,21 @@ import type { Config } from "../config.js";
 if (process.env.TRYTON_QC !== "1") throw new Error("Set TRYTON_QC=1 for an isolated database");
 if (!process.env.TRYTON_BASE_URL) throw new Error("TRYTON_BASE_URL is required");
 
+const username =
+  process.env.TRYTON_TRADING_USERNAME ?? process.env.TRYTON_USERNAME ?? "admin";
+const password =
+  process.env.TRYTON_TRADING_PASSWORD ?? process.env.TRYTON_PASSWORD ?? "";
 const config = {
   trytonBaseUrl: process.env.TRYTON_BASE_URL,
   trytonDatabase: process.env.TRYTON_DATABASE ?? "tryton_qc",
-  trytonUsername: process.env.TRYTON_USERNAME ?? "admin",
-  trytonPassword: process.env.TRYTON_PASSWORD ?? "",
+  trytonUsername: username,
+  trytonPassword: password,
 } as Config;
 
 const run = async () => {
-  const client = new TrytonClient(config);
+  const client = new TrytonClient(config, { username, password });
   await client.login();
   const companyId = Number(process.env.TRYTON_COMPANY_ID ?? 2);
-  await client.clearRuleCache();
   client.setContext({ company: companyId, companies: [companyId] });
   const statements = await listBankStatements(client, {
     companyId,

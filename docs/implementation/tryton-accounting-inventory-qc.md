@@ -414,11 +414,10 @@ Payable line reconciliation id: 3
 The matcher never creates journal entries itself; Tryton's native statement posting
 creates the payment move and reconciles it to the invoice.
 
-**Multi-company caveat:** Tryton caches the `account.statement` company-rule domain
-for the first company used by the process, so Trading reads can be refused after India
-traffic. The custom `bazarbee.rule_cache.clear` RPC clears that cache; the match route
-accepts `company_id` and calls it before reading. The QC script does the same. A
-production worker must always pass the company and clear on switch.
+**Multi-company isolation:** bank reads use the dedicated per-company Tryton user
+(`trytonCompanies.clientForId(companyId)`), so the `account.statement` rule domain is
+cached under a single-company group set. The per-request cache clear is no longer
+needed; see §8.8.
 
 ## 8.2 Admin procurement
 
@@ -521,10 +520,9 @@ status matched; unexplained difference 0.00
 `domain, offset, limit, order, false, context`. This was required for the monitor and
 affects all company-scoped reads.
 
-**Multi-company caveat:** Tryton's rule-domain cache is per process. Switching between
-BazaarBee India and Trading inside one worker is still not reliable even with the
-`bazarbee.rule_cache.clear` helper; run one company context per worker (or dedicated
-service users with distinct groups) in production.
+**Multi-company isolation:** the monitor uses `trytonCompanies.clientFor(companyName)`.
+Each company has its own service user and group set, so the rule cache cannot serve
+India's domain to a Trading read. See §8.8.
 
 The screen is `services/backend/apps/admin/src/routes/reconciliation/page.tsx`; render
 QC is `docs/implementation/qc/reconciliation.png`. A real authenticated browser session
@@ -600,6 +598,58 @@ is `docs/implementation/qc/financial-reports.png`.
 `1120` as damaged inventory. The report follows the live account name; the chart document
 needs an alignment decision. XLSX/PDF exports and a broader bank-vs-GL monitor remain.
 
+## 8.8 Company isolation and rebuilt image
+
+The Tryton image was rebuilt from `services/tryton` as `bazarbee-tryton:qc-plan2` and
+the running QC container was recreated on it. `cache.py` inside the image has the same
+SHA-256 as the source (`31410cf3…`), so the final image now contains the rule-cache reset
+instead of only the running container being patched.
+
+Two single-company service users are provisioned by
+`services/backend/scripts/tryton/provision-service-users.py`:
+
+- `bazarbee.india` — BazarBee India; Finance Manager, Warehouse, Purchase, Statement,
+  plus a unique marker group.
+- `bazarbee.trading` — BazarBee Trading; the same access plus its own marker group.
+
+Tryton caches the evaluated `company in companies` rule by model **and group set**. The
+marker groups make the two users' cache keys distinct, and each user is scoped to one
+company, so a cached domain can never serve the other company. `TrytonCompanies` gives
+each company its own client and ERP. Reports, stock flows, procurement, bank statements
+and the COD monitor route through the company-specific client.
+
+Isolation QC, both clients in one Node process, three interleaved rounds:
+
+```
+india     account moves 3   stock moves 8   companies [1]
+trading   account moves 42  stock moves 38  companies [2]
+interleaved rounds: stable; violations 0
+conflicting-context probe: india visible 3 / leaked 0
+                           trading visible 42 / leaked 0
+```
+
+Cross-company QC under those users:
+
+```
+API factory check (TrytonCompanies from loadConfig):
+  India   on hand 8   visible [1]   TB/BS/CashFlow pass
+  Trading on hand 27  visible [2]   TB/BS/CashFlow pass
+
+India stock flow (-ISO): moves 46–49; on hand 18 -> 16 -> 17 -> 8
+Trading COGS (-ISO): move 50; on hand 26 -> 24
+  account move BBT-000038: 1100 inventory credit 30.00 / 1160 COGS debit 30.00
+  retry reused move 50; no duplicate GL entry
+COD reconciliation: dues 158.16 = 158.16, receipts 158.16 = 158.16, difference 0
+Reports: India TB 316.32 balanced; Trading TB 5,115.00 balanced
+Trading procurement: PO 10 received (move 53), bill BBT-BILL-000004 posted for 37.50
+Trading bank statements: 4 statements read, all company 2
+```
+
+**Deployment note:** staging and production still need the two users, their passwords in
+the service environment and a rollout of the rebuilt image. Production image `2ada747`
+was not touched. The single-login fallback remains for local development and logs that
+isolation is off.
+
 ## 9. Outbox QC
 
 The outbox was exercised against a real PostgreSQL database and the isolated Tryton:
@@ -617,9 +667,9 @@ The second run did not create a second Tryton move.
 
 ```
 bun test src/tryton
-38 pass
+40 pass
 0 fail
-121 expect() calls
+134 expect() calls
 
 bun run typecheck
 (no output; exit 0)
@@ -661,9 +711,9 @@ built successfully
    verified (TB balanced at 316.32; P&L net 119.70; assets 158.16 = liabilities 38.46 +
    equity 119.70; cash flow reconciled). XLSX/PDF exports and a broader bank-vs-GL
    monitor remain.
-9. **Multi-company worker isolation.** The rule-domain cache still requires one company
-   context per Tryton worker; dedicated service users/processes are needed before
-   running India and Trading traffic in one worker.
+9. **Company isolation rollout.** Code, service users and QC are complete in the isolated
+   database. Staging/production still need the users, credentials and rebuilt image;
+   authenticated browser QC and production authorization remain.
 10. **Stock flow scope.** Seller-owned ship/return/count and Trading shipment COGS are
     verified. Return-to-supplier, stock-valuation report, and admin stock-count approval
     UI remain.

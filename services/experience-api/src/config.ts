@@ -53,6 +53,18 @@ export interface Config {
   trytonDatabase: string;
   trytonUsername: string;
   trytonPassword: string;
+  /**
+   * Dedicated Tryton service users, one company per user. When set, the India
+   * and Trading clients never share a user, so Tryton's rule-domain cache is
+   * keyed to a single company for each user's group set.
+   */
+  trytonIndiaUsername?: string;
+  trytonIndiaPassword?: string;
+  trytonTradingUsername?: string;
+  trytonTradingPassword?: string;
+  /** Company ids used to route company-scoped reads that only carry an id. */
+  trytonIndiaCompanyId: number;
+  trytonTradingCompanyId: number;
   experienceDatabaseUrl: string;
   /**
    * Commerce database (`buildkart`) that holds Medusa's admin users. Only needed for passwordless
@@ -403,6 +415,12 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     trytonDatabase: env.TRYTON_DATABASE ?? "buildkart_tryton",
     trytonUsername: env.TRYTON_USERNAME ?? "admin",
     trytonPassword: env.TRYTON_PASSWORD ?? "buildkart-staging-admin",
+    trytonIndiaUsername: env.TRYTON_INDIA_USERNAME?.trim() || undefined,
+    trytonIndiaPassword: env.TRYTON_INDIA_PASSWORD || undefined,
+    trytonTradingUsername: env.TRYTON_TRADING_USERNAME?.trim() || undefined,
+    trytonTradingPassword: env.TRYTON_TRADING_PASSWORD || undefined,
+    trytonIndiaCompanyId: Number(env.TRYTON_INDIA_COMPANY_ID ?? 1),
+    trytonTradingCompanyId: Number(env.TRYTON_TRADING_COMPANY_ID ?? 2),
     experienceDatabaseUrl:
       env.EXPERIENCE_DATABASE_URL ??
       "postgres://buildkart:buildkart@localhost:5433/buildkart_experience",

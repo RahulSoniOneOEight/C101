@@ -120,8 +120,12 @@ The foundation and posting slice are implemented but **not deployed to productio
   inventory credit ₹30, COGS debit ₹30) and is idempotent on the operation key.
 - Admin procurement creates and receives Tryton purchase orders and posts supplier
   bills; the same reference/move state is idempotent.
-- A custom `bazarbee.rule_cache.clear` RPC resets Tryton's per-process company-rule
-  cache when the integration switches between BazaarBee India and Trading.
+- One Tryton service user per company (`bazarbee.india`, `bazarbee.trading`) with
+  distinct marker groups fixes the rule-cache flapping. `TrytonCompanies` routes
+  reports, stock, procurement and bank reads to the company client. Interleaved QC:
+  India 3 account/8 stock moves, Trading 42/38, zero cross-company rows and zero
+  context leaks. The image was rebuilt with the latest `cache.py`
+  (`bazarbee-tryton:qc-plan2`); the reset RPC remains as a fallback.
 - Finance/AR/AP/Warehouse/Auditor groups and model access are provisioned. With
   `_check_access=True`, warehouse is denied account moves, invoices and payments;
   auditor is read-only; AR/AP have read/write/create without delete; Finance has full
