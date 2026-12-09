@@ -105,9 +105,9 @@ stock_move_bazarbee_reference_uniq
 
 A duplicate create with the same reference is rejected by PostgreSQL.
 
-### 4.1 COD dues â†’ receipt cycle
+### 4.1 COD dues → receipt cycle
 
-A statement with â‚¹158.16 dues and two receipts (â‚¹58.16 + â‚¹100.00) was passed through
+A statement with ₹158.16 dues and two receipts (₹58.16 + ₹100.00) was passed through
 `enqueueCodSettlements` into the outbox and processed against Tryton:
 
 ```
@@ -169,22 +169,35 @@ No valuation entries were created for seller-owned stock, as required.
 `account_stock_continental` posted stock accounting for the Trading company:
 
 ```
-Incoming 10 units @ â‚¹10:
+Incoming 10 units @ ₹10:
   1100 Inventory - Finished Goods   debit 100.00
   1150 Stock Input                  credit 100.00
 
-Outgoing 3 units @ â‚¹10:
+Outgoing 3 units @ ₹10:
   1100 Inventory - Finished Goods   credit 30.00
   1160 Stock Output / COGS          debit 30.00
 ```
 
 The product cost method is `average` and the standard account-stock posting works.
 
-**Weighted-average blocker:** a second inbound layer of 10 units @ â‚¹20 left the product
-cost price at â‚¹20, not the expected weighted average of â‚¹15.00. The standard Tryton
+**Weighted-average blocker:** a second inbound layer of 10 units @ ₹20 left the product
+cost price at ₹20, not the expected weighted average of ₹15.00. The standard Tryton
 8.0.11 continental module therefore posted the outgoing move at the last cost, not a
 recalculated weighted average. This needs either a custom average-cost module or a
 change to FIFO (`product_cost_fifo`) with finance approval. It is not claimed as working.
+
+**FIFO retest (also failed):** the native `product_cost_fifo` module was activated, and a
+fresh product (`QC-FIFO-2`) received 10 @ ₹10 then 10 @ ₹20. An outgoing move of 15 units
+posted at ₹20/unit:
+
+```
+COGS 1160 debit 300.00
+Inventory 1100 credit 300.00
+```
+
+Expected FIFO COGS was ₹200.00 (10 @ ₹10 + 5 @ ₹20). The outgoing move's
+`fifo_quantity` stayed `0` and `cost_price` stayed `20`. The module is therefore not
+applying its FIFO cost on this move path; costing remains blocked.
 
 ## 6. Procurement QC
 
