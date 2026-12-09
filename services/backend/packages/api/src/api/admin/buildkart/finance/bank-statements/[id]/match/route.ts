@@ -23,6 +23,7 @@ export async function POST(
   const body = (req.body ?? {}) as {
     lookback_days?: unknown;
     future_days?: unknown;
+    company_id?: unknown;
   };
   const result = await experienceAdminFetch(
     `/v1/admin/finance/bank-statements/${encodeURIComponent(req.params.id)}/match`,
@@ -34,6 +35,7 @@ export async function POST(
           ? { lookback_days: body.lookback_days }
           : {}),
         ...(typeof body.future_days === "number" ? { future_days: body.future_days } : {}),
+        ...(typeof body.company_id === "number" ? { company_id: body.company_id } : {}),
       },
     },
   );

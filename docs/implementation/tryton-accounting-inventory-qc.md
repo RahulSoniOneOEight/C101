@@ -28,6 +28,10 @@ network, separate from production
 | Reporting | GST/TCS totals from posted tax accounts | `services/backend/scripts/tryton/report-gst-tcs.py` |
 | Bank matching | Exact statement-to-invoice matching with ambiguity guard | `services/experience-api/src/tryton/bank-matching.ts` |
 | Admin API | Match proxy for draft bank statements | `services/backend/packages/api/src/api/admin/buildkart/finance/bank-statements/[id]/match/route.ts` |
+| Procurement | Create/list/receive Tryton purchase orders and post bills | `services/experience-api/src/tryton/erp.ts` |
+| Procurement API | Purchase-order proxies | `services/backend/packages/api/src/api/admin/buildkart/procurement/` |
+| Procurement UI | Admin procurement screen | `services/backend/apps/admin/src/routes/procurement/page.tsx` |
+| Tryton module | Rule-cache reset for multi-company switching | `services/tryton/modules/bazarbee/cache.py` |
 | Provisioning | Chart uses the configured INR currency instead of hard-coded currency id | `services/backend/scripts/tryton/provision-chart.py` |
 | Tests | Posting and posting-map unit tests | `services/experience-api/src/tryton/posting.test.ts`, `posting-maps.test.ts` |
 | QC script | Posts a journal and stock adjustment twice against an isolated database | `services/experience-api/src/scripts/tryton-accounting-qc.ts` |
@@ -256,7 +260,7 @@ BazarBee Warehouse
 BazarBee Auditor
 ```
 
-Created 59 model-access records across accounting, purchasing and stock models, and
+Created 60 model-access records across accounting, purchasing and stock models, and
 assigned test users `qc.finance`, `qc.ar`, `qc.ap`, `qc.warehouse` and `qc.auditor`.
 
 Read checks passed for the intended model:
@@ -352,12 +356,30 @@ Payable line reconciliation id: 3
 The matcher never creates journal entries itself; Tryton's native statement posting
 creates the payment move and reconciles it to the invoice.
 
-**Multi-company caveat:** the isolated app initially refused the Trading statement
-because Tryton had cached the `account.statement` company-rule domain for the India
-company. Restarting the app cleared it and the match succeeded. A production
-integration must use a dedicated company context/process or a static service-user
-rule; do not switch companies inside one long-lived Tryton worker without clearing
-the rule cache.
+**Multi-company caveat:** Tryton caches the `account.statement` company-rule domain
+for the first company used by the process, so Trading reads can be refused after India
+traffic. The custom `bazarbee.rule_cache.clear` RPC clears that cache; the match route
+accepts `company_id` and calls it before reading. The QC script does the same. A
+production worker must always pass the company and clear on switch.
+
+## 8.2 Admin procurement
+
+The admin now lists and creates Tryton purchase orders, completes receipts, and posts
+the resulting supplier bill. The ERP service sets the Trading company, clears the rule
+cache, and uses the purchase reference as the create idempotency key.
+
+QC cycle:
+
+```
+Purchase 7 / number 6: processing, 3 × QC-TRADING-AVG @ 12.50 = 37.50
+Receipt: stock move 37 done, shipment_state received
+Bill: BBT-BILL-000003 posted, invoice_state awaiting payment
+Rerun with the same reference: same purchase 7, same move 37, same bill
+```
+
+The UI is `services/backend/apps/admin/src/routes/procurement/page.tsx`; it exposes
+Create purchase order, Receive, and Post bill. Browser-level visual QC still needs an
+authenticated admin session; the production build and TypeScript checks pass.
 
 ## 9. Outbox QC
 
@@ -376,9 +398,9 @@ The second run did not create a second Tryton move.
 
 ```
 bun test src/tryton
-13 pass
+25 pass
 0 fail
-28 expect() calls
+63 expect() calls
 
 bun run typecheck
 (no output; exit 0)
@@ -402,8 +424,9 @@ built successfully
    company/party/account/currency/amount matches, and a posted statement settled the
    bill to `paid`. Bank-statement import, statement-level bank reconciliation and an
    admin review screen remain.
-4. **Admin inventory/procurement integration.** Procurement was exercised inside Tryton;
-   the admin does not yet create POs or receipts.
+4. **Admin procurement.** The admin creates and receives Tryton purchase orders and
+   posts supplier bills; create/receive/bill are idempotent by reference/move state.
+   Browser-level visual QC and payment allocation remain.
 5. **Roles and segregation of duties.** Verified for `account.move`: warehouse denied
    read/write, auditor read-only, finance full. The provisioning script now creates the
    default-deny baseline. Broader per-model coverage (invoices, payments) should be

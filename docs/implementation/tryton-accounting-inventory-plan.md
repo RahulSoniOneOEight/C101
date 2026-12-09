@@ -105,6 +105,10 @@ The foundation and posting slice are implemented but **not deployed to productio
 - Bank-statement line reconciliation, automatic statement-to-invoice matching, a
   GST/TCS report from posted tax lines, and a closed period that rejects new postings
   are verified in isolation.
+- Admin procurement creates and receives Tryton purchase orders and posts supplier
+  bills; the same reference/move state is idempotent.
+- A custom `bazarbee.rule_cache.clear` RPC resets Tryton's per-process company-rule
+  cache when the integration switches between BazaarBee India and Trading.
 - Finance/AR/AP/Warehouse/Auditor groups and model access are provisioned. With
   `_check_access=True`, warehouse is denied account moves and auditor writes are denied;
   `provision-roles.py` maintains the default-deny baseline.

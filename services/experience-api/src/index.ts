@@ -1589,6 +1589,12 @@ function privilegedRoles(pathname: string): readonly PilotRole[] | null {
   ) {
     return ["marketplace_operator", "support_operator", "super_admin"];
   }
+  if (/^\/v1\/admin\/procurement\/purchases\/\d+\/bill$/.test(pathname)) {
+    return ["finance_operator", "super_admin"];
+  }
+  if (/^\/v1\/admin\/procurement(?:\/|$)/.test(pathname)) {
+    return ["marketplace_operator", "erp_operator", "super_admin"];
+  }
   if (/^\/v1\/admin\/finance(?:\/|$)/.test(pathname)) {
     return ["finance_operator", "super_admin"];
   }
@@ -6451,6 +6457,15 @@ ${input.body}
       return problem(400, "invalid-match-options", (error as Error).message);
     }
     const matchClient = new TrytonClient(config);
+    const companyId = Number(body.company_id ?? 0);
+    if (Number.isSafeInteger(companyId) && companyId > 0) {
+      try {
+        await matchClient.clearRuleCache();
+      } catch {
+        // Older images without the cache helper fall back to the current context.
+      }
+      matchClient.setContext({ company: companyId, companies: [companyId] });
+    }
     try {
       const result = await matchBankStatement(matchClient, statementId, {
         ...(lookbackDays === undefined ? {} : { lookbackDays }),
@@ -6469,6 +6484,111 @@ ${input.body}
         return problem(409, "bank-statement-not-draft", error.message);
       }
       return problem(502, "bank-statement-match-failed", (error as Error).message);
+    }
+  }
+
+  // Admin procurement: purchase orders are created in Tryton, received through the
+  // native stock moves, and the resulting supplier bill is posted by finance.
+  if (url.pathname === "/v1/admin/procurement/purchases") {
+    const operator = await requireAnyRole(req, [
+      "marketplace_operator",
+      "erp_operator",
+      "super_admin",
+    ]);
+    if ("response" in operator) return operator.response;
+    if (req.method === "GET") {
+      const limit = Math.min(
+        200,
+        Math.max(1, Number.parseInt(url.searchParams.get("limit") ?? "100", 10) || 100),
+      );
+      try {
+        return json({
+          purchases: await erp.listPurchases(limit),
+          test_data: config.environment !== "production",
+          correlation_id: cid,
+        });
+      } catch (error) {
+        return problem(502, "procurement-list-failed", (error as Error).message);
+      }
+    }
+    if (req.method === "POST") {
+      let body: Record<string, unknown> = {};
+      try {
+        body = (await req.json()) as Record<string, unknown>;
+      } catch {
+        return problem(400, "invalid-request-body", "Expected a JSON body.");
+      }
+      const supplierCode =
+        typeof body.supplier_code === "string" ? body.supplier_code.trim() : "";
+      const sku = typeof body.sku === "string" ? body.sku.trim() : "";
+      const quantity = Number(body.quantity);
+      const unitPrice =
+        typeof body.unit_price === "number"
+          ? String(body.unit_price)
+          : typeof body.unit_price === "string"
+            ? body.unit_price.trim()
+            : "";
+      try {
+        const purchase = await erp.createPurchase({
+          supplierCode,
+          sku,
+          quantity,
+          unitPrice,
+          ...(typeof body.date === "string" && body.date.trim()
+            ? { date: body.date.trim() }
+            : {}),
+          ...(typeof body.reference === "string" && body.reference.trim()
+            ? { reference: body.reference.trim() }
+            : {}),
+        });
+        return json(
+          {
+            purchase,
+            test_data: config.environment !== "production",
+            correlation_id: cid,
+          },
+          201,
+        );
+      } catch (error) {
+        return problem(422, "procurement-create-failed", (error as Error).message);
+      }
+    }
+    return problem(405, "method-not-allowed", "Use GET or POST.");
+  }
+
+  const procurementReceive = /^\/v1\/admin\/procurement\/purchases\/(\d+)\/receive$/.exec(
+    url.pathname,
+  );
+  if (procurementReceive && req.method === "POST") {
+    const operator = await requireAnyRole(req, ["erp_operator", "super_admin"]);
+    if ("response" in operator) return operator.response;
+    try {
+      const purchase = await erp.receivePurchase(Number(procurementReceive[1]));
+      return json({
+        purchase,
+        test_data: config.environment !== "production",
+        correlation_id: cid,
+      });
+    } catch (error) {
+      return problem(502, "procurement-receive-failed", (error as Error).message);
+    }
+  }
+
+  const procurementBill = /^\/v1\/admin\/procurement\/purchases\/(\d+)\/bill$/.exec(
+    url.pathname,
+  );
+  if (procurementBill && req.method === "POST") {
+    const operator = await requireAnyRole(req, ["finance_operator", "super_admin"]);
+    if ("response" in operator) return operator.response;
+    try {
+      const purchase = await erp.postPurchaseBill(Number(procurementBill[1]));
+      return json({
+        purchase,
+        test_data: config.environment !== "production",
+        correlation_id: cid,
+      });
+    } catch (error) {
+      return problem(502, "procurement-bill-failed", (error as Error).message);
     }
   }
 

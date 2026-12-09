@@ -18,6 +18,7 @@ ROLES = {
         'account.tax': 'crwd',
         'party.party': 'crwd',
         'company.company': 'r',
+        'bazarbee.rule_cache': 'crwd',
     },
     'BazarBee AR': {
         'account.invoice': 'crw',
@@ -101,7 +102,7 @@ print('ACCESS_COUNT', len(Access.search([('group.name', 'like', 'BazarBee %')]))
 # Tryton treats a model with no access record as unrestricted (`access is None`).
 # Add an all-false global record for finance models so users without an explicit
 # BazarBee grant are denied. Group grants still combine additively.
-DENY_BASELINE_MODELS = ['account.move', 'account.move.line']
+DENY_BASELINE_MODELS = ['account.move', 'account.move.line', 'bazarbee.rule_cache']
 baseline_changes = []
 for model in DENY_BASELINE_MODELS:
     with Transaction().set_context(active_test=False):

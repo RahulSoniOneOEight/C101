@@ -16,6 +16,84 @@ export interface ErpReference {
   observed_at: string;
 }
 
+export interface PurchaseLineSummary {
+  id: number;
+  productId: number | null;
+  sku: string;
+  productName: string;
+  quantity: string;
+  unit: string;
+  unitPrice: string;
+  amount: string;
+}
+
+export interface PurchaseInvoiceSummary {
+  id: number;
+  number: string | null;
+  state: string;
+  invoiceDate: string;
+  amountToPay: string;
+  totalAmount: string;
+}
+
+export interface PurchaseSummary {
+  id: number;
+  number: string | null;
+  reference: string | null;
+  partyId: number | null;
+  partyName: string;
+  state: string;
+  shipmentState: string;
+  invoiceState: string;
+  purchaseDate: string;
+  totalAmount: string;
+  currencyId: number | null;
+  lines: PurchaseLineSummary[];
+  moves: Array<{ id: number; state: string; quantity: string }>;
+  invoices: PurchaseInvoiceSummary[];
+}
+
+export interface CreatePurchaseInput {
+  supplierCode: string;
+  sku: string;
+  quantity: number;
+  unitPrice: string;
+  date?: string;
+  reference?: string | null;
+}
+
+function idOf(value: unknown): number | null {
+  if (typeof value === "number" && Number.isSafeInteger(value) && value > 0) return value;
+  if (typeof value === "string" && /^\d+$/.test(value)) return Number(value);
+  if (Array.isArray(value) && value.length > 0) return idOf(value[0]);
+  if (value && typeof value === "object" && "id" in value) {
+    return idOf((value as { id: unknown }).id);
+  }
+  return null;
+}
+
+function decimalOf(value: unknown): string {
+  if (value && typeof value === "object" && "decimal" in value) {
+    return String((value as { decimal: unknown }).decimal);
+  }
+  return String(value ?? "0");
+}
+
+function dateOf(value: unknown): string {
+  if (typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value)) return value;
+  if (value && typeof value === "object") {
+    const date = value as { year?: unknown; month?: unknown; day?: unknown };
+    if (
+      Number.isInteger(date.year) &&
+      Number.isInteger(date.month) &&
+      Number.isInteger(date.day)
+    ) {
+      return `${date.year}-${String(date.month).padStart(2, "0")}-${String(date.day).padStart(2, "0")}`;
+    }
+  }
+  return "";
+}
+
 export class TrytonErp {
   private productBySku = new Map<string, number>();
   private moveByRef = new Map<string, number>();
@@ -477,6 +555,389 @@ export class TrytonErp {
       state: String(rows[0].state ?? ""),
       quantity: Number(rows[0].quantity ?? 0),
     };
+  }
+
+  private async companyByName(name: string): Promise<number> {
+    const parties = await this.client.search("party.party", [["name", "=", name]], 5);
+    for (const party of parties) {
+      const companies = await this.client.search(
+        "company.company",
+        [["party", "=", party]],
+        1,
+      );
+      if (companies.length) return companies[0];
+    }
+    throw new Error(`Unknown Tryton company: ${name}`);
+  }
+
+  private async procurementCompanyId(): Promise<number> {
+    return this.companyByName(
+      process.env.TRYTON_PROCUREMENT_COMPANY ?? "BazarBee Trading",
+    );
+  }
+
+  private async setCompanyContext(company: number): Promise<void> {
+    try {
+      await this.client.execute("bazarbee.rule_cache", "clear", []);
+    } catch {
+      // Older images without the helper still work for a single company.
+    }
+    this.client.setContext({ company, companies: [company] });
+  }
+
+  private async accountIdByCode(company: number, code: string): Promise<number> {
+    const ids = await this.client.search(
+      "account.account",
+      [["code", "=", code], ["company", "=", company]],
+      1,
+    );
+    if (!ids.length) throw new Error(`Missing account ${code} for company ${company}`);
+    return ids[0];
+  }
+
+  private async readPurchases(ids: number[]): Promise<PurchaseSummary[]> {
+    if (!ids.length) return [];
+    const purchases = await this.client.read("purchase.purchase", ids, [
+      "id",
+      "number",
+      "reference",
+      "party",
+      "state",
+      "shipment_state",
+      "invoice_state",
+      "purchase_date",
+      "total_amount",
+      "currency",
+      "lines",
+      "moves",
+      "invoices",
+    ]);
+
+    const partyIds = [
+      ...new Set(
+        purchases.map(purchase => idOf(purchase.party)).filter((id): id is number => id !== null),
+      ),
+    ];
+    const parties = partyIds.length
+      ? await this.client.read("party.party", partyIds, ["id", "name"])
+      : [];
+    const partyNames = new Map(parties.map(party => [Number(party.id), String(party.name ?? "")]));
+
+    const lineIds = purchases.flatMap(purchase =>
+      Array.isArray(purchase.lines)
+        ? purchase.lines.map(idOf).filter((id): id is number => id !== null)
+        : [],
+    );
+    const lines = lineIds.length
+      ? await this.client.read("purchase.line", lineIds, [
+          "id",
+          "product",
+          "quantity",
+          "unit",
+          "unit_price",
+          "amount",
+        ])
+      : [];
+    const productIds = [
+      ...new Set(
+        lines.map(line => idOf(line.product)).filter((id): id is number => id !== null),
+      ),
+    ];
+    const products = productIds.length
+      ? await this.client.read("product.product", productIds, ["id", "template"])
+      : [];
+    const templateIds = [
+      ...new Set(
+        products.map(product => idOf(product.template)).filter((id): id is number => id !== null),
+      ),
+    ];
+    const templates = templateIds.length
+      ? await this.client.read("product.template", templateIds, ["id", "code", "name"])
+      : [];
+    const templateById = new Map(templates.map(template => [Number(template.id), template]));
+    const productInfo = new Map(
+      products.map(product => [
+        Number(product.id),
+        templateById.get(idOf(product.template) ?? 0),
+      ]),
+    );
+    const unitIds = [
+      ...new Set(
+        lines.map(line => idOf(line.unit)).filter((id): id is number => id !== null),
+      ),
+    ];
+    const units = unitIds.length
+      ? await this.client.read("product.uom", unitIds, ["id", "name"])
+      : [];
+    const unitNames = new Map(units.map(unit => [Number(unit.id), String(unit.name ?? "")]));
+
+    const moveIds = purchases.flatMap(purchase =>
+      Array.isArray(purchase.moves)
+        ? purchase.moves.map(idOf).filter((id): id is number => id !== null)
+        : [],
+    );
+    const moves = moveIds.length
+      ? await this.client.read("stock.move", moveIds, ["id", "state", "quantity"])
+      : [];
+    const moveById = new Map(moves.map(move => [Number(move.id), move]));
+
+    const invoiceIds = purchases.flatMap(purchase =>
+      Array.isArray(purchase.invoices)
+        ? purchase.invoices.map(idOf).filter((id): id is number => id !== null)
+        : [],
+    );
+    const invoices = invoiceIds.length
+      ? await this.client.read("account.invoice", invoiceIds, [
+          "id",
+          "number",
+          "state",
+          "invoice_date",
+          "amount_to_pay",
+          "total_amount",
+        ])
+      : [];
+    const invoiceById = new Map(invoices.map(invoice => [Number(invoice.id), invoice]));
+
+    return purchases.map(purchase => {
+      const purchaseId = Number(purchase.id);
+      const purchaseLines = lines.filter(line =>
+        Array.isArray(purchase.lines)
+          ? purchase.lines.map(Number).includes(Number(line.id))
+          : false,
+      );
+      const purchaseMoves = (Array.isArray(purchase.moves) ? purchase.moves : [])
+        .map(idOf)
+        .filter((id): id is number => id !== null)
+        .map(id => moveById.get(id))
+        .filter((move): move is Record<string, unknown> => move !== undefined)
+        .map(move => ({
+          id: Number(move.id),
+          state: String(move.state ?? ""),
+          quantity: decimalOf(move.quantity),
+        }));
+      const purchaseInvoices = (Array.isArray(purchase.invoices) ? purchase.invoices : [])
+        .map(idOf)
+        .filter((id): id is number => id !== null)
+        .map(id => invoiceById.get(id))
+        .filter((invoice): invoice is Record<string, unknown> => invoice !== undefined)
+        .map(invoice => ({
+          id: Number(invoice.id),
+          number: invoice.number ? String(invoice.number) : null,
+          state: String(invoice.state ?? ""),
+          invoiceDate: dateOf(invoice.invoice_date),
+          amountToPay: decimalOf(invoice.amount_to_pay),
+          totalAmount: decimalOf(invoice.total_amount),
+        }));
+
+      return {
+        id: purchaseId,
+        number: purchase.number ? String(purchase.number) : null,
+        reference: purchase.reference ? String(purchase.reference) : null,
+        partyId: idOf(purchase.party),
+        partyName: partyNames.get(idOf(purchase.party) ?? 0) ?? "",
+        state: String(purchase.state ?? ""),
+        shipmentState: String(purchase.shipment_state ?? ""),
+        invoiceState: String(purchase.invoice_state ?? ""),
+        purchaseDate: dateOf(purchase.purchase_date),
+        totalAmount: decimalOf(purchase.total_amount),
+        currencyId: idOf(purchase.currency),
+        lines: purchaseLines.map(line => {
+          const info = productInfo.get(idOf(line.product) ?? 0);
+          return {
+            id: Number(line.id),
+            productId: idOf(line.product),
+            sku: String(info?.code ?? ""),
+            productName: String(info?.name ?? ""),
+            quantity: decimalOf(line.quantity),
+            unit: unitNames.get(idOf(line.unit) ?? 0) ?? "",
+            unitPrice: decimalOf(line.unit_price),
+            amount: decimalOf(line.amount),
+          };
+        }),
+        moves: purchaseMoves,
+        invoices: purchaseInvoices,
+      };
+    });
+  }
+
+  async listPurchases(limit = 100): Promise<PurchaseSummary[]> {
+    const company = await this.procurementCompanyId();
+    await this.setCompanyContext(company);
+    const ids = await this.client.search("purchase.purchase", [], 200);
+    const latest = [...ids].sort((a, b) => b - a).slice(0, Math.max(1, Math.min(limit, 200)));
+    return this.readPurchases(latest);
+  }
+
+  async getPurchase(purchaseId: number): Promise<PurchaseSummary> {
+    const company = await this.procurementCompanyId();
+    await this.setCompanyContext(company);
+    const [purchase] = await this.readPurchases([purchaseId]);
+    if (!purchase) throw new Error(`Purchase ${purchaseId} was not found`);
+    return purchase;
+  }
+
+  async createPurchase(input: CreatePurchaseInput): Promise<PurchaseSummary> {
+    const supplierCode = input.supplierCode.trim();
+    const sku = input.sku.trim();
+    if (!supplierCode) throw new Error("supplierCode is required");
+    if (!sku) throw new Error("sku is required");
+    if (!Number.isInteger(input.quantity) || input.quantity <= 0) {
+      throw new Error("quantity must be a positive integer");
+    }
+    if (!/^\d+(?:\.\d{1,2})?$/.test(input.unitPrice)) {
+      throw new Error("unitPrice must be a positive amount with at most two decimals");
+    }
+    const date = input.date?.trim() || new Date().toISOString().slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error("date must be YYYY-MM-DD");
+
+    const company = await this.procurementCompanyId();
+    await this.setCompanyContext(company);
+
+    const supplierIds = await this.client.search(
+      "party.party",
+      [["code", "=", supplierCode]],
+      1,
+    );
+    if (!supplierIds.length) throw new Error(`Unknown supplier code: ${supplierCode}`);
+    const supplierId = supplierIds[0];
+    const [supplier] = await this.client.read("party.party", [supplierId], [
+      "id",
+      "name",
+      "addresses",
+      "account_payable",
+    ]);
+    const addressIds = Array.isArray(supplier.addresses) ? supplier.addresses : [];
+    const addressId = idOf(addressIds[0]);
+    if (!addressId) throw new Error(`Supplier ${supplierCode} has no address`);
+    const payableId = await this.accountIdByCode(company, "2000");
+    if (!idOf(supplier.account_payable)) {
+      await this.client.write("party.party", [supplierId], { account_payable: payableId });
+    }
+
+    const templateIds = await this.client.search(
+      "product.template",
+      [["code", "=", sku]],
+      1,
+    );
+    if (!templateIds.length) throw new Error(`Unknown SKU: ${sku}`);
+    const templateId = templateIds[0];
+    const [template] = await this.client.read("product.template", [templateId], [
+      "id",
+      "name",
+      "purchasable",
+      "purchase_uom",
+      "default_uom",
+      "account_category",
+    ]);
+    let unitId = idOf(template.purchase_uom) ?? idOf(template.default_uom);
+    if (!unitId) {
+      const units = await this.client.search("product.uom", [["name", "=", "Unit"]], 1);
+      if (!units.length) throw new Error("No unit of measure configured");
+      unitId = units[0];
+    }
+    if (!template.purchasable || !idOf(template.purchase_uom)) {
+      await this.client.write("product.template", [templateId], {
+        purchasable: true,
+        purchase_uom: unitId,
+      });
+    }
+    const productIds = await this.client.search(
+      "product.product",
+      [["template", "=", templateId]],
+      1,
+    );
+    if (!productIds.length) throw new Error(`SKU ${sku} has no product variant`);
+
+    const categoryId = idOf(template.account_category);
+    if (!categoryId) {
+      throw new Error(`SKU ${sku} has no account category; configure it in Tryton`);
+    }
+    const [category] = await this.client.read("product.category", [categoryId], [
+      "id",
+      "account_expense",
+      "account_revenue",
+    ]);
+    const categoryValues: Record<string, unknown> = {};
+    if (!idOf(category.account_expense)) {
+      categoryValues.account_expense = await this.accountIdByCode(company, "5000");
+    }
+    if (!idOf(category.account_revenue)) {
+      categoryValues.account_revenue = await this.accountIdByCode(company, "4000");
+    }
+    if (Object.keys(categoryValues).length) {
+      await this.client.write("product.category", [categoryId], categoryValues);
+    }
+
+    if (input.reference?.trim()) {
+      const existing = await this.client.search(
+        "purchase.purchase",
+        [["reference", "=", input.reference.trim()]],
+        1,
+      );
+      if (existing.length) return this.getPurchase(existing[0]);
+    }
+
+    const [companyRow] = await this.client.read("company.company", [company], ["id", "currency"]);
+    const currencyId = idOf(companyRow.currency);
+    if (!currencyId) throw new Error(`Company ${company} has no currency`);
+    const warehouseIds = await this.client.search(
+      "stock.location",
+      [["type", "=", "warehouse"]],
+      1,
+    );
+    if (!warehouseIds.length) throw new Error("No warehouse location configured");
+
+    const values: Record<string, unknown> = {
+      party: supplierId,
+      company,
+      currency: currencyId,
+      warehouse: warehouseIds[0],
+      purchase_date: date,
+      invoice_method: "order",
+      invoice_address: addressId,
+      description: `Admin procurement for ${sku}`,
+    };
+    if (input.reference?.trim()) values.reference = input.reference.trim();
+    const purchaseId = await this.client.create("purchase.purchase", values);
+    await this.client.create("purchase.line", {
+      purchase: purchaseId,
+      product: productIds[0],
+      quantity: input.quantity,
+      unit: unitId,
+      unit_price: input.unitPrice,
+      description: `Admin procurement ${sku}`,
+    });
+    await this.client.execute("purchase.purchase", "quote", [[purchaseId]]);
+    await this.client.execute("purchase.purchase", "confirm", [[purchaseId]]);
+    await this.client.execute("purchase.purchase", "process", [[purchaseId]]);
+    return this.getPurchase(purchaseId);
+  }
+
+  async receivePurchase(purchaseId: number): Promise<PurchaseSummary> {
+    const purchase = await this.getPurchase(purchaseId);
+    const pending = purchase.moves
+      .filter(move => move.state !== "done" && move.state !== "cancelled")
+      .map(move => move.id);
+    if (pending.length) {
+      await this.client.execute("stock.move", "do", [pending]);
+    }
+    return this.getPurchase(purchaseId);
+  }
+
+  async postPurchaseBill(purchaseId: number): Promise<PurchaseSummary> {
+    const purchase = await this.getPurchase(purchaseId);
+    const drafts = purchase.invoices.filter(invoice => invoice.state === "draft");
+    for (const invoice of drafts) {
+      if (!invoice.invoiceDate) {
+        await this.client.write("account.invoice", [invoice.id], {
+          invoice_date: new Date().toISOString().slice(0, 10),
+        });
+      }
+    }
+    if (drafts.length) {
+      await this.client.execute("account.invoice", "post", [drafts.map(invoice => invoice.id)]);
+    }
+    return this.getPurchase(purchaseId);
   }
 
   getMoveIdByRef(checkoutRef: string): number | undefined {

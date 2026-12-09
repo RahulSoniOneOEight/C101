@@ -24,6 +24,13 @@ const run = async () => {
     .split(",")
     .map(value => Number(value.trim()))
     .filter(value => Number.isSafeInteger(value) && value > 0);
+  if (Number.isSafeInteger(companyId) && companyId > 0) {
+    try {
+      await client.clearRuleCache();
+    } catch {
+      // Older images without the helper fall back to the current context.
+    }
+  }
   if ((Number.isSafeInteger(companyId) && companyId > 0) || companyIds.length) {
     client.setContext({
       ...(Number.isSafeInteger(companyId) && companyId > 0 ? { company: companyId } : {}),

@@ -102,4 +102,12 @@ export class TrytonClient {
     }
     return this.rpc(`model.${model}.${method}`, [...args, this.context]);
   }
+
+  /**
+   * Clear Tryton's in-process rule-domain cache before switching company.
+   * The cache bakes the current company into the `company in companies` rule.
+   */
+  async clearRuleCache(): Promise<void> {
+    await this.execute("bazarbee.rule_cache", "clear", [[]]);
+  }
 }
