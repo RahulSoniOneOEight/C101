@@ -178,6 +178,14 @@ http {
       proxy_pass http://medusa_api/seller/onboarding/illustration.svg;
     }
 
+    # Medusa serves the console only under /dashboard/. A bare /dashboard (for example, the
+    # SSO return /dashboard?sso=1) otherwise reaches Express as a 404 "Cannot GET /dashboard".
+    # Preserve the query string, including the one-use sso marker.
+    location = /dashboard {
+      if ($host != $PUBLIC_OPS_HOSTNAME) { return 404; }
+      return 301 /dashboard/$is_args$args;
+    }
+
     # Medusa admin API. Must match before the dashboard/admin block: XHR callers get a JSON
     # status when the operator session is missing or expired, never an HTML redirect.
     location ~ ^/admin(/|$) {

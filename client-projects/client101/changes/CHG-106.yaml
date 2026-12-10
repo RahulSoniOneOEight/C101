@@ -1,0 +1,55 @@
+change_id: CHG-106
+revision: 1
+status: approved-for-gated-release
+request: >-
+  After a successful logout and fresh TOTP sign-in, the operator landed on
+  /dashboard?sso=1 and saw "Cannot GET /dashboard". Make the re-login return
+  reach the console instead of Express's 404.
+type: ops-console-relogin-trailing-slash
+requested_by: human-requester
+approval_required: true
+approved_by: human-requester
+approved_at_utc: '2026-12-10T14:12:36Z'
+approval_source: chat-deploy-nginx-relogin-fix
+approval_scope: >-
+  A production nginx-only redirect for the bare /dashboard path, preserving its
+  query string. No image, schema, cookie, Cloudflare Access or TOTP change.
+implementation_authorized: true
+production_release_authorized: true
+lane: E
+environment: production
+scope_lock:
+  allowed_paths:
+  - services/hosted/nginx.conf.template
+  - client-projects/client101/changes/CHG-106.yaml
+  - client-projects/client101/evidence/CHG-106/re-login-slash.md
+  - client-projects/client101/workflow/workflow-state.yaml
+root_cause: >-
+  /ops/sso accepts the requested next path verbatim. A login started from a bare
+  /dashboard publishes next=/dashboard, so SSO returns /dashboard?sso=1. Medusa
+  serves the console shell only at /dashboard/ and Express returns 404 for the
+  bare path.
+outcome:
+  - GET /dashboard returns 301 to /dashboard/ and preserves any query string.
+  - GET /dashboard?sso=1 returns 301 to /dashboard/?sso=1, allowing the console shell to load.
+  - Existing /dashboard/ deep links, the login illustration, the admin JSON 401 gate, Cloudflare Access and TOTP remain unchanged.
+verification_plan:
+  - Validate the staged nginx configuration in a temporary container on the production private network.
+  - Test bare /dashboard, /dashboard?sso=1, /dashboard/, /dashboard/orders, the illustration, /admin/users/me, and a wrong host.
+  - After deployment, verify the redirect, existing gates, asset response, health, and operator re-login.
+preview_result:
+  staged_nginx: pass-syntax-and-routing
+  bare_dashboard_with_sso: 301-/dashboard/?sso=1
+  bare_dashboard: 301-/dashboard/
+  dashboard_root: 302-/ops/sso?next=/dashboard/
+  dashboard_deep_link: 302-/ops/sso?next=/dashboard/orders
+  login_illustration: 200-image-svg+xml
+  admin_api: 401-json
+  wrong_host: 404
+production_release:
+  status: authorized-not-deployed
+  proxy_source_commit: pending
+  live_proxy_before: ce765dd3
+residual_limitations:
+  - The experience API can still construct a slashless next value; nginx now normalizes the browser entry path. A future experience-api build should also normalize next at the SSO handler.
+evidence: client-projects/client101/evidence/CHG-106/re-login-slash.md
