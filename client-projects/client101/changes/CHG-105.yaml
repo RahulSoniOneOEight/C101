@@ -13,6 +13,11 @@ approval_source: chat-conditional-production-release
 approval_scope: >-
   CHG-105 dashboard boot and logout only, contingent on a production-configured
   build and release rehearsal passing before deployment.
+additional_approval:
+  approved_by: human-requester
+  approved_at_utc: '2026-12-10T12:57:15Z'
+  approval_source: chat-include-login-illustration-proxy-route
+  scope: single-existing-svg-behind-cloudflare-access-no-totp-change-for-pages-or-apis
 implementation_authorized: true
 production_release_authorized: true
 lane: E
@@ -21,6 +26,7 @@ scope_lock:
   allowed_paths:
   - services/backend/apps/admin/index.html
   - services/backend/apps/admin/src/main.tsx
+  - services/hosted/nginx.conf.template
   - client-projects/client101/changes/CHG-105.yaml
 outcome:
   - Cloudflare Access and BazarBee TOTP remain required; no API route, gate, or cookie lifetime changes.
@@ -28,10 +34,12 @@ outcome:
   - A successfully rendered console removes the one-use sso=1 query marker so a later reload can recover a stale Mercur session.
   - Only DELETE /auth/session triggers the full-page /ops/logout endpoint, including when the Mercur request fails or stalls; POST /auth/session never signs out.
   - The Mercur SPA cannot override the sign-out redirect with its own /dashboard/login navigation.
+  - The pre-existing login illustration resolves as an SVG instead of a broken image; no other dashboard path bypasses TOTP.
 verification_plan:
   - Admin TypeScript and Vite build; check production-configured build at the release gate.
   - Isolated browser preview for delayed and failed modules, successful boot, SSO marker, and POST/DELETE 200, 401, and timeout cases.
   - Review screenshots; verify no new console errors.
+  - Validate staged nginx syntax; test the single SVG path, neighboring gated paths, and the Access perimeter.
   - After human production approval, stage a single pinned image, test Access/TOTP and logout without bypassing either, and retain rollback.
 preview_result:
   admin_build: pass-local-config-fallback-warning
@@ -39,10 +47,14 @@ preview_result:
   screenshots: reviewed-loading-slow-and-failed-boot
   touched_file_lint: pass-with-preexisting-react-refresh-rule-disabled
   repository_lint: blocked-by-existing-unrelated-violations
+  production_configured_image: pass-19e5e162
+  production_configured_browser: pass-login-render-post-preserved-delete-200-and-401
+  login_illustration: pass-svg-loaded-natural-width-856
+  staged_nginx: pass-syntax-svg-200-neighbor-302-admin-api-401
 production_release:
-  status: not-authorized-not-deployed
+  status: authorized-not-deployed
   live_image: bazarbee-prod-medusa:7a78dd59-ops-login-logout
 residual_limitations:
   - A full live TOTP-to-console-to-logout journey requires an operator to authenticate in their own browser.
   - The user's earlier intermittent delay is not fully explained by server logs; the new progress state prevents a false failure message but does not reduce the vendor bundle size.
-  - The local Medusa config fallback omits Mercur routes, so this static preview tests boot/logout behavior, not a production-configured login form; that must pass the release rehearsal.
+  - The local Medusa config fallback omits Mercur routes; the production-configured candidate image separately rendered the login form in an offline browser rehearsal.

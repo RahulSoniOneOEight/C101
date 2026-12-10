@@ -169,6 +169,15 @@ http {
       proxy_pass http://medusa_api;
     }
 
+    # Mercur's admin login layout asks for this SVG under /dashboard, but only its
+    # seller bundle ships the file. Serve that one static illustration (not a route,
+    # API, or credential) behind Cloudflare Access even after the TOTP session ends.
+    location = /dashboard/onboarding/illustration.svg {
+      if ($host != $PUBLIC_OPS_HOSTNAME) { return 404; }
+      add_header X-Content-Type-Options "nosniff" always;
+      proxy_pass http://medusa_api/seller/onboarding/illustration.svg;
+    }
+
     # Medusa admin API. Must match before the dashboard/admin block: XHR callers get a JSON
     # status when the operator session is missing or expired, never an HTML redirect.
     location ~ ^/admin(/|$) {
