@@ -835,3 +835,40 @@ active_changes:
   production_smoke: pass
   authenticated_browser_uat: pass-error-url-now-lands-on-dashboard-orders
   backup: /opt/bazarbee-production/nginx.conf.template.bak-ops-relogin-20261210T141307Z
+
+- change_id: CHG-107
+  status: implemented-local-qc-awaiting-release-approval
+  approval_required: true
+  implementation_authorized: true
+  production_release_authorized: false
+  scope: admin-fulfillment-human-readable-and-shared-list-standards
+  lane: B
+  proposal: client-projects/client101/changes/CHG-107.yaml
+  evidence: client-projects/client101/evidence/CHG-107/fulfillment-admin-qc.md
+  code_commit: 0e358f69
+  qc:
+    admin_build: pass
+    experience_api_typecheck: pass
+    projection_test: pass
+    browser_qc: pass
+    screenshots: reviewed-desktop-and-mobile
+    page_errors: 0
+  pages_fixed:
+    - order-statuses
+    - shipments
+    - returns
+    - order-channels
+  follow_up_pages:
+    - seller-activity
+    - inventory-requests
+    - cod
+    - reconciliation
+    - settlement-statements
+    - procurement
+  open_items:
+    - saved-views
+    - sticky-header
+    - column-chooser
+    - bulk-fulfillment-mutations
+    - server-side-pagination-for-shipments-and-returns
+  production_release: not-deployed

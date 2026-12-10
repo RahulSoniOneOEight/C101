@@ -1,0 +1,124 @@
+change_id: CHG-107
+revision: 1
+status: implemented-local-qc-awaiting-release-approval
+request: >-
+  Make the operator fulfillment queue human-readable and apply the reusable
+  admin list standards to the fulfillment cluster and order channels.
+type: admin-fulfillment-ux-and-api-projection
+requested_by: human-requester
+approval_required: true
+implementation_authorized: true
+production_release_authorized: false
+lane: B
+environment: local-preview
+scope_lock:
+  allowed_paths:
+  - services/backend/apps/admin/src/routes/order-statuses/page.tsx
+  - services/backend/apps/admin/src/routes/shipments/page.tsx
+  - services/backend/apps/admin/src/routes/returns/page.tsx
+  - services/backend/apps/admin/src/routes/order-channels/page.tsx
+  - services/backend/apps/admin/src/components/admin-primitives.tsx
+  - services/backend/apps/admin/src/lib/format.ts
+  - services/backend/apps/admin/src/lib/status.ts
+  - services/backend/apps/admin/src/lib/order-channels.ts
+  - services/backend/packages/api/src/api/admin/buildkart/order-statuses
+  - services/backend/packages/api/src/api/admin/buildkart/shipments/types.ts
+  - services/backend/packages/api/src/api/admin/buildkart/returns/types.ts
+  - services/backend/packages/api/src/api/admin/buildkart/order-channels/route.ts
+  - services/experience-api/src/index.ts
+  - services/experience-api/src/logistics/shipment-store.ts
+  - services/experience-api/src/logistics/provider.ts
+  - services/experience-api/src/orders/order-status-projection.ts
+  - services/experience-api/src/scripts/order-status-projection-test.ts
+  - services/experience-api/package.json
+  - client-projects/client101/changes/CHG-107.yaml
+  - client-projects/client101/evidence/CHG-107/fulfillment-admin-qc.md
+  - client-projects/client101/workflow/workflow-state.yaml
+outcome:
+  - The fulfillment page leads with the human order number, customer, total, destination, item count and seller count instead of cart/customer UUIDs.
+  - Fulfillment, delivery, return and payment states are aggregated at the order level and use shared labels and colours.
+  - Search, fulfillment/delivery/return/payment filters, sort, true total and pagination are server-backed on the fulfillment page.
+  - Shipments and returns open scoped to the selected order group instead of the global queue.
+  - Simulated-data banners are driven by API flags rather than a hardcoded badge.
+  - Dates and money use shared formatters with the IST store timezone.
+  - The fulfillment table has a caption, labelled row actions, loading skeletons, empty/error states, CSV export and a mobile card layout.
+  - The order API batches shipment reads by order group instead of one query per order.
+verification_plan:
+  - Admin production build and typecheck.
+  - Experience API typecheck.
+  - Pure projection/aggregation unit test for latest-update and status precedence.
+  - Mocked browser QC at 1440px and 390px for search, filter, sort, pagination, row actions, CSV, captions and mobile cards.
+  - Visual review of desktop and mobile screenshots.
+  - Audit the remaining admin list pages and record follow-ups.
+preview_result:
+  admin_build: pass
+  admin_lint_changed_files: pass-with-preexisting-react-refresh-rule-disabled
+  experience_api_typecheck: pass
+  projection_test: pass
+  browser_qc:
+    human_identity: pass
+    money_destination_item_count: pass
+    table_caption: pass
+    search: pass
+    fulfillment_filter: pass
+    pagination: pass
+    row_scoped_shipments: pass
+    row_scoped_returns: pass
+    csv_export: pass
+    mobile_cards: pass
+    page_errors: 0
+  screenshots: reviewed-desktop-and-mobile
+  visual_fixes_after_review:
+    - order-number-wrapping
+    - status-badge-wrapping
+    - cod-mode-acronym
+implementation_status:
+  p0:
+    human_order_customer_total_destination_items: done
+    row_scoped_actions: done
+    search_filters_sort_pagination: done-order-statuses-server-side
+    latest_update_max: done-unit-tested
+    api_driven_demo_state: done-order-statuses-shipments-returns-order-channels
+  p1:
+    aggregated_fulfillment_delivery_return: done
+    payment_cod_seller_count_destination: done
+    saved_views: not-done
+    sticky_header: not-done
+    loading_skeleton: done
+    error_retry: done
+    correlation_id_on_error: done-order-statuses
+    date_timezone_formatting: done
+    accessibility_labels_table_caption: done
+  p2:
+    bulk_actions: partial-csv-export-only
+    column_chooser: not-done
+    export_print: partial-csv-export
+    responsive_cards: done
+    batch_shipment_queries: done-order-groups
+    server_side_pagination: done-order-statuses; client-side-on-shipments-and-returns
+other_pages_audit:
+  fixed:
+    - order-statuses
+    - shipments
+    - returns
+    - order-channels
+  already_human_readable_follow_up_needed:
+    - seller-activity-shared-date-and-demo-flag
+  follow_up_required:
+    - inventory-requests-raw-seller-and-staff-ids-search-filter-pagination
+    - cod-raw-order-and-actor-ids
+    - reconciliation-raw-seller-ids
+    - settlement-statements-order-and-invoice-references
+    - procurement-and-finance-list-audit
+production_release:
+  status: not-deployed
+  reason: Awaiting a separate production release authorization and release rehearsal.
+  code_commit: 0e358f69
+residual_limitations:
+  - Saved views, a sticky table header and a column chooser remain open.
+  - Bulk actions currently cover CSV export only; there are no bulk fulfillment mutations.
+  - Shipments and returns paginate the loaded API window client-side; server-side pagination is a follow-up.
+  - The fulfillment API caps the correlation scan at 1,000 rows; true database-level filtering and pagination are a follow-up.
+  - Inventory requests, COD, reconciliation and settlement statements still need the same human-identity and list-control treatment.
+  - No production deployment, migration or production data change was made.
+evidence: client-projects/client101/evidence/CHG-107/fulfillment-admin-qc.md

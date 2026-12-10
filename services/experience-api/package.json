@@ -62,7 +62,8 @@
     "test:return-no-effects": "bun run src/scripts/return-no-effects-test.ts",
     "test:manual-transitions": "bun run src/scripts/manual-transition-test.ts",
     "test:manual-transitions-db": "bun run src/scripts/manual-transition-db-test.ts",
-    "test:manual-transitions-http": "bun run src/scripts/manual-transition-http-test.ts"
+    "test:manual-transitions-http": "bun run src/scripts/manual-transition-http-test.ts",
+    "test:order-status-projection": "bun run src/scripts/order-status-projection-test.ts"
   },
   "dependencies": {
     "exceljs": "^4.4.0",
