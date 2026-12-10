@@ -40,6 +40,8 @@ if ! git cat-file -e "${sha}^{commit}" 2>/dev/null; then
   echo "REFUSE: commit $sha is not in $repo (fetch the branch first)" >&2
   exit 2
 fi
+# Tags carry the short hash; compare full hashes or every tag looks "behind".
+sha="$(git rev-parse "${sha}^{commit}")"
 if ! git merge-base --is-ancestor "$sha" "$head"; then
   echo "REFUSE: $tag is not on $branch ($head); deploying it would drop newer commits" >&2
   exit 3
