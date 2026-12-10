@@ -85,6 +85,25 @@ http {
       return 403 "Access denied. Contact a superadmin.";
     }
 
+    # API callers are XHR, not browsers. Answering them with the HTML login page makes the
+    # console parse HTML as JSON ("Unexpected token '<'") and get stuck with no way back.
+    # A JSON status lets the client recognise the expired session and re-authenticate.
+    location @ops_api_unauthorized {
+      default_type application/json;
+      add_header Cache-Control "no-store" always;
+      return 401 '{"type":"about:blank","title":"operator-session-required","status":401,"detail":"Sign in again at /ops/login."}';
+    }
+    location @ops_api_forbidden {
+      default_type application/json;
+      add_header Cache-Control "no-store" always;
+      return 403 '{"type":"about:blank","title":"operator-access-denied","status":403,"detail":"This account cannot use the operator API."}';
+    }
+    location @ops_api_locked {
+      default_type application/json;
+      add_header Cache-Control "no-store" always;
+      return 423 '{"type":"about:blank","title":"operator-locked","status":423,"detail":"This operator account is locked."}';
+    }
+
     # Internal auth_request target. Never exposed to browsers.
     location = /__ops_gate {
       internal;
@@ -113,12 +132,24 @@ http {
     location ~ ^/admin/buildkart/(product-import|product-images|product-image-update)$ {
       if ($host != $PUBLIC_OPS_HOSTNAME) { return 404; }
       auth_request /__ops_gate;
-      error_page 401 = @ops_login_redirect;
-      error_page 403 423 = @ops_denied;
+      error_page 401 = @ops_api_unauthorized;
+      error_page 403 = @ops_api_forbidden;
+      error_page 423 = @ops_api_locked;
       client_max_body_size 12m;
       client_body_timeout 300s;
       proxy_read_timeout 600s;
       proxy_send_timeout 600s;
+      proxy_pass http://medusa_api;
+    }
+
+    # Medusa admin API. Must match before the dashboard/admin block: XHR callers get a JSON
+    # status when the operator session is missing or expired, never an HTML redirect.
+    location ~ ^/admin(/|$) {
+      if ($host != $PUBLIC_OPS_HOSTNAME) { return 404; }
+      auth_request /__ops_gate;
+      error_page 401 = @ops_api_unauthorized;
+      error_page 403 = @ops_api_forbidden;
+      error_page 423 = @ops_api_locked;
       proxy_pass http://medusa_api;
     }
 
@@ -214,22 +245,25 @@ http {
     location ~ ^/v1/(admin|ops)(/|$) {
       if ($host = $PUBLIC_API_HOSTNAME) { return 404; }
       auth_request /__ops_gate;
-      error_page 401 = @ops_login_redirect;
-      error_page 403 423 = @ops_denied;
+      error_page 401 = @ops_api_unauthorized;
+      error_page 403 = @ops_api_forbidden;
+      error_page 423 = @ops_api_locked;
       proxy_pass http://experience_api;
     }
     location ~ ^/v1/payments/[^/]+/simulate$ {
       if ($host = $PUBLIC_API_HOSTNAME) { return 404; }
       auth_request /__ops_gate;
-      error_page 401 = @ops_login_redirect;
-      error_page 403 423 = @ops_denied;
+      error_page 401 = @ops_api_unauthorized;
+      error_page 403 = @ops_api_forbidden;
+      error_page 423 = @ops_api_locked;
       proxy_pass http://experience_api;
     }
     location ~ ^/v1/shipments/[^/]+/advance$ {
       if ($host = $PUBLIC_API_HOSTNAME) { return 404; }
       auth_request /__ops_gate;
-      error_page 401 = @ops_login_redirect;
-      error_page 403 423 = @ops_denied;
+      error_page 401 = @ops_api_unauthorized;
+      error_page 403 = @ops_api_forbidden;
+      error_page 423 = @ops_api_locked;
       proxy_pass http://experience_api;
     }
     location = /metrics {
