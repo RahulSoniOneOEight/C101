@@ -13,16 +13,33 @@
         const rootHasContent = () =>
           (document.getElementById("root")?.innerText.trim().length ?? 0) > 20;
         const fallback = () => document.getElementById("console-boot-fallback");
-        const show = () => {
+        const show = (offerRecovery) => {
           if (rootHasContent()) return;
           const panel = fallback();
           if (!panel) return;
+          const failed = !!failure;
           panel.hidden = false;
+          panel.setAttribute("role", failed || offerRecovery ? "alert" : "status");
+          panel.querySelector("[data-boot-title]").textContent =
+            failed || offerRecovery ? "The console is taking longer than expected" : "Opening console";
           panel.querySelector("[data-boot-detail]").textContent =
             failure ||
-            (document.documentElement.dataset.consoleBoot === "started"
-              ? "The console started but did not finish loading."
-              : "The console JavaScript did not start.");
+            (offerRecovery
+              ? "It has not finished loading. You can keep waiting, retry, or sign out."
+              : "This can take a moment on a slow connection.");
+          panel.querySelector("[data-boot-actions]").hidden = !failed && !offerRecovery;
+        };
+        const consoleReady = () => {
+          if (!rootHasContent()) return false;
+          if (fallback()) fallback().hidden = true;
+          // The SSO marker is only for one navigation. Leaving it in the address bar makes a
+          // later reload skip session recovery even if the Mercur cookie has gone stale.
+          const url = new URL(location.href);
+          if (url.searchParams.get("sso") === "1") {
+            url.searchParams.delete("sso");
+            history.replaceState(history.state, "", url.pathname + url.search + url.hash);
+          }
+          return true;
         };
         window.addEventListener(
           "error",
@@ -32,7 +49,7 @@
               target instanceof HTMLScriptElement || target instanceof HTMLLinkElement
                 ? "A console script or stylesheet could not load."
                 : event.message || "The console could not start.";
-            show();
+            show(true);
           },
           true,
         );
@@ -41,17 +58,24 @@
             0,
             300,
           );
-          show();
+          show(true);
         });
         document.addEventListener("DOMContentLoaded", () => {
           const root = document.getElementById("root");
           if (root) {
-            new MutationObserver(() => {
-              if (rootHasContent() && fallback()) fallback().hidden = true;
-            }).observe(root, { childList: true, subtree: true, characterData: true });
+            const observer = new MutationObserver(() => {
+              if (consoleReady()) observer.disconnect();
+            });
+            observer.observe(root, {
+              childList: true,
+              subtree: true,
+              characterData: true,
+            });
+            if (consoleReady()) observer.disconnect();
           }
         });
-        setTimeout(show, 15000);
+        setTimeout(() => show(false), 5000);
+        setTimeout(() => show(true), 60000);
       })();
     </script>
   </head>
@@ -60,14 +84,16 @@
     <div
       id="console-boot-fallback"
       hidden
-      role="alert"
+      role="status"
       style="box-sizing:border-box;max-width:520px;margin:10vh auto;padding:24px;font:16px system-ui,sans-serif;color:#18181b"
     >
-      <h1 style="font-size:20px">The console did not finish loading</h1>
+      <h1 data-boot-title style="font-size:20px">Opening console</h1>
       <p data-boot-detail></p>
-      <p>No work was lost. Retry the console, or sign out and authenticate again.</p>
-      <button type="button" onclick="location.replace('/dashboard/?recovery=' + Date.now())">Retry console</button>
-      <a href="/ops/logout" style="margin-left:16px">Sign out</a>
+      <div data-boot-actions hidden>
+        <p>No work was lost. Retry the console, or sign out and authenticate again.</p>
+        <button type="button" onclick="location.replace('/dashboard/?recovery=' + Date.now())">Retry console</button>
+        <a href="/ops/logout" style="margin-left:16px">Sign out</a>
+      </div>
     </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

@@ -1,0 +1,48 @@
+change_id: CHG-105
+revision: 1
+status: approved-for-gated-release
+request: >-
+  Make the production operator console login and logout resilient when the dashboard
+  bundle loads slowly, a Mercur session has expired, or the logout request fails.
+type: ops-console-login-logout-reliability
+requested_by: human-requester
+approval_required: true
+approved_by: human-requester
+approved_at_utc: '2026-12-10T12:28:29Z'
+approval_source: chat-conditional-production-release
+approval_scope: >-
+  CHG-105 dashboard boot and logout only, contingent on a production-configured
+  build and release rehearsal passing before deployment.
+implementation_authorized: true
+production_release_authorized: true
+lane: E
+environment: production
+scope_lock:
+  allowed_paths:
+  - services/backend/apps/admin/index.html
+  - services/backend/apps/admin/src/main.tsx
+  - client-projects/client101/changes/CHG-105.yaml
+outcome:
+  - Cloudflare Access and BazarBee TOTP remain required; no API route, gate, or cookie lifetime changes.
+  - A slow console boot shows neutral progress before offering retry or sign-out rather than falsely claiming JavaScript failed after 15 seconds.
+  - A successfully rendered console removes the one-use sso=1 query marker so a later reload can recover a stale Mercur session.
+  - Only DELETE /auth/session triggers the full-page /ops/logout endpoint, including when the Mercur request fails or stalls; POST /auth/session never signs out.
+  - The Mercur SPA cannot override the sign-out redirect with its own /dashboard/login navigation.
+verification_plan:
+  - Admin TypeScript and Vite build; check production-configured build at the release gate.
+  - Isolated browser preview for delayed and failed modules, successful boot, SSO marker, and POST/DELETE 200, 401, and timeout cases.
+  - Review screenshots; verify no new console errors.
+  - After human production approval, stage a single pinned image, test Access/TOTP and logout without bypassing either, and retain rollback.
+preview_result:
+  admin_build: pass-local-config-fallback-warning
+  playwright: pass-six-scenarios
+  screenshots: reviewed-loading-slow-and-failed-boot
+  touched_file_lint: pass-with-preexisting-react-refresh-rule-disabled
+  repository_lint: blocked-by-existing-unrelated-violations
+production_release:
+  status: not-authorized-not-deployed
+  live_image: bazarbee-prod-medusa:7a78dd59-ops-login-logout
+residual_limitations:
+  - A full live TOTP-to-console-to-logout journey requires an operator to authenticate in their own browser.
+  - The user's earlier intermittent delay is not fully explained by server logs; the new progress state prevents a false failure message but does not reduce the vendor bundle size.
+  - The local Medusa config fallback omits Mercur routes, so this static preview tests boot/logout behavior, not a production-configured login form; that must pass the release rehearsal.

@@ -87,10 +87,11 @@ window.addEventListener("unhandledrejection", (event) => {
 // The HTML shell watches for failures that occur before this module can execute.
 document.documentElement.dataset.consoleBoot = "started";
 
-// Logout must revoke the ops session even if the Mercur session has already expired (and
-// DELETE /auth/session returns 401). The server-side endpoint revokes before redirecting.
+// Logout must revoke the ops session even if the Mercur session has expired. Do not resolve the
+// Mercur mutation after scheduling the full-page redirect: its success handler would otherwise
+// push the SPA to /dashboard/login and race (or cancel) the /ops/logout navigation.
 const originalFetch = window.fetch.bind(window);
-window.fetch = async (input, init) => {
+window.fetch = (input, init) => {
   const url =
     typeof input === "string"
       ? input
@@ -105,11 +106,26 @@ window.fetch = async (input, init) => {
     method === "DELETE" &&
     target.origin === window.location.origin &&
     target.pathname === "/auth/session";
-  try {
-    return await originalFetch(input, init);
-  } finally {
-    if (isLogout) window.location.assign("/ops/logout");
-  }
+  if (!isLogout) return originalFetch(input, init);
+  return (async () => {
+    let timer: number | undefined;
+    try {
+      // Even a hung/failed Mercur DELETE must not strand an operator on the dashboard.
+      await Promise.race([
+        originalFetch(input, init).then(() => {}, () => {}),
+        new Promise<void>((resolve) => {
+          timer = window.setTimeout(resolve, 8000);
+        }),
+      ]);
+    } catch {
+      // /ops/logout still revokes the operator session and clears both cookies.
+    } finally {
+      if (timer !== undefined) window.clearTimeout(timer);
+      window.location.replace("/ops/logout");
+    }
+    // Keep Mercur's SPA onSuccess navigation from replacing the pending full-page sign-out.
+    return new Promise<Response>(() => {});
+  })();
 };
 
 const rootElement = document.getElementById("root");
