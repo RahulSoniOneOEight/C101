@@ -1,0 +1,94 @@
+change_id: CHG-109
+revision: 1
+status: implemented-local-qc-awaiting-release-approval
+request: >-
+  QC the seller portal for the admin-console class of login/boot issues and apply
+  the human-readable list standards to seller pages.
+type: seller-portal-boot-and-list-standards
+requested_by: human-requester
+approval_required: true
+implementation_authorized: true
+production_release_authorized: false
+lane: B
+environment: local-preview
+scope_lock:
+  allowed_paths:
+  - services/backend/apps/vendor/index.html
+  - services/backend/apps/vendor/vite.config.ts
+  - services/backend/apps/vendor/src/main.tsx
+  - services/backend/apps/vendor/src/components/seller-ui.tsx
+  - services/backend/apps/vendor/src/lib/format.ts
+  - services/backend/apps/vendor/src/routes/shipments/page.tsx
+  - services/backend/apps/vendor/src/routes/shipments/[id]/page.tsx
+  - services/backend/apps/vendor/src/routes/returns/page.tsx
+  - services/backend/apps/vendor/src/routes/returns/[id]/page.tsx
+  - services/backend/apps/vendor/src/routes/cod/page.tsx
+  - services/backend/apps/vendor/src/routes/delivery-rates/page.tsx
+  - services/hosted/nginx.conf.template
+  - client-projects/client101/changes/CHG-109.yaml
+  - client-projects/client101/evidence/CHG-109/seller-portal-qc.md
+  - client-projects/client101/workflow/workflow-state.yaml
+outcome:
+  - Seller login/open boots show neutral progress after 5s and recovery after 60s instead of a blank page.
+  - A failed seller script or React render shows a readable recovery state.
+  - Seller assets use the explicit /seller/ base and are served with no-store/nosniff at the proxy.
+  - Seller shipment/return/COD rows lead with short copyable references instead of full UUIDs.
+  - Seller list pages have captions, shared IST dates, human status labels, search/status filters where applicable, and empty/error states.
+  - Shipment detail uses human seller scope and IST dates; return detail uses IST dates and role labels.
+  - Delivery rates use the shared date formatter and human updater labels.
+verification_plan:
+  - Vendor production build and changed-file lint.
+  - Boot-shell browser QC for normal, slow and failed module scenarios.
+  - Production-configured vendor bundle QC with mocked seller identity for shipments, returns, COD and delivery rates.
+  - Staged nginx syntax and seller HTML/asset/gate checks.
+  - Live seller login page normal-render check.
+preview_result:
+  vendor_build: pass
+  changed_file_lint: pass-with-preexisting-react-refresh-rule-disabled
+  boot_shell_qc:
+    normal: pass
+    slow_shows_progress: pass
+    failed_module_shows_recovery: pass
+  production_configured_pages_qc:
+    shipments: pass-human-refs-caption-search-empty-state
+    returns: pass-human-refs-caption-status-filter
+    cod: pass-human-refs-caption-status
+    delivery_rates: pass-caption-date-label
+    page_errors: 0
+    api_requests: 19
+  staged_nginx:
+    syntax: pass
+    seller_login_200_no_store: pass
+    seller_asset_200_no_store_nosniff: pass
+    seller_illustration_200: pass
+    admin_api_401: pass
+    dashboard_302_sso: pass
+    wrong_host_404: pass
+  live_seller_login:
+    render: pass
+    email_password_form: pass
+    page_errors: 0
+    note: normal live page loaded; boot fallback tests used the local shell because the module cannot be failed on production without altering traffic
+other_seller_pages_audit:
+  fixed:
+    - shipments-list
+    - shipments-detail-dates-and-scope
+    - returns-list
+    - returns-detail-dates-and-actor-role
+    - cod-list
+    - delivery-rates
+  already_mercur_human_ui:
+    - products-new
+    - product-studio
+    - onboarding-register-login
+production_release:
+  status: not-deployed
+  reason: Awaiting a separate production release authorization and seller-login rehearsal.
+residual_limitations:
+  - A real authenticated seller login/logout journey still needs seller credentials.
+  - Seller shipment/return lists have no pagination yet.
+  - Short references are derived from UUID suffixes; the canonical ID remains copyable.
+  - A missing seller asset still returns 200 text/html; nosniff plus the boot fallback recovers it.
+  - The seller HTML/asset cache policy change is proxy-only and has not been deployed.
+code_commit: 014efdff
+evidence: client-projects/client101/evidence/CHG-109/seller-portal-qc.md

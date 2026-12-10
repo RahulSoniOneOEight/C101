@@ -919,3 +919,33 @@ active_changes:
     - reconciliation-search-pagination
     - seller-activity-event-search
   production_release: deployed-verified
+
+- change_id: CHG-109
+  status: implemented-local-qc-awaiting-release-approval
+  approval_required: true
+  implementation_authorized: true
+  production_release_authorized: false
+  scope: seller-portal-boot-and-human-readable-lists
+  lane: B
+  proposal: client-projects/client101/changes/CHG-109.yaml
+  evidence: client-projects/client101/evidence/CHG-109/seller-portal-qc.md
+  code_commit: 014efdff
+  qc:
+    vendor_build: pass
+    changed_file_lint: pass
+    boot_shell: pass-normal-slow-failed
+    seller_pages: pass-shipments-returns-cod-delivery-rates
+    staged_nginx: pass
+    live_seller_login_render: pass
+    page_errors: 0
+  pages_fixed:
+    - seller-boot-shell
+    - seller-shipments
+    - seller-returns
+    - seller-cod
+    - seller-delivery-rates
+    - seller-shipment-and-return-detail-formatting
+  follow_up:
+    - real-authenticated-seller-login-logout
+    - seller-list-pagination
+  production_release: not-deployed
