@@ -12,11 +12,17 @@ import type { RouteConfig } from "@mercurjs/dashboard-sdk";
 import { SingleColumnPage } from "@mercurjs/dashboard-shared";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
+import {
+  CopyableId,
+  TestDataBanner,
+} from "../../components/admin-primitives";
+import { formatMoneyMinor, titleCaseLabel } from "../../lib/format";
 
 declare const __BACKEND_URL__: string;
 
 type Row = {
   sellerId: string;
+  seller_name?: string | null;
   adminDuesMinor: number;
   trytonDuesMinor: number;
   duesDifferenceMinor: number;
@@ -35,6 +41,7 @@ type Reconciliation = {
   adminReceiptsTotalMinor: number;
   trytonReceiptsTotalMinor: number;
   unexplainedDifferenceMinor: number;
+  test_data?: boolean;
 };
 
 export const config: RouteConfig = {
@@ -63,11 +70,6 @@ async function fetchReconciliation(
   return (await response.json()) as Reconciliation;
 }
 
-const money = (minor: number) =>
-  `₹${(minor / 100).toLocaleString("en-IN", {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  })}`;
 const statusColor = (status: Row["status"]) => (status === "matched" ? "green" : "red");
 
 export default function ReconciliationPage() {
@@ -133,6 +135,9 @@ export default function ReconciliationPage() {
             </Button>
           </div>
         </div>
+        <TestDataBanner visible={Boolean(data?.test_data)}>
+          This reconciliation view is running against simulated accounting data.
+        </TestDataBanner>
 
         {data ? (
           <div
@@ -164,7 +169,7 @@ export default function ReconciliationPage() {
                   {label}
                 </Text>
                 <Text size="large" weight="plus">
-                  {money(Number(value))}
+                  {formatMoneyMinor(Number(value))}
                 </Text>
               </div>
             ))}
@@ -182,7 +187,7 @@ export default function ReconciliationPage() {
                 Unexplained difference
               </Text>
               <Text size="large" weight="plus">
-                {money(totalDifference)}
+                {formatMoneyMinor(totalDifference)}
               </Text>
             </div>
           </div>
@@ -202,7 +207,8 @@ export default function ReconciliationPage() {
           </Text>
         ) : (
           <div className="overflow-x-auto">
-            <Table>
+            <Table aria-label="Admin and Tryton reconciliation">
+              <caption className="sr-only">Admin and Tryton reconciliation</caption>
               <Table.Header>
                 <Table.Row>
                   <Table.HeaderCell>Seller</Table.HeaderCell>
@@ -218,20 +224,23 @@ export default function ReconciliationPage() {
               <Table.Body>
                 {data?.rows.map((row) => (
                   <Table.Row key={row.sellerId}>
-                    <Table.Cell>
+                    <Table.Cell className="min-w-[180px]">
                       <Text size="small" weight="plus">
-                        {row.sellerId}
+                        {row.seller_name ?? "Seller account"}
                       </Text>
+                      <div className="mt-1">
+                        <CopyableId value={row.sellerId} label="seller ID" />
+                      </div>
                     </Table.Cell>
-                    <Table.Cell>{money(row.adminDuesMinor)}</Table.Cell>
-                    <Table.Cell>{money(row.trytonDuesMinor)}</Table.Cell>
-                    <Table.Cell>{money(row.duesDifferenceMinor)}</Table.Cell>
-                    <Table.Cell>{money(row.adminReceiptsMinor)}</Table.Cell>
-                    <Table.Cell>{money(row.trytonReceiptsMinor)}</Table.Cell>
-                    <Table.Cell>{money(row.receiptsDifferenceMinor)}</Table.Cell>
+                    <Table.Cell>{formatMoneyMinor(row.adminDuesMinor)}</Table.Cell>
+                    <Table.Cell>{formatMoneyMinor(row.trytonDuesMinor)}</Table.Cell>
+                    <Table.Cell>{formatMoneyMinor(row.duesDifferenceMinor)}</Table.Cell>
+                    <Table.Cell>{formatMoneyMinor(row.adminReceiptsMinor)}</Table.Cell>
+                    <Table.Cell>{formatMoneyMinor(row.trytonReceiptsMinor)}</Table.Cell>
+                    <Table.Cell>{formatMoneyMinor(row.receiptsDifferenceMinor)}</Table.Cell>
                     <Table.Cell>
                       <StatusBadge color={statusColor(row.status)}>
-                        {row.status}
+                        {titleCaseLabel(row.status)}
                       </StatusBadge>
                     </Table.Cell>
                   </Table.Row>

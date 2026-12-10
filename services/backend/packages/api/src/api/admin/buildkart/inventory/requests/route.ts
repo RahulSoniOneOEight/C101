@@ -6,6 +6,10 @@ import { ContainerRegistrationKeys } from "@medusajs/framework/utils";
 import { experienceAdminFetch } from "../../../../../lib/experience-admin";
 import { resolveActingFor } from "../../../../../lib/acting-for";
 import { hasPermission } from "../../../../../lib/rbac";
+import {
+  loadSellerNames,
+  sellerDisplayName,
+} from "../../../../../lib/seller-names";
 
 type InventoryRequest = {
   offer_id?: string;
@@ -42,7 +46,28 @@ export async function GET(
     actorId,
     query: query.toString(),
   });
-  res.status(result.status).json(result.body as never);
+  if (result.status >= 400) {
+    res.status(result.status).json(result.body as never);
+    return;
+  }
+  const body = result.body as {
+    items?: Array<Record<string, unknown> & { seller_id?: string | null }>;
+    [key: string]: unknown;
+  };
+  const items = Array.isArray(body.items) ? body.items : [];
+  const sellerNames = await loadSellerNames(
+    req.scope,
+    items.map((item) => item.seller_id ?? null),
+  );
+  res.status(result.status).json({
+    ...body,
+    items: items.map((item) => ({
+      ...item,
+      seller_name: item.seller_id
+        ? sellerDisplayName(sellerNames, item.seller_id)
+        : null,
+    })),
+  });
 }
 
 export async function POST(

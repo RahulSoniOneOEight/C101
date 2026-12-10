@@ -4,6 +4,10 @@ import type {
 } from "@medusajs/framework/http";
 import { experienceAdminFetch } from "../../../../../../lib/experience-admin";
 import { hasPermission } from "../../../../../../lib/rbac";
+import {
+  loadSellerNames,
+  sellerDisplayName,
+} from "../../../../../../lib/seller-names";
 
 /** Admin-vs-Tryton COD dues/receipts reconciliation monitor. */
 export async function GET(
@@ -24,5 +28,26 @@ export async function GET(
     actorId: req.auth_context?.actor_id,
     query: query.toString() || undefined,
   });
-  res.status(result.status).json(result.body as never);
+  if (result.status >= 400) {
+    res.status(result.status).json(result.body as never);
+    return;
+  }
+  const body = result.body as {
+    rows?: Array<Record<string, unknown> & { sellerId?: string }>;
+    [key: string]: unknown;
+  };
+  const rows = Array.isArray(body.rows) ? body.rows : [];
+  const sellerNames = await loadSellerNames(
+    req.scope,
+    rows.map((row) => row.sellerId),
+  );
+  res.status(result.status).json({
+    ...body,
+    rows: rows.map((row) => ({
+      ...row,
+      seller_name: row.sellerId
+        ? sellerDisplayName(sellerNames, row.sellerId)
+        : null,
+    })),
+  });
 }

@@ -10,6 +10,8 @@ import type { RouteConfig } from "@mercurjs/dashboard-sdk";
 import { SingleColumnPage } from "@mercurjs/dashboard-shared";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
+import { TestDataBanner } from "../../components/admin-primitives";
+import { formatDateTime } from "../../lib/format";
 
 declare const __BACKEND_URL__: string;
 
@@ -38,6 +40,11 @@ type B2bSnapshot = {
   moq?: number | null;
   tiers?: B2bTier[];
   price_list_id?: string | null;
+};
+
+type ActivityResponse = {
+  items: ActivityEvent[];
+  test_data?: boolean;
 };
 
 type ActivityEvent = {
@@ -87,14 +94,14 @@ export const config: RouteConfig = {
 
 const backend = __BACKEND_URL__.replace(/\/$/, "");
 
-async function fetchActivity(): Promise<ActivityEvent[]> {
+async function fetchActivity(): Promise<ActivityResponse> {
   const response = await fetch(
     `${backend}/admin/buildkart/seller-activity?limit=100&event_type=seller.`,
     { credentials: "include" },
   );
   if (!response.ok) throw new Error(`Activity request failed (${response.status}).`);
-  const body = (await response.json()) as { items?: ActivityEvent[] };
-  return body.items ?? [];
+  const body = (await response.json()) as ActivityResponse;
+  return { items: body.items ?? [], test_data: body.test_data };
 }
 
 const money = (amount?: number | null) =>
@@ -180,17 +187,6 @@ function roleLabel(role?: string): string {
   return role ? role.charAt(0).toUpperCase() + role.slice(1) : "Unknown role";
 }
 
-function formatWhen(value: string): string {
-  return new Date(value).toLocaleString("en-IN", {
-    day: "2-digit",
-    month: "short",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-    timeZoneName: "short",
-  });
-}
-
 export default function SellerActivityPage() {
   const activity = useQuery({
     queryKey: ["buildkart", "seller-activity"],
@@ -205,7 +201,6 @@ export default function SellerActivityPage() {
           <div>
             <div className="flex flex-wrap items-center gap-2">
               <Heading level="h1">Seller health</Heading>
-              <StatusBadge color="orange">Simulated data</StatusBadge>
             </div>
             <Text size="small" className="mt-1 text-ui-fg-subtle">
               Seller listing and price changes, newest first. Seller, product
@@ -218,9 +213,13 @@ export default function SellerActivityPage() {
             </Text>
           </div>
           <StatusBadge color="grey">
-            {activity.data?.length ?? 0} changes
+            {activity.data?.items.length ?? 0} changes
           </StatusBadge>
         </div>
+        <TestDataBanner visible={Boolean(activity.data?.test_data)}>
+          Seller activity is a simulated read model. Use the linked seller or offer
+          record for the canonical edit.
+        </TestDataBanner>
 
         {activity.isPending ? (
           <Text size="small" className="px-6 py-8 text-ui-fg-subtle">
@@ -230,16 +229,18 @@ export default function SellerActivityPage() {
           <Text size="small" className="px-6 py-8 text-ui-fg-error">
             Could not load seller activity.
           </Text>
-        ) : (activity.data?.length ?? 0) === 0 ? (
+        ) : (activity.data?.items.length ?? 0) === 0 ? (
           <Text size="small" className="px-6 py-8 text-ui-fg-subtle">
             No seller activity recorded yet.
           </Text>
         ) : (
           <div className="overflow-x-auto">
             <Table
+              aria-label="Seller activity"
               className="w-full table-fixed"
               style={{ minWidth: "960px" }}
             >
+              <caption className="sr-only">Seller activity</caption>
               <Table.Header>
                 <Table.Row>
                   <Table.HeaderCell className="w-[150px]">When</Table.HeaderCell>
@@ -257,7 +258,7 @@ export default function SellerActivityPage() {
                 </Table.Row>
               </Table.Header>
               <Table.Body>
-                {activity.data?.map((event) => {
+                {activity.data?.items.map((event) => {
                   const sellerId = event.payload.seller_id;
                   const sellerName =
                     event.seller?.name ?? sellerId ?? "Unknown seller";
@@ -312,7 +313,7 @@ export default function SellerActivityPage() {
                   return (
                     <Table.Row key={event.id}>
                       <Table.Cell className="whitespace-nowrap align-top">
-                        <Text size="small">{formatWhen(event.occurred_at)}</Text>
+                        <Text size="small">{formatDateTime(event.occurred_at)}</Text>
                       </Table.Cell>
                       <Table.Cell className="align-top">
                         <span title={sellerName}>
