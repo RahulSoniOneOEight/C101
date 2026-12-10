@@ -1,6 +1,6 @@
 change_id: CHG-105
 revision: 1
-status: approved-for-gated-release
+status: production-deployed-smoke-verified-awaiting-operator-uat
 request: >-
   Make the production operator console login and logout resilient when the dashboard
   bundle loads slowly, a Mercur session has expired, or the logout request fails.
@@ -28,6 +28,8 @@ scope_lock:
   - services/backend/apps/admin/src/main.tsx
   - services/hosted/nginx.conf.template
   - client-projects/client101/changes/CHG-105.yaml
+  - client-projects/client101/evidence/CHG-105/release-and-qc.md
+  - client-projects/client101/workflow/workflow-state.yaml
 outcome:
   - Cloudflare Access and BazarBee TOTP remain required; no API route, gate, or cookie lifetime changes.
   - A slow console boot shows neutral progress before offering retry or sign-out rather than falsely claiming JavaScript failed after 15 seconds.
@@ -52,9 +54,31 @@ preview_result:
   login_illustration: pass-svg-loaded-natural-width-856
   staged_nginx: pass-syntax-svg-200-neighbor-302-admin-api-401
 production_release:
-  status: authorized-not-deployed
-  live_image: bazarbee-prod-medusa:7a78dd59-ops-login-logout
+  status: deployed-smoke-verified-awaiting-authenticated-uat
+  deployed_at_utc: '2026-12-10T12:59:48Z'
+  image: bazarbee-prod-medusa:19e5e162-ops-reliable
+  image_id: sha256:64dfc71c26b112045997e0da64ff6fcb306204e536f5cc72c3b7bf44d22bcc5a
+  image_source_commit: 19e5e162
+  proxy_source_commit: ce765dd3
+  previous_image: bazarbee-prod-medusa:7a78dd59-ops-login-logout
+  admin_entry: assets/index-C30p0KU1.js
+  env_backup: /opt/bazarbee-production/.env.bak-ops-19e5e162-20261210T125929Z
+  proxy_backup: /opt/bazarbee-production/nginx.conf.template.bak-ops-19e5e162-20261210T125929Z
+  database_backup: /opt/bazarbee-backups/medusa-pre-ops-19e5e162-20261210T125929Z.dump
+  database_backup_validated: pg_restore-list-pass
+  smoke:
+    api_healthy: pass
+    experience_api_healthy: pass
+    dashboard_asset_200_no_store: pass
+    login_illustration_svg_200: pass-origin
+    access_perimeter_302_without_session: pass
+    admin_api_401_without_totp: pass
+    logout_clears_both_cookies_303: pass-without-authenticated-session
+    storefront_and_search_200: pass
+    proxy_errors: none-in-five-minute-check
+  authenticated_operator_browser_uat: pending
 residual_limitations:
   - A full live TOTP-to-console-to-logout journey requires an operator to authenticate in their own browser.
   - The user's earlier intermittent delay is not fully explained by server logs; the new progress state prevents a false failure message but does not reduce the vendor bundle size.
   - The local Medusa config fallback omits Mercur routes; the production-configured candidate image separately rendered the login form in an offline browser rehearsal.
+evidence: client-projects/client101/evidence/CHG-105/release-and-qc.md

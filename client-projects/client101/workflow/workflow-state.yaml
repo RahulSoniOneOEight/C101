@@ -798,3 +798,20 @@ active_changes:
     - b2b-checkout-shows-no-fee-before-placement
     - b2b-discount-display-rounding
     - admin-labels-b2b-order-as-b2c-storefront
+
+- change_id: CHG-105
+  status: production-deployed-smoke-verified-awaiting-operator-uat
+  approval_required: true
+  approved_by: human-requester
+  approved_at_utc: '2026-12-10T12:28:29Z'
+  scope: ops-console-boot-login-illustration-and-synchronous-logout
+  lane: E
+  proposal: client-projects/client101/changes/CHG-105.yaml
+  evidence: client-projects/client101/evidence/CHG-105/release-and-qc.md
+  image_source_commit: 19e5e162
+  proxy_source_commit: ce765dd3
+  image: bazarbee-prod-medusa:19e5e162-ops-reliable
+  deployed_at_utc: '2026-12-10T12:59:48Z'
+  production_release_authorized: true
+  production_smoke: pass
+  authenticated_operator_browser_uat: pending
