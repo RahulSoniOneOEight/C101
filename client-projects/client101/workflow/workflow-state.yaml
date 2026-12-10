@@ -883,3 +883,32 @@ active_changes:
     - bulk-fulfillment-mutations
     - server-side-pagination-for-shipments-and-returns
   production_release: deployed-verified
+
+- change_id: CHG-108
+  status: implemented-local-qc-awaiting-release-approval
+  approval_required: true
+  implementation_authorized: true
+  production_release_authorized: false
+  scope: admin-remaining-human-readable-list-standards
+  lane: B
+  proposal: client-projects/client101/changes/CHG-108.yaml
+  evidence: client-projects/client101/evidence/CHG-108/remaining-admin-qc.md
+  code_commit: 19fecfc9
+  qc:
+    admin_build: pass
+    api_typecheck: pass
+    changed_file_lint: pass
+    browser_qc: pass
+    screenshots: reviewed-inventory-seller-activity-reconciliation
+    page_errors: 0
+  pages_fixed:
+    - inventory-requests
+    - seller-activity
+    - reconciliation
+  follow_up_pages:
+    - cod
+    - procurement
+    - settlement-statements-search-filter
+    - reconciliation-search-pagination
+    - seller-activity-event-search
+  production_release: not-deployed

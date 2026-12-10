@@ -1,0 +1,70 @@
+change_id: CHG-108
+revision: 1
+status: implemented-local-qc-awaiting-release-approval
+request: >-
+  Apply the CHG-107 human-readable list standards to the remaining inventory,
+  seller-activity and reconciliation pages.
+type: admin-remaining-list-standards
+requested_by: human-requester
+approval_required: true
+implementation_authorized: true
+production_release_authorized: false
+lane: B
+environment: local-preview
+scope_lock:
+  allowed_paths:
+  - services/backend/apps/admin/src/routes/inventory-requests/page.tsx
+  - services/backend/apps/admin/src/routes/seller-activity/page.tsx
+  - services/backend/apps/admin/src/routes/reconciliation/page.tsx
+  - services/backend/packages/api/src/api/admin/buildkart/inventory/requests/route.ts
+  - services/backend/packages/api/src/api/admin/buildkart/finance/reconciliation/cod/route.ts
+  - client-projects/client101/changes/CHG-108.yaml
+  - client-projects/client101/evidence/CHG-108/remaining-admin-qc.md
+  - client-projects/client101/workflow/workflow-state.yaml
+outcome:
+  - Inventory requests show a resolved seller or company name first; seller and requester IDs are copyable secondary metadata.
+  - Inventory requests have search, status filters, pagination, shared date/status formatting, an API-driven demo banner and a table caption.
+  - Seller activity uses the shared IST date formatter, an API-driven demo banner and a table caption.
+  - Reconciliation resolves seller names, keeps the seller ID copyable, uses shared money/status formatting and has a table caption/test banner.
+verification_plan:
+  - Admin production build.
+  - API proxy typecheck.
+  - Changed-file lint.
+  - Mocked browser QC for inventory search/status filters, seller activity formatting and reconciliation seller names/status.
+  - Visual review of populated inventory, seller-activity and reconciliation screenshots.
+preview_result:
+  admin_build: pass
+  api_typecheck: pass
+  changed_file_lint: pass-with-preexisting-react-refresh-rule-disabled
+  browser_qc:
+    inventory_human_seller: pass
+    inventory_search: pass
+    inventory_status_filter: pass
+    inventory_caption: pass
+    seller_activity_shared_date: pass
+    seller_activity_demo_banner: pass
+    seller_activity_caption: pass
+    reconciliation_seller_names: pass
+    reconciliation_money_status: pass
+    page_errors: 0
+  screenshots: reviewed-inventory-seller-activity-reconciliation
+other_pages_audit:
+  already_acceptable:
+    - settlement-statements-resolves-seller-names-and-human-totals
+    - finance-reports-use-shared-money-formatting
+  follow_up_required:
+    - cod-raw-order-and-actor-identifiers-domain-review
+    - procurement-list-audit
+    - settlement-statements-search-filter-polish
+    - reconciliation-search-pagination
+    - seller-activity-event-type-search
+production_release:
+  status: not-deployed
+  reason: Awaiting a separate production release authorization and rehearsal.
+residual_limitations:
+  - Inventory requests paginate the loaded 200-row API window client-side.
+  - Reconciliation has no search/pagination yet.
+  - Seller activity has no event-type search yet.
+  - COD and procurement are audit-only pending domain review.
+  - No production deployment or data change was made by CHG-108.
+evidence: client-projects/client101/evidence/CHG-108/remaining-admin-qc.md
