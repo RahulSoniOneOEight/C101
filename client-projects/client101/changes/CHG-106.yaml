@@ -1,6 +1,6 @@
 change_id: CHG-106
 revision: 1
-status: approved-for-gated-release
+status: production-deployed-verified
 request: >-
   After a successful logout and fresh TOTP sign-in, the operator landed on
   /dashboard?sso=1 and saw "Cannot GET /dashboard". Make the re-login return
@@ -47,9 +47,28 @@ preview_result:
   admin_api: 401-json
   wrong_host: 404
 production_release:
-  status: authorized-not-deployed
-  proxy_source_commit: pending
+  status: deployed-verified
+  deployed_at_utc: '2026-12-10T14:13:11Z'
+  proxy_source_commit: a8b62e49
   live_proxy_before: ce765dd3
+  backup: /opt/bazarbee-production/nginx.conf.template.bak-ops-relogin-20261210T141307Z
+  smoke:
+    bare_dashboard_with_sso_301: pass
+    dashboard_root_302_gated: pass
+    dashboard_deep_link_302_gated: pass
+    login_illustration_200_svg: pass
+    admin_api_401_json: pass
+    wrong_host_404: pass
+    health_200: pass
+    storefront_200: pass
+    public_access_perimeter_302: pass
+  authenticated_browser:
+    dashboard_orders_rendered: pass
+    logout_landed_on_ops_login: pass
+    error_url_after_fix: /dashboard/orders
+    cannot_get_dashboard_after_fix: absent
+    console_boot_fallback_visible: false
+  rollback: restore the backup and reload the saved prior runtime nginx config.
 residual_limitations:
   - The experience API can still construct a slashless next value; nginx now normalizes the browser entry path. A future experience-api build should also normalize next at the SSO handler.
 evidence: client-projects/client101/evidence/CHG-106/re-login-slash.md

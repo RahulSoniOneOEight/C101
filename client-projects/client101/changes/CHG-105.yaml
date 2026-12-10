@@ -1,6 +1,6 @@
 change_id: CHG-105
 revision: 1
-status: production-deployed-smoke-verified-awaiting-operator-uat
+status: production-deployed-verified
 request: >-
   Make the production operator console login and logout resilient when the dashboard
   bundle loads slowly, a Mercur session has expired, or the logout request fails.
@@ -76,9 +76,14 @@ production_release:
     logout_clears_both_cookies_303: pass-without-authenticated-session
     storefront_and_search_200: pass
     proxy_errors: none-in-five-minute-check
-  authenticated_operator_browser_uat: pending
+  authenticated_operator_browser_uat: pass
+  authenticated_operator_browser_evidence: >-
+    Access and TOTP completed by the operator; the console shell and assets loaded,
+    Orders rendered, and the UI logout reached /ops/login. That run also exposed a
+    re-login 404 at /dashboard?sso=1, fixed and verified under CHG-106.
+  follow_up_fix: CHG-106
 residual_limitations:
-  - A full live TOTP-to-console-to-logout journey requires an operator to authenticate in their own browser.
+  - The direct network path from the operator's computer intermittently stalled on IPv6 and sometimes IPv4; the authenticated pass used an SSH SOCKS tunnel to the production server. This is a client-network condition, not a production gate change.
   - The user's earlier intermittent delay is not fully explained by server logs; the new progress state prevents a false failure message but does not reduce the vendor bundle size.
   - The local Medusa config fallback omits Mercur routes; the production-configured candidate image separately rendered the login form in an offline browser rehearsal.
 evidence: client-projects/client101/evidence/CHG-105/release-and-qc.md

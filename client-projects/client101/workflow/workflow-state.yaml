@@ -800,7 +800,7 @@ active_changes:
     - admin-labels-b2b-order-as-b2c-storefront
 
 - change_id: CHG-105
-  status: production-deployed-smoke-verified-awaiting-operator-uat
+  status: production-deployed-verified
   approval_required: true
   approved_by: human-requester
   approved_at_utc: '2026-12-10T12:28:29Z'
@@ -814,4 +814,24 @@ active_changes:
   deployed_at_utc: '2026-12-10T12:59:48Z'
   production_release_authorized: true
   production_smoke: pass
-  authenticated_operator_browser_uat: pending
+  authenticated_operator_browser_uat: pass
+  authenticated_browser_result: dashboard-and-orders-rendered-logout-landed-on-ops-login
+  follow_up_change: CHG-106
+  follow_up_reason: re-login-from-bare-dashboard-returned-express-404
+
+- change_id: CHG-106
+  status: production-deployed-verified
+  approval_required: true
+  approved_by: human-requester
+  approved_at_utc: '2026-12-10T14:12:36Z'
+  scope: ops-console-relogin-trailing-slash-redirect
+  lane: E
+  proposal: client-projects/client101/changes/CHG-106.yaml
+  evidence: client-projects/client101/evidence/CHG-106/re-login-slash.md
+  proxy_source_commit: a8b62e49
+  previous_proxy_source_commit: ce765dd3
+  deployed_at_utc: '2026-12-10T14:13:11Z'
+  production_release_authorized: true
+  production_smoke: pass
+  authenticated_browser_uat: pass-error-url-now-lands-on-dashboard-orders
+  backup: /opt/bazarbee-production/nginx.conf.template.bak-ops-relogin-20261210T141307Z
