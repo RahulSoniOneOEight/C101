@@ -5,9 +5,70 @@
     <link rel="icon" type="image/svg+xml" href="/public/logo.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Mercur Admin</title>
+    <!-- React cannot catch a failed entry module or a cached HTML response masquerading as JS.
+         This independent shell makes a failed console boot visible and recoverable. -->
+    <script>
+      (() => {
+        let failure = "";
+        const rootHasContent = () =>
+          (document.getElementById("root")?.innerText.trim().length ?? 0) > 20;
+        const fallback = () => document.getElementById("console-boot-fallback");
+        const show = () => {
+          if (rootHasContent()) return;
+          const panel = fallback();
+          if (!panel) return;
+          panel.hidden = false;
+          panel.querySelector("[data-boot-detail]").textContent =
+            failure ||
+            (document.documentElement.dataset.consoleBoot === "started"
+              ? "The console started but did not finish loading."
+              : "The console JavaScript did not start.");
+        };
+        window.addEventListener(
+          "error",
+          (event) => {
+            const target = event.target;
+            failure =
+              target instanceof HTMLScriptElement || target instanceof HTMLLinkElement
+                ? "A console script or stylesheet could not load."
+                : event.message || "The console could not start.";
+            show();
+          },
+          true,
+        );
+        window.addEventListener("unhandledrejection", (event) => {
+          failure = String(event.reason?.message || event.reason || "A console request failed.").slice(
+            0,
+            300,
+          );
+          show();
+        });
+        document.addEventListener("DOMContentLoaded", () => {
+          const root = document.getElementById("root");
+          if (root) {
+            new MutationObserver(() => {
+              if (rootHasContent() && fallback()) fallback().hidden = true;
+            }).observe(root, { childList: true, subtree: true, characterData: true });
+          }
+        });
+        setTimeout(show, 15000);
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>
+    <div
+      id="console-boot-fallback"
+      hidden
+      role="alert"
+      style="box-sizing:border-box;max-width:520px;margin:10vh auto;padding:24px;font:16px system-ui,sans-serif;color:#18181b"
+    >
+      <h1 style="font-size:20px">The console did not finish loading</h1>
+      <p data-boot-detail></p>
+      <p>No work was lost. Retry the console, or sign out and authenticate again.</p>
+      <button type="button" onclick="location.replace('/dashboard/?recovery=' + Date.now())">Retry console</button>
+      <a href="/ops/logout" style="margin-left:16px">Sign out</a>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

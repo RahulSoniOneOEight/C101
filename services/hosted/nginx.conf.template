@@ -19,13 +19,6 @@ http {
 
   # Origin lock for the operator host. Cloudflare adds X-Bazarbee-Edge for ops.gobazarbee.com; a
   # direct request to the origin with a spoofed Host header does not carry it and is rejected.
-  # nginx turns $cookie_* names into underscores, so a dotted cookie like connect.sid cannot be
-  # read that way (the variable would look for "connect_sid"). Match the header directly.
-  map $http_cookie $bz_console_cookie {
-    default 0;
-    "~*(^|;\s*)connect\.sid=" 1;
-  }
-
   map $host $edge_ops_host {
     default 0;
     "$PUBLIC_OPS_HOSTNAME" 1;
@@ -71,9 +64,10 @@ http {
     # Unauthenticated gated requests go to the TOTP page. The login handler redirects an
     # unenrolled user onward to /ops/enroll.
     location @ops_login_redirect {
-      # A request that needs the operator session and has none is a signed-out request: end any
-      # stale console cookie here as well, so a logout cannot leave the browser half-signed-in.
+      # A request that needs the operator session and has none is a signed-out request: clear both
+      # cookies so a stale Mercur session cannot suppress the next SSO mint.
       add_header Set-Cookie "bz_ops_session=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0" always;
+      add_header Set-Cookie "connect.sid=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0" always;
       # Old invite links carry ?token=..., which $uri drops. Point the invite path at the stable
       # entry that resolves the token server-side instead of losing it.
       if ($uri ~ ^/dashboard/invite) { return 302 https://$host/ops/login?next=/ops/invite; }
@@ -109,6 +103,9 @@ http {
     # console logs out with DELETE /auth/session, mirrored here to the revoking endpoint.
     location = /__ops_logout {
       internal;
+      # Mirrored subrequests inherit the original HTTP method. A POST /auth/session is a
+      # Mercur login, not a logout; revoking it here breaks the sign-in flow.
+      if ($request_method != DELETE) { return 204; }
       proxy_pass http://experience_api/ops/logout;
       proxy_method GET;
       proxy_pass_request_body off;
@@ -160,6 +157,15 @@ http {
     # execute as a module ("MIME type text/html"), leaving the user stuck on the dead screen.
     location ~ ^/dashboard/assets(/|$) {
       if ($host != $PUBLIC_OPS_HOSTNAME) { return 404; }
+      # A conditional 304 reuses the browser's old module bytes. Force fresh modules while
+      # resolving blank boots, and refuse to execute HTML returned for a missing asset.
+      proxy_set_header If-None-Match "";
+      proxy_set_header If-Modified-Since "";
+      proxy_hide_header Cache-Control;
+      proxy_hide_header ETag;
+      proxy_hide_header Last-Modified;
+      add_header Cache-Control "no-store, max-age=0" always;
+      add_header X-Content-Type-Options "nosniff" always;
       proxy_pass http://medusa_api;
     }
 
@@ -178,17 +184,16 @@ http {
     location ~ ^/(dashboard|admin)(/|$) {
       if ($host != $PUBLIC_OPS_HOSTNAME) { return 404; }
 
-      # Passwordless console entry. With an operator session but no Mercur session yet, mint one at
-      # /ops/sso and come back. Asset and API paths are left alone so an in-app XHR never gets a
-      # redirect to an HTML page.
+      # Passwordless console entry. On every full-page dashboard navigation, mint a fresh Mercur
+      # session at /ops/sso and come back once. A connect.sid cookie alone is not proof that its
+      # Redis session is still alive; using cookie presence stranded stale sessions after TOTP.
+      # Asset and API paths are separate locations and are never redirected to an HTML page.
       set $bz_console_entry 0;
       if ($uri ~ ^/dashboard(/|$)) { set $bz_console_entry 1; }
       # Login and invite pages must stay reachable: an invitee has no console session yet, and a
       # failed mint must fall back to the password form instead of looping.
       if ($uri ~ ^/dashboard/(login|invite)) { set $bz_console_entry 0; }
       if ($http_accept !~* text/html) { set $bz_console_entry 0; }
-      if ($bz_console_cookie = 1) { set $bz_console_entry 0; }
-
       # Reaching the login page means "signed out": end the operator session here too, so a
       # logout that only deleted the Mercur session cannot be silently re-minted by /ops/sso.
       if ($uri = /dashboard/login) {
@@ -199,6 +204,14 @@ http {
       if ($arg_sso = 1) { set $bz_console_entry 0; }
       if ($bz_console_entry = 1) { return 302 /ops/sso?next=$request_uri; }
 
+      # The console shell must not be reused across releases with different hashed module
+      # names. In particular, a stale HTML shell can ask for an asset no longer in the image.
+      proxy_set_header If-None-Match "";
+      proxy_set_header If-Modified-Since "";
+      proxy_hide_header Cache-Control;
+      proxy_hide_header ETag;
+      proxy_hide_header Last-Modified;
+      add_header Cache-Control "no-store, max-age=0" always;
       auth_request /__ops_gate;
       error_page 401 = @ops_login_redirect;
       error_page 403 423 = @ops_denied;
@@ -212,8 +225,10 @@ http {
         add_header Set-Cookie "bz_ops_session=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0" always;
       }
       # Fire-and-forget: revoke the operator session in Redis as well. The mirrored response is
-      # ignored, so the console still gets Medusa's own logout result.
+      # ignored, so the console still gets Medusa's own logout result. /__ops_logout discards
+      # anything except DELETE, including POST /auth/session (which is a login).
       mirror /__ops_logout;
+      mirror_request_body off;
       proxy_pass http://medusa_api;
     }
 
@@ -238,6 +253,14 @@ http {
       # it for /erp/<db>/ requests.
       proxy_cookie_path ~^/(.*)$ /erp/$1;
       proxy_pass http://tryton_api/;
+    }
+
+    # A direct sign-out (including the HTML boot fallback) must clear both cookies. The upstream
+    # revokes bz_ops_session synchronously before redirecting to the login form.
+    location = /ops/logout {
+      if ($host != $PUBLIC_OPS_HOSTNAME) { return 404; }
+      add_header Set-Cookie "connect.sid=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0" always;
+      proxy_pass http://experience_api;
     }
 
     # Ops identity pages and their API endpoints authenticate with the ops session. nginx must not

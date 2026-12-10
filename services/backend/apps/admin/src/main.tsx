@@ -84,12 +84,13 @@ window.addEventListener("unhandledrejection", (event) => {
   console.error("[admin] unhandled rejection", event.reason);
 });
 
-// Logout clears the Mercur and ops sessions, then the console navigates to its own login
-// route. That route is meaningless here: the ops TOTP page is the only way back in. Send the
-// browser there directly, so logout always ends at the sign-in screen.
+// The HTML shell watches for failures that occur before this module can execute.
+document.documentElement.dataset.consoleBoot = "started";
+
+// Logout must revoke the ops session even if the Mercur session has already expired (and
+// DELETE /auth/session returns 401). The server-side endpoint revokes before redirecting.
 const originalFetch = window.fetch.bind(window);
 window.fetch = async (input, init) => {
-  const response = await originalFetch(input, init);
   const url =
     typeof input === "string"
       ? input
@@ -99,13 +100,16 @@ window.fetch = async (input, init) => {
   const method = (
     init?.method ?? (input instanceof Request ? input.method : "GET")
   ).toUpperCase();
-  if (response.ok && method === "DELETE" && url.includes("/auth/session")) {
-    // /ops/logout revokes the operator session in Redis before it redirects to the sign-in page.
-    // Going straight to /ops/login raced that revoke: the login handler sees a still-valid session
-    // and sends the browser back to /dashboard, so logout looks like it did nothing.
-    window.location.assign("/ops/logout");
+  const target = new URL(url, window.location.href);
+  const isLogout =
+    method === "DELETE" &&
+    target.origin === window.location.origin &&
+    target.pathname === "/auth/session";
+  try {
+    return await originalFetch(input, init);
+  } finally {
+    if (isLogout) window.location.assign("/ops/logout");
   }
-  return response;
 };
 
 const rootElement = document.getElementById("root");
