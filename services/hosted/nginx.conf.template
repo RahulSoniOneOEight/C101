@@ -221,9 +221,8 @@ http {
     # Logging out of the console must also end the operator session. Otherwise the next visit to
     # /dashboard is re-minted by /ops/sso and the person appears to be signed straight back in.
     location = /auth/session {
-      if ($request_method = DELETE) {
-        add_header Set-Cookie "bz_ops_session=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0" always;
-      }
+      # Keep the ops cookie until the browser reaches /ops/logout. Clearing it in this response
+      # made the following synchronous revocation receive no token; the async mirror could race.
       # Fire-and-forget: revoke the operator session in Redis as well. The mirrored response is
       # ignored, so the console still gets Medusa's own logout result. /__ops_logout discards
       # anything except DELETE, including POST /auth/session (which is a login).
