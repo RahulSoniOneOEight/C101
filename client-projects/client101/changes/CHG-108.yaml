@@ -1,14 +1,20 @@
 change_id: CHG-108
 revision: 1
-status: implemented-local-qc-awaiting-release-approval
+status: approved-for-gated-release
 request: >-
   Apply the CHG-107 human-readable list standards to the remaining inventory,
   seller-activity and reconciliation pages.
 type: admin-remaining-list-standards
 requested_by: human-requester
 approval_required: true
+approved_by: human-requester
+approved_at_utc: '2026-12-10T15:27:51Z'
+approval_source: chat-make-chg108-live
+approval_scope: >-
+  Admin-only production release of CHG-108, contingent on a production-configured
+  Medusa image, preflight artifact checks, rollback, and live smoke passing.
 implementation_authorized: true
-production_release_authorized: false
+production_release_authorized: true
 lane: B
 environment: local-preview
 scope_lock:
@@ -59,8 +65,10 @@ other_pages_audit:
     - reconciliation-search-pagination
     - seller-activity-event-type-search
 production_release:
-  status: not-deployed
-  reason: Awaiting a separate production release authorization and rehearsal.
+  status: authorized-pending-build
+  code_commit: 19fecfc9
+  previous_medusa_image: bazarbee-prod-medusa:61e552f6-admin-qc
+  experience_image_unchanged: bazarbee-prod-experience-api:ed902428-admin-qc
 residual_limitations:
   - Inventory requests paginate the loaded 200-row API window client-side.
   - Reconciliation has no search/pagination yet.
