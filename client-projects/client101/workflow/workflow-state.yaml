@@ -885,15 +885,22 @@ active_changes:
   production_release: deployed-verified
 
 - change_id: CHG-108
-  status: implemented-local-qc-awaiting-release-approval
+  status: production-deployed-verified
   approval_required: true
+  approved_by: human-requester
+  approved_at_utc: '2026-12-10T15:27:51Z'
   implementation_authorized: true
-  production_release_authorized: false
+  production_release_authorized: true
   scope: admin-remaining-human-readable-list-standards
   lane: B
   proposal: client-projects/client101/changes/CHG-108.yaml
   evidence: client-projects/client101/evidence/CHG-108/remaining-admin-qc.md
   code_commit: 19fecfc9
+  medusa_image: bazarbee-prod-medusa:19fecfc9-admin-qc
+  experience_image: bazarbee-prod-experience-api:ed902428-admin-qc
+  deployed_at_utc: '2026-12-10T15:33:52Z'
+  production_smoke: pass
+  authenticated_live_page_qc: pass
   qc:
     admin_build: pass
     api_typecheck: pass
@@ -911,4 +918,4 @@ active_changes:
     - settlement-statements-search-filter
     - reconciliation-search-pagination
     - seller-activity-event-search
-  production_release: not-deployed
+  production_release: deployed-verified

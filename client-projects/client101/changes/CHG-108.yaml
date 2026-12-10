@@ -1,6 +1,6 @@
 change_id: CHG-108
 revision: 1
-status: approved-for-gated-release
+status: production-deployed-verified
 request: >-
   Apply the CHG-107 human-readable list standards to the remaining inventory,
   seller-activity and reconciliation pages.
@@ -65,10 +65,30 @@ other_pages_audit:
     - reconciliation-search-pagination
     - seller-activity-event-type-search
 production_release:
-  status: authorized-pending-build
-  code_commit: 19fecfc9
+  status: deployed-verified
+  deployed_at_utc: '2026-12-10T15:33:52Z'
+  medusa_image: bazarbee-prod-medusa:19fecfc9-admin-qc
+  medusa_image_id: sha256:d4bcf8f0c4e7c967f2e4547b48341f89a8739de7ec1eb0a944421bc8782c6b60
   previous_medusa_image: bazarbee-prod-medusa:61e552f6-admin-qc
   experience_image_unchanged: bazarbee-prod-experience-api:ed902428-admin-qc
+  admin_entry: assets/index-D3bEevMT.js
+  env_backup: /opt/bazarbee-production/.env.bak-chg108-20261210T153347Z
+  database_backup: /opt/bazarbee-backups/medusa-pre-chg108-20261210T153347Z.dump
+  smoke:
+    medusa_api_healthy: pass
+    medusa_worker_running: pass
+    experience_api_untouched: pass
+    experience_api_endpoint_200: pass
+    admin_asset_200_no_store: pass
+    admin_api_401_json: pass
+    dashboard_302_sso_gate: pass
+    public_ops_302_access: pass
+    storefront_and_search_200: pass
+    proxy_errors_after_settle: none
+  live_authenticated_qc:
+    inventory_requests: pass-heading-caption-1-row-human-seller-copyable-id-demo-banner
+    seller_activity: pass-heading-demo-banner-no-fallback-empty-table
+    reconciliation: pass-heading-human-seller-no-fallback-empty-period
 residual_limitations:
   - Inventory requests paginate the loaded 200-row API window client-side.
   - Reconciliation has no search/pagination yet.
