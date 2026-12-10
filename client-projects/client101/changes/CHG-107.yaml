@@ -1,14 +1,21 @@
 change_id: CHG-107
 revision: 1
-status: implemented-local-qc-awaiting-release-approval
+status: approved-for-gated-release
 request: >-
   Make the operator fulfillment queue human-readable and apply the reusable
   admin list standards to the fulfillment cluster and order channels.
 type: admin-fulfillment-ux-and-api-projection
 requested_by: human-requester
 approval_required: true
+approved_by: human-requester
+approved_at_utc: '2026-12-10T14:58:24Z'
+approval_source: chat-make-live-and-proceed
+approval_scope: >-
+  Production release of the CHG-107 admin bundle and Experience API projection,
+  contingent on production-configured builds, pre-deploy checks, rollback, and
+  live smoke passing.
 implementation_authorized: true
-production_release_authorized: false
+production_release_authorized: true
 lane: B
 environment: local-preview
 scope_lock:
@@ -111,9 +118,11 @@ other_pages_audit:
     - settlement-statements-order-and-invoice-references
     - procurement-and-finance-list-audit
 production_release:
-  status: not-deployed
-  reason: Awaiting a separate production release authorization and release rehearsal.
-  code_commit: 0e358f69
+  status: authorized-pending-build
+  reason: Human-requester authorized a controlled release; build and rehearsal gates still apply.
+  code_commit: 34176c3a
+  previous_medusa_image: bazarbee-prod-medusa:19e5e162-ops-reliable
+  previous_experience_image: bazarbee-prod-experience-api:ef5a0795-sliding-session
 residual_limitations:
   - Saved views, a sticky table header and a column chooser remain open.
   - Bulk actions currently cover CSV export only; there are no bulk fulfillment mutations.
