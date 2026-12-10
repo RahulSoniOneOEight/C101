@@ -120,7 +120,7 @@ other_pages_audit:
 production_release:
   status: authorized-pending-build
   reason: Human-requester authorized a controlled release; build and rehearsal gates still apply.
-  code_commit: 34176c3a
+  code_commit: 61e552f6
   previous_medusa_image: bazarbee-prod-medusa:19e5e162-ops-reliable
   previous_experience_image: bazarbee-prod-experience-api:ef5a0795-sliding-session
 residual_limitations:

@@ -1,8 +1,8 @@
 # CHG-107 — fulfillment admin UX and API projection QC
 
-**State:** Implemented and locally QC'd; not deployed.
-**Commit:** `0e358f69` (implementation); this evidence commit follows.
-**Environment:** local admin build, mocked production-shaped browser data, no production data change.
+**State:** Implemented and locally QC'd; production release in progress.
+**Commit:** `61e552f6` (implementation + unlinked-checkout correction).
+**Environment:** local admin build, mocked production-shaped browser data, no production data change before release.
 
 ## Outcome
 
@@ -15,6 +15,8 @@ The fulfillment queue now leads with the operator's language instead of database
 - row actions scoped to the selected order group
 - API-driven demo banner
 - loading skeletons, error retry, empty state, CSV export and mobile cards
+- legacy rows without an order group use the identity directory for customer name/email,
+  a short checkout reference and a separate Unlinked view instead of raw cart UUIDs
 
 Shipments and returns now accept `?orderGroup=…` and `?order=…` so the
 fulfillment row actions stay scoped. Both use the shared date, money and status
@@ -44,6 +46,8 @@ The pure test covers:
 - return requested/in-progress/closed/rejected states
 - masked guest email, customer name, destination, item/seller counts, COD payment
   projection and view matching
+- legacy unlinked rows: identity fallback, "Unlinked checkout" label and exclusion
+  from the actionable Needs action count
 
 The mocked browser QC covers:
 

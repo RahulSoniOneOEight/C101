@@ -845,7 +845,7 @@ active_changes:
   lane: B
   proposal: client-projects/client101/changes/CHG-107.yaml
   evidence: client-projects/client101/evidence/CHG-107/fulfillment-admin-qc.md
-  code_commit: 0e358f69
+  code_commit: 61e552f6
   qc:
     admin_build: pass
     experience_api_typecheck: pass
