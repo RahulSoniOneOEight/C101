@@ -104,6 +104,18 @@ http {
       return 423 '{"type":"about:blank","title":"operator-locked","status":423,"detail":"This operator account is locked."}';
     }
 
+    # Signing out must end the operator session server-side, not just drop the cookie. A copied or
+    # restored bz_ops_session would otherwise keep minting console sessions until its TTL. The
+    # console logs out with DELETE /auth/session, mirrored here to the revoking endpoint.
+    location = /__ops_logout {
+      internal;
+      proxy_pass http://experience_api/ops/logout;
+      proxy_method GET;
+      proxy_pass_request_body off;
+      proxy_set_header Content-Length "";
+      proxy_set_header Cookie $http_cookie;
+    }
+
     # Internal auth_request target. Never exposed to browsers.
     location = /__ops_gate {
       internal;
@@ -199,6 +211,9 @@ http {
       if ($request_method = DELETE) {
         add_header Set-Cookie "bz_ops_session=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0" always;
       }
+      # Fire-and-forget: revoke the operator session in Redis as well. The mirrored response is
+      # ignored, so the console still gets Medusa's own logout result.
+      mirror /__ops_logout;
       proxy_pass http://medusa_api;
     }
 

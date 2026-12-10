@@ -100,7 +100,10 @@ window.fetch = async (input, init) => {
     init?.method ?? (input instanceof Request ? input.method : "GET")
   ).toUpperCase();
   if (response.ok && method === "DELETE" && url.includes("/auth/session")) {
-    window.location.assign("/ops/login");
+    // /ops/logout revokes the operator session in Redis before it redirects to the sign-in page.
+    // Going straight to /ops/login raced that revoke: the login handler sees a still-valid session
+    // and sends the browser back to /dashboard, so logout looks like it did nothing.
+    window.location.assign("/ops/logout");
   }
   return response;
 };
