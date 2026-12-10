@@ -69,6 +69,17 @@ export class OpsSessionStore {
     }
   }
 
+  /**
+   * Sliding idle timeout. The gate refreshes the TTL on every accepted request, so an
+   * operator who is actively working is not signed out mid-task after the fixed 8 hours,
+   * while an idle session still expires on schedule.
+   */
+  async touchSession(token: string | null): Promise<boolean> {
+    if (!token) return false;
+    await this.ready;
+    return (await this.redis.expire(this.key(token), this.ttlSeconds)) === 1;
+  }
+
   async revokeSession(token: string | null): Promise<boolean> {
     if (!token) return false;
     await this.ready;

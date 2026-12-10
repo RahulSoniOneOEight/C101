@@ -35,7 +35,8 @@ export interface OpsGateInput {
 export interface OpsGateDependencies {
   mode: OpsGateMode;
   staff: Pick<OpsStaffStore, "get">;
-  sessions: Pick<OpsSessionStore, "resolveSession">;
+  sessions: Pick<OpsSessionStore, "resolveSession"> &
+    Partial<Pick<OpsSessionStore, "touchSession">>;
   verifier: Pick<AccessJwtVerifier, "verify">;
   now?: () => number;
   log?: (event: Record<string, unknown>) => void;
@@ -91,6 +92,10 @@ export class OpsGate {
     if (!session || session.email !== staff.email) {
       return { status: 401, next: "/ops/login", reason: "totp-required" };
     }
+    // Sliding idle timeout: an accepted request renews the session. Best effort, so a
+    // Redis hiccup never turns an allowed request into a denial.
+    const renewal = this.sessions.touchSession?.(input.sessionToken);
+    if (renewal) void renewal.catch(() => undefined);
     return { status: 204, reason: "allowed" };
   }
 

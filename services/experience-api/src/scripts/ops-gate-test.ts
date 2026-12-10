@@ -189,6 +189,44 @@ assert.deepEqual(
   await gate("enforce", staff).evaluate({ accessJwt: "good-jwt", sessionToken: "good-session" }),
   { status: 204, reason: "allowed" },
 );
+
+// Sliding idle timeout: an accepted request renews the session TTL.
+let touched: string | null = null;
+const renewingGate = new OpsGate({
+  mode: "enforce",
+  staff: { get: async () => staff } as never,
+  sessions: {
+    resolveSession: sessions.resolveSession,
+    touchSession: async (token: string | null) => {
+      touched = token;
+      return true;
+    },
+  } as never,
+  verifier: verifierStub as never,
+  now: () => NOW,
+  log: () => undefined,
+});
+assert.equal(
+  (
+    await renewingGate.evaluate({
+      accessJwt: "good-jwt",
+      sessionToken: "good-session",
+    })
+  ).status,
+  204,
+);
+await Promise.resolve();
+assert.equal(touched, "good-session");
+assert.equal(
+  (
+    await renewingGate.evaluate({
+      accessJwt: "good-jwt",
+      sessionToken: "bad-session",
+    })
+  ).status,
+  401,
+);
+assert.equal(touched, "good-session", "a denied request must not renew the session");
 const shadowDecision = await gate("shadow", staff).evaluate({
   accessJwt: "good-jwt",
   sessionToken: "bad-session",
