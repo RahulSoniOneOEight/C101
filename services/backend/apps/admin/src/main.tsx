@@ -84,6 +84,27 @@ window.addEventListener("unhandledrejection", (event) => {
   console.error("[admin] unhandled rejection", event.reason);
 });
 
+// Logout clears the Mercur and ops sessions, then the console navigates to its own login
+// route. That route is meaningless here: the ops TOTP page is the only way back in. Send the
+// browser there directly, so logout always ends at the sign-in screen.
+const originalFetch = window.fetch.bind(window);
+window.fetch = async (input, init) => {
+  const response = await originalFetch(input, init);
+  const url =
+    typeof input === "string"
+      ? input
+      : input instanceof URL
+        ? input.href
+        : input.url;
+  const method = (
+    init?.method ?? (input instanceof Request ? input.method : "GET")
+  ).toUpperCase();
+  if (response.ok && method === "DELETE" && url.includes("/auth/session")) {
+    window.location.assign("/ops/login");
+  }
+  return response;
+};
+
 const rootElement = document.getElementById("root");
 
 if (rootElement) {

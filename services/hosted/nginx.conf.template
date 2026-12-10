@@ -142,6 +142,15 @@ http {
       proxy_pass http://medusa_api;
     }
 
+    # Console static assets are not data and must stay fetchable without an operator session.
+    # After logout (or an expired session) the SPA lazy-loads the login route from
+    # /dashboard/assets; gating it returns the HTML login page, which the browser refuses to
+    # execute as a module ("MIME type text/html"), leaving the user stuck on the dead screen.
+    location ~ ^/dashboard/assets(/|$) {
+      if ($host != $PUBLIC_OPS_HOSTNAME) { return 404; }
+      proxy_pass http://medusa_api;
+    }
+
     # Medusa admin API. Must match before the dashboard/admin block: XHR callers get a JSON
     # status when the operator session is missing or expired, never an HTML redirect.
     location ~ ^/admin(/|$) {
