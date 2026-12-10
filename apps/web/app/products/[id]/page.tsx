@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { notFound } from "next/navigation";
 import {
   formatMoney,
   getBoughtTogether,
@@ -461,8 +462,17 @@ export default async function ProductPage({
 }) {
   const { id } = await params;
   const { sku: requestedSku } = await searchParams;
-  const product = await getProduct(id);
+  // A product that is deleted, unpublished or outside the channel is a 404. Letting the
+  // ExperienceApiError bubble turned a dead link into a 500.
+  let product: Awaited<ReturnType<typeof getProduct>>;
+  try {
+    product = await getProduct(id);
+  } catch {
+    notFound();
+  }
   const { variant } = resolveVariant(product, requestedSku);
-  const pair = await getBoughtTogether(product.id, variant?.sku ?? null, "b2c");
+  const pair = await getBoughtTogether(product.id, variant?.sku ?? null, "b2c").catch(
+    () => null,
+  );
   return <ProductView product={product} variantSku={requestedSku} pair={pair} />;
 }
