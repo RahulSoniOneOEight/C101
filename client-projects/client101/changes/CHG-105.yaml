@@ -87,3 +87,4 @@ residual_limitations:
   - The user's earlier intermittent delay is not fully explained by server logs; the new progress state prevents a false failure message but does not reduce the vendor bundle size.
   - The local Medusa config fallback omits Mercur routes; the production-configured candidate image separately rendered the login form in an offline browser rehearsal.
 evidence: client-projects/client101/evidence/CHG-105/release-and-qc.md
+independent_qc: client-projects/client101/evidence/CHG-105/independent-qc.md
