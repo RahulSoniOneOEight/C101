@@ -1,8 +1,9 @@
 # CHG-107 — fulfillment admin UX and API projection QC
 
-**State:** Implemented and locally QC'd; production release in progress.
-**Commit:** `61e552f6` (implementation + unlinked-checkout correction).
-**Environment:** local admin build, mocked production-shaped browser data, no production data change before release.
+**State:** Production deployed and verified.
+**Commit:** admin `61e552f6`; Experience API `ed902428`.
+**Environment:** production, with local and mocked-data QC before release.
+**Authenticated live page:** `/dashboard/order-statuses` verified after cutover.
 
 ## Outcome
 
@@ -70,6 +71,51 @@ Visual review found and fixed:
 - order numbers wrapping inside the desktop table
 - status badges wrapping onto two lines
 - `Cod` displayed instead of `COD`
+
+## Production release
+
+- Medusa/admin image: `bazarbee-prod-medusa:61e552f6-admin-qc`
+  (`sha256:79a6f53b65d15b479666adcd3aff7a685ebd1011e5586ce393493acc3a7cfb6e`)
+- Experience API image: `bazarbee-prod-experience-api:ed902428-admin-qc`
+  (`sha256:546d34c11c5708c83e7b6b6b0c6c826e4de5af7c3ec9b27fd611876eedf28f88`)
+- Cutover: **2026-12-10 15:14:51 UTC**
+- Admin entry: `assets/index-B6zVC1fn.js`
+- Previous images: medusa `19e5e162-ops-reliable`, experience `ef5a0795-sliding-session`
+- Backups: `.env.bak-chg107-20261210T151433Z`,
+  `medusa-pre-chg107-20261210T151433Z.dump`
+
+Live checks:
+
+- Medusa API, Experience API and both workers running; API health `healthy`.
+- `/v1/admin/order-statuses?limit=1` returned `200`, total 54, unlinked 40, all 22
+  projection keys present.
+- Admin asset `200 application/javascript` with `Cache-Control: no-store`.
+- Admin API without TOTP `401 application/json`.
+- Dashboard origin redirects to `/ops/sso?next=/dashboard/`.
+- Public ops URL still returns Cloudflare Access `302`; storefront and search return `200`.
+- No proxy errors after the recreate window settled.
+- Authenticated live page QC: 25 rows, caption `Fulfillment orders`, **0** raw `cart_`
+  references, **0** raw `cust_` references, 20 `Unlinked checkout` labels, 20 short
+  checkout references, no boot fallback.
+
+### Release incident
+
+The first cutover returned `500` because PostgreSQL returns `timestamptz` as a `Date`
+object. `latest_update` therefore contained a `Date`, and the HTTP sort comparator called
+`localeCompare` on it. The release rolled back automatically.
+
+A retry hit the same `500`. Its explicit `exit 1` bypassed the shell `ERR` trap, so the
+buggy Experience API image briefly stayed live; it was manually restored to the previous
+pins before the final attempt.
+
+The final Experience API commit `ed902428` normalizes `created_at`/`latest_update` to ISO
+strings and adds a Date-valued regression test. Before cutover, 54/54 production rows
+were checked with the new image: all `latest_update` and `created_at` values were strings.
+The final cutover passed the API and authenticated page checks.
+
+The final release script treated transient `could not be resolved` proxy messages from the
+container-recreate window as an error, but the live API and page were verified healthy
+afterwards. Future runs should scope this check to logs after the worker start time.
 
 ## Page audit
 

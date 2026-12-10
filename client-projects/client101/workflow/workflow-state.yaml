@@ -837,15 +837,26 @@ active_changes:
   backup: /opt/bazarbee-production/nginx.conf.template.bak-ops-relogin-20261210T141307Z
 
 - change_id: CHG-107
-  status: implemented-local-qc-awaiting-release-approval
+  status: production-deployed-verified
   approval_required: true
+  approved_by: human-requester
+  approved_at_utc: '2026-12-10T14:58:24Z'
   implementation_authorized: true
-  production_release_authorized: false
+  production_release_authorized: true
   scope: admin-fulfillment-human-readable-and-shared-list-standards
   lane: B
   proposal: client-projects/client101/changes/CHG-107.yaml
   evidence: client-projects/client101/evidence/CHG-107/fulfillment-admin-qc.md
-  code_commit: 61e552f6
+  admin_code_commit: 61e552f6
+  experience_code_commit: ed902428
+  medusa_image: bazarbee-prod-medusa:61e552f6-admin-qc
+  experience_image: bazarbee-prod-experience-api:ed902428-admin-qc
+  deployed_at_utc: '2026-12-10T15:14:51Z'
+  production_smoke: pass
+  authenticated_live_page_qc: pass-zero-raw-ids-25-rows
+  env_backup: /opt/bazarbee-production/.env.bak-chg107-20261210T151433Z
+  database_backup: /opt/bazarbee-backups/medusa-pre-chg107-20261210T151433Z.dump
+  release_incident: pg-Date-latest_update-500-fixed-in-ed902428
   qc:
     admin_build: pass
     experience_api_typecheck: pass
@@ -871,4 +882,4 @@ active_changes:
     - column-chooser
     - bulk-fulfillment-mutations
     - server-side-pagination-for-shipments-and-returns
-  production_release: not-deployed
+  production_release: deployed-verified

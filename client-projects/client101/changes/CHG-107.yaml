@@ -1,6 +1,6 @@
 change_id: CHG-107
 revision: 1
-status: approved-for-gated-release
+status: production-deployed-verified
 request: >-
   Make the operator fulfillment queue human-readable and apply the reusable
   admin list standards to the fulfillment cluster and order channels.
@@ -118,11 +118,45 @@ other_pages_audit:
     - settlement-statements-order-and-invoice-references
     - procurement-and-finance-list-audit
 production_release:
-  status: authorized-pending-build
-  reason: Human-requester authorized a controlled release; build and rehearsal gates still apply.
-  code_commit: 61e552f6
+  status: deployed-verified
+  deployed_at_utc: '2026-12-10T15:14:51Z'
+  medusa_image: bazarbee-prod-medusa:61e552f6-admin-qc
+  medusa_image_id: sha256:79a6f53b65d15b479666adcd3aff7a685ebd1011e5586ce393493acc3a7cfb6e
+  experience_image: bazarbee-prod-experience-api:ed902428-admin-qc
+  experience_image_id: sha256:546d34c11c5708c83e7b6b6b0c6c826e4de5af7c3ec9b27fd611876eedf28f88
   previous_medusa_image: bazarbee-prod-medusa:19e5e162-ops-reliable
   previous_experience_image: bazarbee-prod-experience-api:ef5a0795-sliding-session
+  admin_entry: assets/index-B6zVC1fn.js
+  env_backup: /opt/bazarbee-production/.env.bak-chg107-20261210T151433Z
+  database_backup: /opt/bazarbee-backups/medusa-pre-chg107-20261210T151433Z.dump
+  smoke:
+    medusa_api_healthy: pass
+    experience_api_healthy: pass
+    workers_running: pass
+    admin_asset_200_no_store: pass
+    admin_api_401_json: pass
+    dashboard_302_sso_gate: pass
+    public_ops_302_access: pass
+    storefront_and_search_200: pass
+    experience_api_endpoint_200: pass
+    experience_api_total_54_unlinked_40: pass
+    live_authenticated_page_qc: pass
+    proxy_errors_after_settle: none
+  live_authenticated_qc:
+    path: /dashboard/order-statuses
+    rows: 25
+    raw_cart_references: 0
+    raw_customer_references: 0
+    unlinked_labels: 20
+    order_numbers: 5
+    short_checkout_references: 20
+    table_caption: Fulfillment orders
+    boot_fallback_visible: false
+  incident:
+    first_attempt: 500 because pg timestamptz arrived as Date and latest_update.localeCompare was not a function; automatic rollback passed.
+    second_attempt: same 500; an explicit exit bypassed the ERR trap, briefly leaving the buggy experience image live; manual recovery restored the old pins.
+    final_fix: ed902428 normalizes created_at/latest_update to ISO strings; 54/54 production rows checked before cutover.
+    final_script_note: transient proxy 'could not be resolved' messages from the recreate window were treated as a release failure, but the live API and page were verified healthy afterwards.
 residual_limitations:
   - Saved views, a sticky table header and a column chooser remain open.
   - Bulk actions currently cover CSV export only; there are no bulk fulfillment mutations.
