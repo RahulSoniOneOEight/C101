@@ -161,6 +161,13 @@ export function projectOrderStatus(
   const lines = Array.isArray(group.lines)
     ? (group.lines as Array<Record<string, unknown>>)
     : [];
+  // pg returns timestamptz columns as Date objects even though the store's
+  // TypeScript row type says string. Normalize before any localeCompare/sort.
+  const rawCreatedAt = ref.created_at as unknown;
+  const createdAt =
+    rawCreatedAt instanceof Date
+      ? rawCreatedAt.toISOString()
+      : String(rawCreatedAt);
   const shipmentStatuses = [...new Set(shipments.map((shipment) => shipment.status))];
   const returnStatuses = [...new Set(orderReturns.map((record) => record.status))];
   const latestShipmentUpdate =
@@ -171,10 +178,10 @@ export function projectOrderStatus(
       .sort()
       .at(-1) ?? null;
   const latestUpdate =
-    [latestShipmentUpdate, latestReturnUpdate, ref.created_at]
+    [latestShipmentUpdate, latestReturnUpdate, createdAt]
       .filter((value): value is string => Boolean(value))
       .sort()
-      .at(-1) ?? ref.created_at;
+      .at(-1) ?? createdAt;
   const customerName =
     [stringOrNull(address?.first_name), stringOrNull(address?.last_name)]
       .filter(Boolean)
@@ -204,7 +211,7 @@ export function projectOrderStatus(
     order_number: money.order_number ?? "Unlinked checkout",
     medusa_order_group_id: ref.medusa_order_group_id,
     owner_user_id: ref.owner_user_id,
-    created_at: ref.created_at,
+    created_at: createdAt,
     customer: {
       name: customerName,
       email: maskEmailForList(

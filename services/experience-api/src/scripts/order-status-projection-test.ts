@@ -146,6 +146,24 @@ assert.equal(unlinked.destination, null);
 assert.equal(matchesOrderView(unlinked, "unlinked"), true);
 assert.equal(matchesOrderView(unlinked, "needs_action"), false);
 
+// pg returns timestamptz as Date; the projection must not leak a Date into
+// latest_update, because the HTTP handler sorts it with localeCompare.
+const pgDatedRef = {
+  ...reference,
+  medusa_order_group: null,
+  created_at: new Date("2026-12-10T08:00:00.000Z"),
+} as unknown as CorrelationRecord;
+const pgDated = projectOrderStatus(
+  pgDatedRef,
+  [],
+  [],
+  { order_number: null, total_minor: null, currency_code: "INR" },
+);
+assert.equal(typeof pgDated.latest_update, "string");
+assert.equal(typeof pgDated.created_at, "string");
+assert.equal(pgDated.latest_update, "2026-12-10T08:00:00.000Z");
+assert.equal(pgDated.created_at, "2026-12-10T08:00:00.000Z");
+
 assert.deepEqual(orderDisplayForRef(null, null), {
   order_number: null,
   customer_name: null,
