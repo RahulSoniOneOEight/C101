@@ -16,6 +16,11 @@ export type OrderMoneySummary = {
   currency_code: string;
 };
 
+export type OrderCustomerIdentity = {
+  name?: string | null;
+  email?: string | null;
+};
+
 export type OrderStatusProjection = {
   order_id: string;
   order_number: string;
@@ -148,6 +153,7 @@ export function projectOrderStatus(
   shipments: ShipmentRecord[],
   orderReturns: ReturnCase[],
   money: OrderMoneySummary,
+  identity?: OrderCustomerIdentity | null,
 ): OrderStatusProjection {
   const group = (ref.medusa_order_group ?? {}) as Record<string, unknown>;
   const address = (group.shipping_address ?? null) as Record<string, unknown> | null;
@@ -174,6 +180,7 @@ export function projectOrderStatus(
       .filter(Boolean)
       .join(" ") ||
     stringOrNull(address?.company) ||
+    stringOrNull(identity?.name) ||
     null;
   const sellerCount =
     numberOrNull(group.seller_count) ??
@@ -194,13 +201,15 @@ export function projectOrderStatus(
 
   return {
     order_id: ref.checkout_ref,
-    order_number: money.order_number ?? ref.checkout_ref,
+    order_number: money.order_number ?? "Unlinked checkout",
     medusa_order_group_id: ref.medusa_order_group_id,
     owner_user_id: ref.owner_user_id,
     created_at: ref.created_at,
     customer: {
       name: customerName,
-      email: maskEmailForList(stringOrNull(guestContact?.email)),
+      email: maskEmailForList(
+        stringOrNull(guestContact?.email) ?? stringOrNull(identity?.email),
+      ),
       id: ref.owner_user_id,
     },
     destination:
@@ -263,10 +272,12 @@ export function orderDisplayForRef(
 
 export function matchesOrderView(row: OrderStatusProjection, view: string): boolean {
   if (view === "needs_action") {
-    return ["unfulfilled", "in_progress", "partially_fulfilled", "exception"].includes(
-      row.fulfillment_status,
-    );
+    return Boolean(row.medusa_order_group_id) &&
+      ["unfulfilled", "in_progress", "partially_fulfilled", "exception"].includes(
+        row.fulfillment_status,
+      );
   }
+  if (view === "unlinked") return !row.medusa_order_group_id;
   if (view === "in_transit") {
     return ["in_transit", "out_for_delivery", "partially_delivered"].includes(
       row.delivery_status,

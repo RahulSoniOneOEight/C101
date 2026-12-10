@@ -5875,6 +5875,11 @@ ${input.body}
     // payment evidence. Project it into display fields so the console never has to
     // show cart/customer UUIDs as the primary label.
     const correlations = await correlation.list(1000);
+    const identities =
+      config.identityMode === "directory" && customerIdentity
+        ? await customerIdentity.list(500)
+        : [];
+    const identityById = new Map(identities.map((identity) => [identity.id, identity]));
     const allReturns = await returns.listAll(500);
     const returnsByOrder = new Map<string, ReturnCase[]>();
     for (const record of allReturns) {
@@ -5901,15 +5906,18 @@ ${input.body}
           : [],
         returnsByOrder.get(ref.checkout_ref) ?? [],
         orderMoneySummary(ref),
+        identityById.get(ref.owner_user_id ?? ""),
       ),
     );
 
     const summary = {
       all: projected.length,
-      needs_action: projected.filter((row) =>
-        ["unfulfilled", "in_progress", "partially_fulfilled", "exception"].includes(
-          row.fulfillment_status,
-        ),
+      needs_action: projected.filter(
+        (row) =>
+          Boolean(row.medusa_order_group_id) &&
+          ["unfulfilled", "in_progress", "partially_fulfilled", "exception"].includes(
+            row.fulfillment_status,
+          ),
       ).length,
       in_transit: projected.filter((row) =>
         ["in_transit", "out_for_delivery", "partially_delivered"].includes(
@@ -5923,6 +5931,7 @@ ${input.body}
           row.fulfillment_status === "exception" ||
           row.delivery_status === "exception",
       ).length,
+      unlinked: projected.filter((row) => !row.medusa_order_group_id).length,
     };
 
     const q = (url.searchParams.get("q") ?? "").trim().toLowerCase();

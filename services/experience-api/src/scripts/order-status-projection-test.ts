@@ -121,7 +121,30 @@ assert.equal(matchesOrderView(first, "needs_action"), true);
 assert.equal(matchesOrderView(first, "in_transit"), true);
 assert.equal(matchesOrderView(first, "returns"), true);
 assert.equal(matchesOrderView(first, "exceptions"), false);
+assert.equal(matchesOrderView(first, "unlinked"), false);
 assert.equal(matchesOrderView(first, "all"), true);
+
+const unlinkedRef = {
+  ...reference,
+  medusa_order_group_id: null,
+  medusa_order_group: null,
+  owner_user_id: "cust_unlinked",
+  payment_evidence: null,
+} as CorrelationRecord;
+const unlinked = projectOrderStatus(
+  unlinkedRef,
+  [],
+  [],
+  { order_number: null, total_minor: null, currency_code: "INR" },
+  { name: "Legacy Buyer", email: "legacy@example.com" },
+);
+assert.equal(unlinked.order_number, "Unlinked checkout");
+assert.equal(unlinked.customer.name, "Legacy Buyer");
+assert.equal(unlinked.customer.email, "l***@example.com");
+assert.equal(unlinked.total_minor, null);
+assert.equal(unlinked.destination, null);
+assert.equal(matchesOrderView(unlinked, "unlinked"), true);
+assert.equal(matchesOrderView(unlinked, "needs_action"), false);
 
 assert.deepEqual(orderDisplayForRef(null, null), {
   order_number: null,

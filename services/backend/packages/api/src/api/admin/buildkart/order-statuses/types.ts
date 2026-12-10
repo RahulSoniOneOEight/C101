@@ -50,6 +50,7 @@ export interface AdminOrderStatusSummary {
   delivered: number;
   returns: number;
   exceptions: number;
+  unlinked: number;
 }
 
 export interface AdminOrderStatusListResponse {

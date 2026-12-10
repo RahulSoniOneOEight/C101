@@ -58,7 +58,8 @@ type OrderView =
   | "in_transit"
   | "delivered"
   | "returns"
-  | "exceptions";
+  | "exceptions"
+  | "unlinked";
 
 const VIEWS: Array<{ value: OrderView; label: string; key: keyof OrderStatusList["summary"] }> = [
   { value: "all", label: "All", key: "all" },
@@ -67,6 +68,7 @@ const VIEWS: Array<{ value: OrderView; label: string; key: keyof OrderStatusList
   { value: "delivered", label: "Delivered", key: "delivered" },
   { value: "returns", label: "Returns", key: "returns" },
   { value: "exceptions", label: "Exceptions", key: "exceptions" },
+  { value: "unlinked", label: "Unlinked", key: "unlinked" },
 ];
 
 const FULFILLMENT_OPTIONS = [
@@ -131,6 +133,11 @@ function orderLink(row: OrderStatus): string | null {
   return null;
 }
 
+function shortCheckoutRef(orderId: string): string {
+  const suffix = orderId.replace(/^cart_/, "").slice(-6).toUpperCase();
+  return `Checkout #${suffix}`;
+}
+
 function returnLink(row: OrderStatus): string {
   return row.medusa_order_group_id
     ? `/returns?orderGroup=${encodeURIComponent(row.medusa_order_group_id)}`
@@ -145,6 +152,7 @@ function csvEscape(value: string | number | null): string {
 function downloadCsv(rows: OrderStatus[]) {
   const header = [
     "Order",
+    "Checkout reference",
     "Customer",
     "Fulfillment",
     "Delivery",
@@ -157,6 +165,7 @@ function downloadCsv(rows: OrderStatus[]) {
   const lines = rows.map((row) =>
     [
       row.order_number,
+      shortCheckoutRef(row.order_id),
       row.customer.name ?? "",
       fulfillmentStatus(row.fulfillment_status).label,
       deliveryStatus(row.delivery_status).label,
@@ -237,8 +246,13 @@ function OrderCard({
               {row.order_number}
             </Text>
             <Text size="xsmall" className="text-ui-fg-subtle">
-              {row.customer.name ?? "Guest customer"}
+              {row.customer.name ?? "Customer identity pending"}
             </Text>
+            {row.order_number === "Unlinked checkout" ? (
+              <Text size="xsmall" className="text-ui-fg-subtle">
+                {shortCheckoutRef(row.order_id)}
+              </Text>
+            ) : null}
           </div>
         </div>
         <DropdownMenu>
@@ -392,6 +406,7 @@ export default function OrderStatusesPage() {
     delivered: 0,
     returns: 0,
     exceptions: 0,
+    unlinked: 0,
   };
   const filtersActive =
     Boolean(q) ||
@@ -620,12 +635,14 @@ export default function OrderStatusesPage() {
                             </Text>
                           )}
                           <Text size="xsmall" className="text-ui-fg-subtle">
-                            {pluralize(row.item_count, "item")} · {pluralize(row.seller_count, "seller")}
+                            {row.order_number === "Unlinked checkout"
+                              ? `${shortCheckoutRef(row.order_id)} · ${pluralize(row.item_count, "item")}`
+                              : `${pluralize(row.item_count, "item")} · ${pluralize(row.seller_count, "seller")}`}
                           </Text>
                         </Table.Cell>
                         <Table.Cell className="min-w-[150px]">
                           <Text size="small" weight="plus">
-                            {row.customer.name ?? "Guest customer"}
+                            {row.customer.name ?? "Customer identity pending"}
                           </Text>
                           <Text size="xsmall" className="text-ui-fg-subtle">
                             {row.customer.email ?? "No email on file"}
