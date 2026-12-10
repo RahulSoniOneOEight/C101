@@ -70,6 +70,10 @@ export interface AdminReturnCase {
   orderId: string;
   orderGroupId: string | null;
   userId: string;
+  /** Human order reference and customer name from the correlation projection. */
+  order_number?: string | null;
+  customer_name?: string | null;
+  destination_city?: string | null;
   policyVersion: string;
   policySnapshot: Record<string, unknown>;
   status: string;

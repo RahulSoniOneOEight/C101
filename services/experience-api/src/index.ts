@@ -43,7 +43,10 @@ import {
   refundPosting,
   sellerPayoutPosting,
 } from "./tryton/posting-maps.js";
-import { CorrelationStore } from "./store/correlation-store.js";
+import {
+  CorrelationStore,
+  type CorrelationRecord,
+} from "./store/correlation-store.js";
 import { GuestCheckoutStore } from "./store/guest-checkout-store.js";
 import { CodStore, currentPeriod, type CodOrderDue } from "./store/cod-store.js";
 import { CustomerIdentityStore } from "./auth/customer-identity.js";
@@ -5856,42 +5859,397 @@ ${input.body}
     }
   }
 
+  type OrderStatusProjection = {
+    order_id: string;
+    order_number: string;
+    medusa_order_group_id: string | null;
+    owner_user_id: string | null;
+    created_at: string;
+    customer: { name: string | null; email: string | null; id: string | null };
+    destination: {
+      city: string | null;
+      region: string | null;
+      country_code: string | null;
+      postal_code: string | null;
+    } | null;
+    total_minor: number | null;
+    currency_code: string;
+    item_count: number;
+    seller_count: number;
+    payment: {
+      mode: string | null;
+      status: string | null;
+      expected_minor: number | null;
+      collected_minor: number | null;
+    };
+    fulfillment_status: string;
+    delivery_status: string;
+    return_status: string;
+    shipment_statuses: string[];
+    shipment_count: number;
+    latest_shipment_update: string | null;
+    return_statuses: string[];
+    return_count: number;
+    latest_return_update: string | null;
+    latest_update: string;
+  };
+
+  function stringOrNull(value: unknown): string | null {
+    return typeof value === "string" && value.trim() ? value : null;
+  }
+
+  function numberOrNull(value: unknown): number | null {
+    return typeof value === "number" && Number.isFinite(value) ? value : null;
+  }
+
+  function maskEmailForList(value: string | null): string | null {
+    if (!value || !value.includes("@")) return null;
+    const [local, domain] = value.split("@");
+    if (!local || !domain) return null;
+    return `${local.slice(0, 1)}***@${domain}`;
+  }
+
+  function csvSet(value: string | null): Set<string> {
+    return new Set(
+      (value ?? "")
+        .split(",")
+        .map((entry) => entry.trim())
+        .filter(Boolean),
+    );
+  }
+
+  const shipmentExceptionStatuses = new Set(["delivery_failed", "damaged", "lost"]);
+  const shipmentReturnedStatuses = new Set(["rto_delivered", "returned_to_seller"]);
+  const shipmentOutStatuses = new Set([
+    "out_for_delivery",
+    "delivery_attempted",
+    "buyer_action_required",
+  ]);
+  const shipmentInTransitStatuses = new Set([
+    "booked",
+    "ready_for_pickup",
+    "picked_up",
+    "in_transit",
+    "delayed",
+    "returning_to_seller",
+    "rto_in_transit",
+  ]);
+
+  function aggregateFulfillment(statuses: string[]): string {
+    if (statuses.length === 0) return "unfulfilled";
+    if (statuses.some((status) => shipmentExceptionStatuses.has(status))) return "exception";
+    if (statuses.every((status) => shipmentReturnedStatuses.has(status))) return "returned";
+    if (statuses.every((status) => status === "delivered")) return "fulfilled";
+    if (statuses.some((status) => ["delivered", "partially_delivered"].includes(status))) {
+      return "partially_fulfilled";
+    }
+    return "in_progress";
+  }
+
+  function aggregateDelivery(statuses: string[]): string {
+    if (statuses.length === 0) return "not_booked";
+    if (statuses.some((status) => shipmentExceptionStatuses.has(status))) return "exception";
+    if (statuses.some((status) => shipmentOutStatuses.has(status))) return "out_for_delivery";
+    if (statuses.some((status) => shipmentInTransitStatuses.has(status))) return "in_transit";
+    if (statuses.every((status) => status === "delivered")) return "delivered";
+    if (statuses.every((status) => shipmentReturnedStatuses.has(status))) return "returned";
+    if (statuses.some((status) => ["delivered", "partially_delivered"].includes(status))) {
+      return "partially_delivered";
+    }
+    if (statuses.every((status) => status === "cancelled")) return "cancelled";
+    return "in_progress";
+  }
+
+  function aggregateReturnStatus(statuses: string[]): string {
+    if (statuses.length === 0) return "none";
+    if (statuses.some((status) => ["requested", "under_review"].includes(status))) {
+      return "requested";
+    }
+    if (
+      statuses.some((status) =>
+        [
+          "approved",
+          "pickup_scheduled",
+          "pickup_attempted",
+          "in_return_transit",
+          "received",
+          "inspection_pending",
+          "inspection_complete",
+        ].includes(status),
+      )
+    ) {
+      return "in_progress";
+    }
+    if (statuses.every((status) => status === "closed")) return "closed";
+    if (statuses.some((status) => status === "rejected")) return "rejected";
+    if (statuses.some((status) => status === "cancelled")) return "cancelled";
+    return "in_progress";
+  }
+
+  function projectOrderStatus(
+    ref: CorrelationRecord,
+    shipments: ShipmentRecord[],
+    orderReturns: ReturnCase[],
+  ): OrderStatusProjection {
+    const group = (ref.medusa_order_group ?? {}) as Record<string, unknown>;
+    const address = (group.shipping_address ?? null) as Record<string, unknown> | null;
+    const guestContact = (group.guest_contact ?? null) as Record<string, unknown> | null;
+    const lines = Array.isArray(group.lines)
+      ? (group.lines as Array<Record<string, unknown>>)
+      : [];
+    const money = orderMoneySummary(ref);
+    const shipmentStatuses = [...new Set(shipments.map((shipment) => shipment.status))];
+    const returnStatuses = [...new Set(orderReturns.map((record) => record.status))];
+    const latestShipmentUpdate =
+      shipments.map((shipment) => shipment.updatedAt).sort().at(-1) ?? null;
+    const latestReturnUpdate =
+      orderReturns
+        .map((record) => record.decidedAt ?? record.requestedAt)
+        .sort()
+        .at(-1) ?? null;
+    const latestUpdate =
+      [latestShipmentUpdate, latestReturnUpdate, ref.created_at]
+        .filter((value): value is string => Boolean(value))
+        .sort()
+        .at(-1) ?? ref.created_at;
+    const customerName =
+      [stringOrNull(address?.first_name), stringOrNull(address?.last_name)]
+        .filter(Boolean)
+        .join(" ") ||
+      stringOrNull(address?.company) ||
+      null;
+    const sellerCount =
+      numberOrNull(group.seller_count) ??
+      new Set(
+        lines
+          .map((line) => stringOrNull(line.seller_id))
+          .filter((value): value is string => Boolean(value)),
+      ).size;
+    const destination = address
+      ? {
+          city: stringOrNull(address.city),
+          region: stringOrNull(address.province),
+          country_code: stringOrNull(address.country_code),
+          postal_code: stringOrNull(address.postal_code),
+        }
+      : null;
+    const paymentEvidence = (ref.payment_evidence ?? {}) as Record<string, unknown>;
+
+    return {
+      order_id: ref.checkout_ref,
+      order_number: money.order_number ?? ref.checkout_ref,
+      medusa_order_group_id: ref.medusa_order_group_id,
+      owner_user_id: ref.owner_user_id,
+      created_at: ref.created_at,
+      customer: {
+        name: customerName,
+        email: maskEmailForList(stringOrNull(guestContact?.email)),
+        id: ref.owner_user_id,
+      },
+      destination:
+        destination &&
+        Object.values(destination).some((value) => value !== null)
+          ? destination
+          : null,
+      total_minor: money.total_minor,
+      currency_code: money.currency_code,
+      item_count: lines.reduce(
+        (total, line) => total + (numberOrNull(line.quantity) ?? 0),
+        0,
+      ),
+      seller_count: sellerCount,
+      payment: {
+        mode: stringOrNull(paymentEvidence.payment_mode),
+        status:
+          stringOrNull(paymentEvidence.cod_status) ??
+          stringOrNull(paymentEvidence.provider_status),
+        expected_minor: numberOrNull(paymentEvidence.expected_minor),
+        collected_minor: numberOrNull(paymentEvidence.collected_minor),
+      },
+      fulfillment_status: aggregateFulfillment(shipmentStatuses),
+      delivery_status: aggregateDelivery(shipmentStatuses),
+      return_status: aggregateReturnStatus(returnStatuses),
+      shipment_statuses: shipmentStatuses,
+      shipment_count: shipments.length,
+      latest_shipment_update: latestShipmentUpdate,
+      return_statuses: returnStatuses,
+      return_count: orderReturns.length,
+      latest_return_update: latestReturnUpdate,
+      latest_update: latestUpdate,
+    };
+  }
+
+  function orderDisplayForRef(ref: CorrelationRecord | null | undefined): {
+    order_number: string | null;
+    customer_name: string | null;
+    destination_city: string | null;
+  } {
+    if (!ref) {
+      return { order_number: null, customer_name: null, destination_city: null };
+    }
+    const group = (ref.medusa_order_group ?? {}) as Record<string, unknown>;
+    const address = (group.shipping_address ?? null) as Record<string, unknown> | null;
+    const name =
+      [stringOrNull(address?.first_name), stringOrNull(address?.last_name)]
+        .filter(Boolean)
+        .join(" ") ||
+      stringOrNull(address?.company) ||
+      null;
+    return {
+      order_number: orderMoneySummary(ref).order_number,
+      customer_name: name,
+      destination_city: stringOrNull(address?.city),
+    };
+  }
+
+  function matchesOrderView(row: OrderStatusProjection, view: string): boolean {
+    if (view === "needs_action") {
+      return ["unfulfilled", "in_progress", "partially_fulfilled", "exception"].includes(
+        row.fulfillment_status,
+      );
+    }
+    if (view === "in_transit") {
+      return ["in_transit", "out_for_delivery", "partially_delivered"].includes(
+        row.delivery_status,
+      );
+    }
+    if (view === "delivered") return row.delivery_status === "delivered";
+    if (view === "returns") return row.return_status !== "none";
+    if (view === "exceptions") {
+      return (
+        row.fulfillment_status === "exception" ||
+        row.delivery_status === "exception"
+      );
+    }
+    return true;
+  }
+
   // Combined order-level delivery and return status for the admin console.
   if (url.pathname === "/v1/admin/order-statuses" && req.method === "GET") {
     const operator = await requireOperator(req);
     if ("response" in operator) return operator.response;
-    const correlations = await correlation.list(200);
+
+    // The correlation payload already carries the order number, customer address and
+    // payment evidence. Project it into display fields so the console never has to
+    // show cart/customer UUIDs as the primary label.
+    const correlations = await correlation.list(1000);
     const allReturns = await returns.listAll(500);
-    const items = await Promise.all(
-      correlations.map(async (ref) => {
-        const shipments = ref.medusa_order_group_id
-          ? await logistics.listByOrderGroup(ref.medusa_order_group_id)
-          : [];
-        const orderReturns = allReturns.filter(
-          (record) => record.orderId === ref.checkout_ref,
-        );
-        return {
-          order_id: ref.checkout_ref,
-          medusa_order_group_id: ref.medusa_order_group_id,
-          owner_user_id: ref.owner_user_id,
-          created_at: ref.created_at,
-          shipment_statuses: [...new Set(shipments.map((shipment) => shipment.status))],
-          shipment_count: shipments.length,
-          latest_shipment_update: shipments
-            .map((shipment) => shipment.updatedAt)
-            .sort()
-            .at(-1) ?? null,
-          return_statuses: [...new Set(orderReturns.map((record) => record.status))],
-          return_count: orderReturns.length,
-          latest_return_update: orderReturns
-            .map((record) => record.decidedAt ?? record.requestedAt)
-            .sort()
-            .at(-1) ?? null,
-        };
-      }),
+    const returnsByOrder = new Map<string, ReturnCase[]>();
+    for (const record of allReturns) {
+      const list = returnsByOrder.get(record.orderId) ?? [];
+      list.push(record);
+      returnsByOrder.set(record.orderId, list);
+    }
+    const groupIds = correlations
+      .map((ref) => ref.medusa_order_group_id)
+      .filter((value): value is string => Boolean(value));
+    const allShipments = await logistics.listByOrderGroups(groupIds);
+    const shipmentsByGroup = new Map<string, ShipmentRecord[]>();
+    for (const shipment of allShipments) {
+      const list = shipmentsByGroup.get(shipment.orderGroupId) ?? [];
+      list.push(shipment);
+      shipmentsByGroup.set(shipment.orderGroupId, list);
+    }
+
+    const projected = correlations.map((ref) =>
+      projectOrderStatus(
+        ref,
+        ref.medusa_order_group_id
+          ? (shipmentsByGroup.get(ref.medusa_order_group_id) ?? [])
+          : [],
+        returnsByOrder.get(ref.checkout_ref) ?? [],
+      ),
     );
+
+    const summary = {
+      all: projected.length,
+      needs_action: projected.filter((row) =>
+        ["unfulfilled", "in_progress", "partially_fulfilled", "exception"].includes(
+          row.fulfillment_status,
+        ),
+      ).length,
+      in_transit: projected.filter((row) =>
+        ["in_transit", "out_for_delivery", "partially_delivered"].includes(
+          row.delivery_status,
+        ),
+      ).length,
+      delivered: projected.filter((row) => row.delivery_status === "delivered").length,
+      returns: projected.filter((row) => row.return_status !== "none").length,
+      exceptions: projected.filter(
+        (row) =>
+          row.fulfillment_status === "exception" ||
+          row.delivery_status === "exception",
+      ).length,
+    };
+
+    const q = (url.searchParams.get("q") ?? "").trim().toLowerCase();
+    const view = (url.searchParams.get("view") ?? "all").trim();
+    const fulfillmentFilter = csvSet(url.searchParams.get("fulfillment"));
+    const deliveryFilter = csvSet(url.searchParams.get("delivery"));
+    const returnFilter = csvSet(url.searchParams.get("returns"));
+    const paymentFilter = csvSet(url.searchParams.get("payment"));
+
+    const filtered = projected.filter((row) => {
+      if (!matchesOrderView(row, view)) return false;
+      if (fulfillmentFilter.size > 0 && !fulfillmentFilter.has(row.fulfillment_status)) return false;
+      if (deliveryFilter.size > 0 && !deliveryFilter.has(row.delivery_status)) return false;
+      if (returnFilter.size > 0 && !returnFilter.has(row.return_status)) return false;
+      if (
+        paymentFilter.size > 0 &&
+        !paymentFilter.has(row.payment.mode ?? "") &&
+        !paymentFilter.has(row.payment.status ?? "")
+      ) {
+        return false;
+      }
+      if (!q) return true;
+      return [
+        row.order_number,
+        row.order_id,
+        row.medusa_order_group_id,
+        row.customer.name,
+        row.customer.email,
+        row.destination?.city,
+        row.destination?.region,
+        row.payment.mode,
+        row.payment.status,
+      ]
+        .filter(Boolean)
+        .join(" ")
+        .toLowerCase()
+        .includes(q);
+    });
+
+    const sort = (url.searchParams.get("sort") ?? "latest_update_desc").trim();
+    const comparators: Record<
+      string,
+      (left: OrderStatusProjection, right: OrderStatusProjection) => number
+    > = {
+      latest_update_desc: (left, right) => right.latest_update.localeCompare(left.latest_update),
+      created_at_desc: (left, right) => right.created_at.localeCompare(left.created_at),
+      total_desc: (left, right) => (right.total_minor ?? 0) - (left.total_minor ?? 0),
+      order_number_asc: (left, right) => left.order_number.localeCompare(right.order_number),
+      customer_asc: (left, right) =>
+        (left.customer.name ?? "").localeCompare(right.customer.name ?? ""),
+    };
+    filtered.sort(comparators[sort] ?? comparators.latest_update_desc);
+
+    const requestedPage = Number.parseInt(url.searchParams.get("page") ?? "1", 10);
+    const page = Number.isFinite(requestedPage) && requestedPage > 0 ? requestedPage : 1;
+    const requestedLimit = Number.parseInt(url.searchParams.get("limit") ?? "25", 10);
+    const limit = Math.min(
+      100,
+      Math.max(10, Number.isFinite(requestedLimit) ? requestedLimit : 25),
+    );
+    const offset = (page - 1) * limit;
+    const items = filtered.slice(offset, offset + limit);
+
     return json({
       items,
+      count: items.length,
+      total: filtered.length,
+      limit,
+      offset,
+      summary,
       environment: config.environment,
       test_data: true,
       logistics_mode: "simulated",
@@ -5951,8 +6309,18 @@ ${input.body}
     const operator = await requireOperator(req);
     if ("response" in operator) return operator.response;
     const limit = Number.parseInt(url.searchParams.get("limit") ?? "100", 10);
+    const refs = await correlation.list(1000);
+    const byGroup = new Map(
+      refs
+        .filter((ref) => ref.medusa_order_group_id)
+        .map((ref) => [ref.medusa_order_group_id!, ref]),
+    );
+    const shipments = await logistics.list(Number.isFinite(limit) ? limit : 100);
     return json({
-      items: await logistics.list(Number.isFinite(limit) ? limit : 100),
+      items: shipments.map((shipment) => ({
+        ...shipment,
+        ...orderDisplayForRef(byGroup.get(shipment.orderGroupId)),
+      })),
       environment: config.environment,
       test_data: true,
       logistics_mode: "simulated",
@@ -7633,8 +8001,20 @@ ${input.body}
     const operator = await requireOperator(req);
     if ("response" in operator) return operator.response;
     const limit = Number.parseInt(url.searchParams.get("limit") ?? "100", 10);
+    const refs = await correlation.list(1000);
+    const byGroup = new Map(
+      refs
+        .filter((ref) => ref.medusa_order_group_id)
+        .map((ref) => [ref.medusa_order_group_id!, ref]),
+    );
+    const exceptions = await logistics.listExceptions(
+      Number.isFinite(limit) ? limit : 100,
+    );
     return json({
-      items: await logistics.listExceptions(Number.isFinite(limit) ? limit : 100),
+      items: exceptions.map((shipment) => ({
+        ...shipment,
+        ...orderDisplayForRef(byGroup.get(shipment.orderGroupId)),
+      })),
       environment: config.environment,
       test_data: true,
       logistics_mode: "simulated",
@@ -7989,8 +8369,22 @@ ${input.body}
     const operator = await requireOperator(req);
     if ("response" in operator) return operator.response;
     const limit = Number.parseInt(url.searchParams.get("limit") ?? "100", 10);
+    const records = await returns.listAll(Number.isFinite(limit) ? limit : 100);
+    const refs = await correlation.list(1000);
+    const byOrder = new Map(refs.map((ref) => [ref.checkout_ref, ref]));
+    const byGroup = new Map(
+      refs
+        .filter((ref) => ref.medusa_order_group_id)
+        .map((ref) => [ref.medusa_order_group_id!, ref]),
+    );
     return json({
-      items: await returns.listAll(Number.isFinite(limit) ? limit : 100),
+      items: records.map((record) => ({
+        ...record,
+        ...orderDisplayForRef(
+          byOrder.get(record.orderId) ??
+            (record.orderGroupId ? byGroup.get(record.orderGroupId) : undefined),
+        ),
+      })),
       environment: config.environment,
       test_data: true,
       correlation_id: cid,
@@ -8003,8 +8397,13 @@ ${input.body}
     if ("response" in operator) return operator.response;
     const record = await returns.get(adminReturnDetail[1]);
     if (!record) return problem(404, "return-not-found");
+    const ref =
+      (await correlation.get(record.orderId)) ??
+      (record.orderGroupId
+        ? await correlation.getByOrderGroup(record.orderGroupId)
+        : null);
     return json({
-      return: withEvidenceUrls(record),
+      return: { ...withEvidenceUrls(record), ...orderDisplayForRef(ref) },
       environment: config.environment,
       test_data: true,
       correlation_id: cid,

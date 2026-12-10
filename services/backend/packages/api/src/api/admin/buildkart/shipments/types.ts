@@ -12,6 +12,10 @@ export interface AdminShipment {
   sellerId: string;
   /** Resolved from the seller module at read time; falls back to sellerId in the UI. */
   seller_name?: string;
+  /** Human order reference and customer name from the correlation projection. */
+  order_number?: string | null;
+  customer_name?: string | null;
+  destination_city?: string | null;
   provider: string;
   trackingNumber: string;
   status: string;

@@ -32,6 +32,7 @@ export interface OrderChannelResponse {
     unfulfilled: number;
     codPending: number;
   };
+  test_data: boolean;
 }
 
 const backend = __BACKEND_URL__.replace(/\/$/, "");

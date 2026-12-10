@@ -45,6 +45,7 @@ export interface AdminOrderChannelResponse {
   count: number;
   channel: OrderChannel;
   view: OrderView;
+  test_data: boolean;
   summary: {
     all: number;
     b2b: number;
@@ -201,5 +202,6 @@ export async function GET(
     view,
     summary,
     views: viewsInCounts,
+    test_data: true,
   });
 }

@@ -2,7 +2,6 @@ import { Tag } from "@medusajs/icons";
 import {
   Button,
   Container,
-  Heading,
   StatusBadge,
   Table,
   Text,
@@ -17,6 +16,8 @@ import {
   type OrderChannelItem,
   type OrderView,
 } from "../../lib/order-channels";
+import { PageHeader, TestDataBanner } from "../../components/admin-primitives";
+import { formatDateTime, formatMoneyMajor } from "../../lib/format";
 
 // eslint-disable-next-line react-refresh/only-export-components
 export const config: RouteConfig = {
@@ -42,15 +43,6 @@ const label = (value: string | null) =>
   value
     ? value.replaceAll("_", " ").replace(/\b\w/g, (character) => character.toUpperCase())
     : "—";
-
-const money = (amount: number | null, currency: string) =>
-  amount === null
-    ? "—"
-    : new Intl.NumberFormat("en-IN", {
-        style: "currency",
-        currency: currency.toUpperCase(),
-        maximumFractionDigits: 0,
-      }).format(amount);
 
 const channelBadge = (channel: OrderChannelItem["channel"]) => {
   if (channel === "b2b") return <StatusBadge color="blue">B2B</StatusBadge>;
@@ -183,25 +175,20 @@ export default function OrderChannelsPage() {
   return (
     <SingleColumnPage>
       <Container className="divide-y p-0">
-        <div className="flex flex-col gap-4 px-6 py-5">
-          <div className="flex flex-col gap-3 md:flex-row md:items-start md:justify-between">
-            <div>
-              <div className="flex flex-wrap items-center gap-2">
-                <Heading level="h1">Order channels</Heading>
-                <StatusBadge color="orange">Simulated data</StatusBadge>
-              </div>
-              <Text size="small" className="mt-1 text-ui-fg-subtle">
-                Canonical orders separated by the buyer channel stored on the
-                order. Open an order to use the native order detail, shipment
-                and return surfaces.
-              </Text>
-            </div>
-            <StatusBadge color="grey">
-              {orders.data?.count ?? 0} shown
-            </StatusBadge>
+        <div className="flex flex-col gap-4">
+          <PageHeader
+            title="Order channels"
+            description="Canonical orders separated by the buyer channel stored on the order. Open an order to use the native order detail, shipment and return surfaces."
+            count={`${orders.data?.count ?? 0} shown`}
+          />
+          <TestDataBanner visible={Boolean(orders.data?.test_data)}>
+            Order channel and COD views are simulated demonstrations. Open the
+            native order detail for the canonical record.
+          </TestDataBanner>
+          <div className="flex flex-col gap-3 px-6 pb-4">
+            <ChannelFilter active={channel} view={view} counts={counts} />
+            <ViewFilter active={view} channel={channel} counts={viewCounts} />
           </div>
-          <ChannelFilter active={channel} view={view} counts={counts} />
-          <ViewFilter active={view} channel={channel} counts={viewCounts} />
         </div>
 
         {orders.isPending ? (
@@ -219,7 +206,8 @@ export default function OrderChannelsPage() {
           </Text>
         ) : (
           <div className="overflow-x-auto">
-            <Table>
+            <Table aria-label="Orders by channel">
+              <caption className="sr-only">Orders by channel</caption>
               <Table.Header>
                 <Table.Row>
                   <Table.HeaderCell>Order</Table.HeaderCell>
@@ -251,20 +239,12 @@ export default function OrderChannelsPage() {
                     </Table.Cell>
                     <Table.Cell>
                       <Text size="small">
-                        {order.created_at
-                          ? new Date(order.created_at).toLocaleString("en-IN", {
-                              day: "2-digit",
-                              month: "short",
-                              year: "numeric",
-                              hour: "2-digit",
-                              minute: "2-digit",
-                            })
-                          : "—"}
+                        {formatDateTime(order.created_at)}
                       </Text>
                     </Table.Cell>
                     <Table.Cell>
                       <Text size="small" weight="plus">
-                        {money(order.total, order.currency_code)}
+                        {formatMoneyMajor(order.total, order.currency_code)}
                       </Text>
                     </Table.Cell>
                     <Table.Cell>{paymentBadge(order.payment_status)}</Table.Cell>

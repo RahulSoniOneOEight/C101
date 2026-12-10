@@ -942,10 +942,16 @@ export class ShipmentStore {
   }
 
   async listByOrderGroup(orderGroupId: string): Promise<ShipmentRecord[]> {
+    return this.listByOrderGroups([orderGroupId]);
+  }
+
+  async listByOrderGroups(orderGroupIds: string[]): Promise<ShipmentRecord[]> {
     await this.ready;
+    const ids = [...new Set(orderGroupIds.filter(Boolean))];
+    if (ids.length === 0) return [];
     const result = await this.pool.query<ShipmentRow>(
-      `SELECT * FROM pilot_shipment WHERE order_group_id = $1 ORDER BY created_at, id`,
-      [orderGroupId],
+      `SELECT * FROM pilot_shipment WHERE order_group_id = ANY($1::text[]) ORDER BY created_at, id`,
+      [ids],
     );
     if (result.rows.length === 0) return [];
     const lines = await this.pool.query<ShipmentLineRow>(

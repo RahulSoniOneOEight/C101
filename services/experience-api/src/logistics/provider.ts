@@ -26,6 +26,7 @@ export interface LogisticsProvider {
   }): Promise<{ event: ShipmentEventRecord; duplicate: boolean; statusChanged: boolean }>;
   get(shipmentId: string): Promise<ShipmentRecord | null>;
   listByOrderGroup(orderGroupId: string): Promise<ShipmentRecord[]>;
+  listByOrderGroups(orderGroupIds: string[]): Promise<ShipmentRecord[]>;
   listEvents(shipmentId: string): Promise<ShipmentEventRecord[]>;
   list(limit?: number): Promise<ShipmentRecord[]>;
   listExceptions(limit?: number): Promise<ShipmentRecord[]>;
@@ -66,6 +67,10 @@ export class SimulatedLogisticsProvider implements LogisticsProvider {
 
   listByOrderGroup(orderGroupId: string): Promise<ShipmentRecord[]> {
     return this.store.listByOrderGroup(orderGroupId);
+  }
+
+  listByOrderGroups(orderGroupIds: string[]): Promise<ShipmentRecord[]> {
+    return this.store.listByOrderGroups(orderGroupIds);
   }
 
   listEvents(shipmentId: string): Promise<ShipmentEventRecord[]> {

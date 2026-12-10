@@ -9,8 +9,14 @@ export async function GET(
   req: AuthenticatedMedusaRequest,
   res: MedusaResponse<AdminOrderStatusListResponse>,
 ): Promise<void> {
-  const result = await experienceAdminFetch("/v1/admin/order-statuses", {
-    actorId: req.auth_context?.actor_id,
-  });
-  res.status(result.status).json(result.body as unknown as AdminOrderStatusListResponse);
+  const query = new URL(req.url ?? "", "http://localhost").searchParams.toString();
+  const result = await experienceAdminFetch(
+    `/v1/admin/order-statuses${query ? `?${query}` : ""}`,
+    {
+      actorId: req.auth_context?.actor_id,
+    },
+  );
+  res
+    .status(result.status)
+    .json(result.body as unknown as AdminOrderStatusListResponse);
 }
