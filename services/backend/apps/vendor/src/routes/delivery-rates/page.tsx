@@ -13,6 +13,7 @@ import type { RouteConfig } from "@mercurjs/dashboard-sdk";
 import { SingleColumnPage } from "@mercurjs/dashboard-shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
+import { formatDateTime, titleCaseLabel } from "../../lib/format";
 
 declare const __BACKEND_URL__: string;
 
@@ -274,7 +275,8 @@ export default function VendorDeliveryRatesPage() {
           </Text>
         ) : (
           <div className="overflow-x-auto">
-            <Table>
+            <Table aria-label="Delivery rates">
+              <caption className="sr-only">Delivery rates</caption>
               <Table.Header>
                 <Table.Row>
                   <Table.HeaderCell>Pincode</Table.HeaderCell>
@@ -343,11 +345,11 @@ function RateRow({
       </Table.Cell>
       <Table.Cell>
         <StatusBadge color={rate.updated_by === "admin" ? "blue" : "green"}>
-          {rate.updated_by}
+          {titleCaseLabel(rate.updated_by)}
         </StatusBadge>
       </Table.Cell>
       <Table.Cell>
-        {new Date(rate.updated_at).toLocaleString("en-IN")}
+        {formatDateTime(rate.updated_at)}
       </Table.Cell>
       <Table.Cell>
         <div className="flex gap-2">

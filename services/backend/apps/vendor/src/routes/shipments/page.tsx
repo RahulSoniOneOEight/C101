@@ -3,6 +3,7 @@ import {
   Button,
   Container,
   Heading,
+  Input,
   StatusBadge,
   Table,
   Text,
@@ -14,6 +15,17 @@ import { useQuery } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { client } from "../../lib/client";
+import {
+  CopyableId,
+  DemoDataBanner,
+  SellerEmptyState,
+  SellerErrorState,
+} from "../../components/seller-ui";
+import {
+  formatDateTime,
+  shortReference,
+  titleCaseLabel,
+} from "../../lib/format";
 
 // eslint-disable-next-line react-refresh/only-export-components
 export const config: RouteConfig = {
@@ -34,11 +46,6 @@ const statusColor = (status: string) => {
   return "orange" as const;
 };
 
-const label = (value: string) =>
-  value
-    .replaceAll("_", " ")
-    .replace(/\b\w/g, (character) => character.toUpperCase());
-
 export default function VendorShipmentsPage() {
   const shipments = useQuery({
     queryKey: ["buildkart", "seller-shipments"],
@@ -46,6 +53,7 @@ export default function VendorShipmentsPage() {
     refetchInterval: 15_000,
   });
   const [statusFilter, setStatusFilter] = useState("all");
+  const [search, setSearch] = useState("");
   const allShipments = shipments.data?.items ?? [];
   const counts = useMemo(() => {
     const result = new Map<string, number>();
@@ -54,9 +62,25 @@ export default function VendorShipmentsPage() {
     }
     return result;
   }, [allShipments]);
-  const visible = statusFilter === "all"
-    ? allShipments
-    : allShipments.filter((shipment) => shipment.status === statusFilter);
+  const visible = useMemo(() => {
+    const term = search.trim().toLowerCase();
+    return allShipments.filter((shipment) => {
+      if (statusFilter !== "all" && shipment.status !== statusFilter) return false;
+      if (!term) return true;
+      return [
+        shortReference("SHP", shipment.id),
+        shipment.id,
+        shortReference("ORD", shipment.orderGroupId),
+        shipment.orderGroupId,
+        shipment.trackingNumber,
+        titleCaseLabel(shipment.status),
+      ]
+        .join(" ")
+        .toLowerCase()
+        .includes(term);
+    });
+  }, [allShipments, search, statusFilter]);
+  const filtersActive = Boolean(search) || statusFilter !== "all";
 
   return (
     <SingleColumnPage>
@@ -65,53 +89,103 @@ export default function VendorShipmentsPage() {
           <div>
             <div className="flex flex-wrap items-center gap-2">
               <Heading level="h1">Shipments</Heading>
-              <StatusBadge color="orange">Simulated data</StatusBadge>
             </div>
             <Text size="small" className="mt-1 text-ui-fg-subtle">
               Only your seller shipments are shown. Update pickup, transit,
               failed-attempt or delivered status here.
             </Text>
           </div>
-          <StatusBadge color="grey">{allShipments.length} shipments</StatusBadge>
+          <StatusBadge color="grey">
+            {allShipments.length} {allShipments.length === 1 ? "shipment" : "shipments"}
+          </StatusBadge>
         </div>
-        <div className="flex flex-wrap items-center gap-2 px-6 py-3">
-          <Button
-            size="small"
-            variant={statusFilter === "all" ? "primary" : "secondary"}
-            onClick={() => setStatusFilter("all")}
-          >
-            All ({allShipments.length})
-          </Button>
-          {[...counts.keys()].sort().map((status) => (
-            <Button
-              key={status}
-              size="small"
-              variant={statusFilter === status ? "primary" : "secondary"}
-              onClick={() => setStatusFilter(status)}
-            >
-              {label(status)} ({counts.get(status)})
-            </Button>
-          ))}
+        <DemoDataBanner visible={Boolean(shipments.data?.test_data)}>
+          Seller shipments are simulated. No carrier is called and no money or stock
+          moves from this page.
+        </DemoDataBanner>
+        <div className="flex flex-col gap-2 px-6 py-3">
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+            <Input
+              type="search"
+              className="w-full sm:max-w-xs"
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+              placeholder="Search shipment or tracking"
+              aria-label="Search seller shipments"
+            />
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                size="small"
+                variant={statusFilter === "all" ? "primary" : "secondary"}
+                onClick={() => setStatusFilter("all")}
+              >
+                All ({allShipments.length})
+              </Button>
+              {[...counts.keys()].sort().map((status) => (
+                <Button
+                  key={status}
+                  size="small"
+                  variant={statusFilter === status ? "primary" : "secondary"}
+                  onClick={() => setStatusFilter(status)}
+                >
+                  {titleCaseLabel(status)} ({counts.get(status)})
+                </Button>
+              ))}
+              {filtersActive ? (
+                <Button
+                  size="small"
+                  variant="transparent"
+                  onClick={() => {
+                    setSearch("");
+                    setStatusFilter("all");
+                  }}
+                >
+                  Clear filters
+                </Button>
+              ) : null}
+            </div>
+          </div>
         </div>
         {shipments.isPending ? (
           <Text size="small" className="px-6 py-8 text-ui-fg-subtle">
-            Loading shipments…
+            Loading your shipments…
           </Text>
         ) : shipments.isError || !shipments.data ? (
-          <Text size="small" className="px-6 py-8 text-ui-fg-error">
-            Could not load your shipments.
-          </Text>
+          <SellerErrorState
+            message="Could not load your shipments."
+            onRetry={() => shipments.refetch()}
+          />
         ) : visible.length === 0 ? (
-          <Text size="small" className="px-6 py-8 text-ui-fg-subtle">
-            No shipment in this status.
-          </Text>
+          <SellerEmptyState
+            title={filtersActive ? "No shipments match" : "No shipments yet"}
+            description={
+              filtersActive
+                ? "Clear the search or choose another status."
+                : "Your shipments appear here when an allocation is booked."
+            }
+            action={
+              filtersActive ? (
+                <Button
+                  size="small"
+                  variant="secondary"
+                  onClick={() => {
+                    setSearch("");
+                    setStatusFilter("all");
+                  }}
+                >
+                  Clear filters
+                </Button>
+              ) : null
+            }
+          />
         ) : (
           <div className="overflow-x-auto">
-            <Table>
+            <Table aria-label="Seller shipments">
+              <caption className="sr-only">Seller shipments</caption>
               <Table.Header>
                 <Table.Row>
                   <Table.HeaderCell>Shipment</Table.HeaderCell>
-                  <Table.HeaderCell>Order group</Table.HeaderCell>
+                  <Table.HeaderCell>Order</Table.HeaderCell>
                   <Table.HeaderCell>Status</Table.HeaderCell>
                   <Table.HeaderCell>Tracking</Table.HeaderCell>
                   <Table.HeaderCell>Updated</Table.HeaderCell>
@@ -121,21 +195,30 @@ export default function VendorShipmentsPage() {
               <Table.Body>
                 {visible.map((shipment: Shipment) => (
                   <Table.Row key={shipment.id}>
-                    <Table.Cell>
-                      <Text size="small" weight="plus">
-                        {shipment.id}
-                      </Text>
+                    <Table.Cell className="min-w-[150px]">
+                      <CopyableId
+                        value={shipment.id}
+                        label="shipment ID"
+                        display={shortReference("SHP", shipment.id)}
+                      />
                     </Table.Cell>
-                    <Table.Cell>{shipment.orderGroupId}</Table.Cell>
+                    <Table.Cell className="min-w-[150px]">
+                      <CopyableId
+                        value={shipment.orderGroupId}
+                        label="order group"
+                        display={shortReference("ORD", shipment.orderGroupId)}
+                      />
+                    </Table.Cell>
                     <Table.Cell>
-                      <StatusBadge color={statusColor(shipment.status)}>
-                        {label(shipment.status)}
+                      <StatusBadge
+                        className="whitespace-nowrap"
+                        color={statusColor(shipment.status)}
+                      >
+                        {titleCaseLabel(shipment.status)}
                       </StatusBadge>
                     </Table.Cell>
-                    <Table.Cell>{shipment.trackingNumber}</Table.Cell>
-                    <Table.Cell>
-                      {new Date(shipment.updatedAt).toLocaleString("en-IN")}
-                    </Table.Cell>
+                    <Table.Cell>{shipment.trackingNumber || "—"}</Table.Cell>
+                    <Table.Cell>{formatDateTime(shipment.updatedAt)}</Table.Cell>
                     <Table.Cell>
                       <Button asChild size="small" variant="secondary">
                         <Link to={`/shipments/${shipment.id}`}>Update</Link>

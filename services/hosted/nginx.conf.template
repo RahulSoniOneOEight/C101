@@ -248,9 +248,34 @@ http {
       proxy_pass http://medusa_api;
     }
 
+    # Seller assets are public static modules. Keep them fresh while a seller boot
+    # is being diagnosed, and refuse to execute HTML returned for a missing asset.
+    location ~ ^/seller/assets(/|$) {
+      if ($host != $PUBLIC_OPS_HOSTNAME) { return 404; }
+      proxy_set_header If-None-Match "";
+      proxy_set_header If-Modified-Since "";
+      proxy_hide_header Cache-Control;
+      proxy_hide_header ETag;
+      proxy_hide_header Last-Modified;
+      add_header Cache-Control "no-store, max-age=0" always;
+      add_header X-Content-Type-Options "nosniff" always;
+      proxy_pass http://medusa_api;
+    }
+
+    # Seller portal HTML must not be reused across releases with different hashed
+    # module names. The boot shell has its own recovery state if a module fails.
+    location ~ ^/seller(/|$) {
+      if ($host != $PUBLIC_OPS_HOSTNAME) { return 404; }
+      proxy_hide_header Cache-Control;
+      proxy_hide_header ETag;
+      proxy_hide_header Last-Modified;
+      add_header Cache-Control "no-store, max-age=0" always;
+      proxy_pass http://medusa_api;
+    }
+
     # Seller portal and shared auth/assets: Cloudflare Access only, no BazarBee TOTP.
     # Sellers stay on the Mercur seller login.
-    location ~ ^/(seller|vendor|auth|static|uploads)(/|$) {
+    location ~ ^/(vendor|auth|static|uploads)(/|$) {
       if ($host != $PUBLIC_OPS_HOSTNAME) { return 404; }
       proxy_pass http://medusa_api;
     }

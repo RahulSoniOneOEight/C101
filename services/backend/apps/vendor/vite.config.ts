@@ -36,6 +36,10 @@ export default defineConfig(({ mode }) => {
     : {};
 
   return {
+    // The vendor panel is served at /seller. Set it explicitly so a local or
+    // Node build cannot silently fall back to "/" when the dashboard plugin
+    // cannot load medusa-config, which would 404 every panel asset.
+    base: "/seller/",
     ...stagingProxy,
     plugins: [
       react(),

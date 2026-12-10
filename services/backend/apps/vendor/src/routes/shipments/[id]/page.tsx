@@ -11,6 +11,7 @@ import { SingleColumnPage } from "@mercurjs/dashboard-shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link, useParams } from "react-router-dom";
+import { formatDateTime } from "../../../lib/format";
 import { client } from "../../../lib/client";
 import { CodCapture } from "../../../widgets/cod-capture";
 
@@ -149,7 +150,7 @@ export default function VendorShipmentDetailPage() {
                 </Text>
                 <Text size="small" weight="plus">
                   {shipment.deliveredAt
-                    ? new Date(shipment.deliveredAt).toLocaleString("en-IN")
+                    ? formatDateTime(shipment.deliveredAt)
                     : "Not delivered"}
                 </Text>
               </div>
@@ -166,7 +167,7 @@ export default function VendorShipmentDetailPage() {
                   Seller scope
                 </Text>
                 <Text size="small" weight="plus">
-                  {shipment.sellerId}
+                  Your store
                 </Text>
               </div>
             </div>
@@ -362,7 +363,7 @@ export default function VendorShipmentDetailPage() {
               {(query.data?.events ?? []).map((event: ShipmentEvent) => (
                 <Table.Row key={event.id}>
                   <Table.Cell>
-                    {new Date(event.occurredAt).toLocaleString("en-IN")}
+                    {formatDateTime(event.occurredAt)}
                   </Table.Cell>
                   <Table.Cell>
                     <StatusBadge color={statusColor(event.status)}>

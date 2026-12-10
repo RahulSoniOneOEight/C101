@@ -12,6 +12,8 @@ import type { RouteConfig } from "@mercurjs/dashboard-sdk";
 import { SingleColumnPage } from "@mercurjs/dashboard-shared";
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
+import { CopyableId } from "../../components/seller-ui";
+import { shortReference, titleCaseLabel } from "../../lib/format";
 
 declare const __BACKEND_URL__: string;
 
@@ -116,6 +118,8 @@ export default function SellerCodPage() {
   };
 
   useEffect(() => {
+    // Initial seller COD load; all state is populated from resolved requests.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     Promise.all([loadCollections(), loadDues()])
       .catch((caught) => setError((caught as Error).message))
       .finally(() => setLoading(false));
@@ -219,7 +223,8 @@ export default function SellerCodPage() {
                 </Text>
               ) : (
                 <div style={{ overflowX: "auto" }}>
-                  <Table>
+                  <Table aria-label="COD collections">
+                    <caption className="sr-only">COD collections</caption>
                     <Table.Header>
                       <Table.Row>
                         <Table.HeaderCell>Shipment</Table.HeaderCell>
@@ -234,17 +239,31 @@ export default function SellerCodPage() {
                     <Table.Body>
                       {collections.map((collection) => (
                         <Table.Row key={collection.id}>
-                          <Table.Cell>
-                            <Text size="small" weight="plus">
-                              {collection.shipment_id ?? "Awaiting shipment booking"}
-                            </Text>
+                          <Table.Cell className="min-w-[170px]">
+                            {collection.shipment_id ? (
+                              <CopyableId
+                                value={collection.shipment_id}
+                                label="shipment ID"
+                                display={shortReference("SHP", collection.shipment_id)}
+                              />
+                            ) : (
+                              <Text size="small" weight="plus">
+                                Awaiting shipment booking
+                              </Text>
+                            )}
                             <Text size="xsmall" className="text-ui-fg-subtle">
-                              {collection.order_group_id} · {label(collection.shipment_status)}
+                              {collection.order_group_id
+                                ? shortReference("ORD", collection.order_group_id)
+                                : "—"}{" "}
+                              · {titleCaseLabel(collection.shipment_status)}
                             </Text>
                           </Table.Cell>
                           <Table.Cell>
-                            <StatusBadge color={statusColor(collection.status)}>
-                              {collection.status}
+                            <StatusBadge
+                              className="whitespace-nowrap"
+                              color={statusColor(collection.status)}
+                            >
+                              {titleCaseLabel(collection.status)}
                             </StatusBadge>
                           </Table.Cell>
                           <Table.Cell className="text-right">

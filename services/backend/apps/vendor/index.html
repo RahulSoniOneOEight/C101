@@ -5,9 +5,101 @@
     <link rel="icon" type="image/svg+xml" href="/public/logo.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Mercur Vendor Hub</title>
+    <!-- React cannot catch a failed entry module or a cached HTML response masquerading as JS.
+         This independent shell keeps a slow or failed seller boot visible and recoverable. -->
+    <script>
+      (() => {
+        let failure = "";
+        const rootHasContent = () =>
+          (document.getElementById("root")?.innerText.trim().length ?? 0) > 20;
+        const fallback = () => document.getElementById("seller-boot-fallback");
+        const show = (offerRecovery) => {
+          if (rootHasContent()) return;
+          const panel = fallback();
+          if (!panel) return;
+          const failed = !!failure;
+          panel.hidden = false;
+          panel.setAttribute("role", failed || offerRecovery ? "alert" : "status");
+          panel.querySelector("[data-boot-title]").textContent =
+            failed || offerRecovery
+              ? "The seller hub is taking longer than expected"
+              : "Opening seller hub";
+          panel.querySelector("[data-boot-detail]").textContent =
+            failure ||
+            (offerRecovery
+              ? "It has not finished loading. You can keep waiting, retry, or sign out."
+              : "This can take a moment on a slow connection.");
+          panel.querySelector("[data-boot-actions]").hidden = !failed && !offerRecovery;
+        };
+        const consoleReady = () => {
+          if (!rootHasContent()) return false;
+          if (fallback()) fallback().hidden = true;
+          return true;
+        };
+        window.addEventListener(
+          "error",
+          (event) => {
+            const target = event.target;
+            failure =
+              target instanceof HTMLScriptElement || target instanceof HTMLLinkElement
+                ? "A seller hub script or stylesheet could not load."
+                : event.message || "The seller hub could not start.";
+            show(true);
+          },
+          true,
+        );
+        window.addEventListener("unhandledrejection", (event) => {
+          failure = String(event.reason?.message || event.reason || "A seller hub request failed.").slice(
+            0,
+            300,
+          );
+          show(true);
+        });
+        document.addEventListener("DOMContentLoaded", () => {
+          const root = document.getElementById("root");
+          if (root) {
+            const observer = new MutationObserver(() => {
+              if (consoleReady()) observer.disconnect();
+            });
+            observer.observe(root, {
+              childList: true,
+              subtree: true,
+              characterData: true,
+            });
+            if (consoleReady()) observer.disconnect();
+          }
+        });
+        setTimeout(() => show(false), 5000);
+        setTimeout(() => show(true), 60000);
+        window.__sellerSignOut = async () => {
+          try {
+            await Promise.race([
+              fetch("/auth/session", { method: "DELETE", credentials: "include" }),
+              new Promise((resolve) => setTimeout(resolve, 8000)),
+            ]);
+          } finally {
+            location.replace("/seller/login");
+          }
+        };
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>
+    <div
+      id="seller-boot-fallback"
+      hidden
+      role="status"
+      style="box-sizing:border-box;max-width:520px;margin:10vh auto;padding:24px;font:16px system-ui,sans-serif;color:#18181b"
+    >
+      <h1 data-boot-title style="font-size:20px">Opening seller hub</h1>
+      <p data-boot-detail></p>
+      <div data-boot-actions hidden>
+        <p>No work was lost. Retry the seller hub, or sign out and authenticate again.</p>
+        <button type="button" onclick="location.replace('/seller/?recovery=' + Date.now())">Retry seller hub</button>
+        <a href="/seller/login" style="margin-left:16px" onclick="event.preventDefault(); window.__sellerSignOut?.()">Sign out</a>
+      </div>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

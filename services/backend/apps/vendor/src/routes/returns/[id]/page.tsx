@@ -11,6 +11,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { client } from "../../../lib/client";
+import { formatDateTime } from "../../../lib/format";
 
 const statusColor = (status: string) => {
   if (status === "approved" || status === "closed") return "green" as const;
@@ -194,7 +195,7 @@ export default function VendorReturnDetailPage() {
               </Text>
               <Text size="small" weight="plus">
                 {record?.decidedAt
-                  ? new Date(record.decidedAt).toLocaleString("en-IN")
+                  ? formatDateTime(record.decidedAt)
                   : "Pending"}
               </Text>
             </div>
@@ -582,10 +583,10 @@ export default function VendorReturnDetailPage() {
                 {(record?.events ?? []).map((event) => (
                   <Table.Row key={event.id}>
                     <Table.Cell>
-                      {new Date(event.occurredAt).toLocaleString("en-IN")}
+                      {formatDateTime(event.occurredAt)}
                     </Table.Cell>
                     <Table.Cell>{label(event.eventType)}</Table.Cell>
-                    <Table.Cell>{event.actorId ?? "system"}</Table.Cell>
+                    <Table.Cell>{label(event.actorRole ?? "system")}</Table.Cell>
                   </Table.Row>
                 ))}
               </Table.Body>
