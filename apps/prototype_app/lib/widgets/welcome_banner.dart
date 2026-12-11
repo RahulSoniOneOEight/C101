@@ -58,6 +58,12 @@ class WelcomeBanner extends StatelessWidget {
               url,
               fit: BoxFit.cover,
               semanticLabel: banner?.imageAlt,
+              loadingBuilder: (context, child, progress) {
+                if (progress == null) return child;
+                final colors = Theme.of(context).extension<AgencyColors>() ??
+                    AgencyColors.light;
+                return ColoredBox(color: colors.surfaceInteractive);
+              },
               errorBuilder: (context, error, stackTrace) =>
                   fallback ?? const SizedBox.shrink(),
             ),

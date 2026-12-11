@@ -87,6 +87,7 @@ class AgencyColors extends ThemeExtension<AgencyColors> {
     required this.contentSecondary,
     required this.contentInverse,
     required this.actionPrimary,
+    required this.actionPrimaryStrong,
     required this.actionSecondary,
     required this.actionDestructive,
     required this.borderDefault,
@@ -109,6 +110,10 @@ class AgencyColors extends ThemeExtension<AgencyColors> {
   final Color contentSecondary;
   final Color contentInverse;
   final Color actionPrimary;
+
+  /// Contrast-safe primary action fill: white text meets WCAG AA on this tone.
+  final Color actionPrimaryStrong;
+
   final Color actionSecondary;
   final Color actionDestructive;
   final Color borderDefault;
@@ -141,6 +146,7 @@ class AgencyColors extends ThemeExtension<AgencyColors> {
     contentSecondary: Color(0xFF5B6478),
     contentInverse: Color(0xFFFFFFFF),
     actionPrimary: Color(0xFF5B6EE1),
+    actionPrimaryStrong: Color(0xFF5265D6),
     actionSecondary: Color(0xFFEEF0FF),
     actionDestructive: Color(0xFFB3261E),
     borderDefault: Color(0xFFE2E5F3),
@@ -165,6 +171,7 @@ class AgencyColors extends ThemeExtension<AgencyColors> {
     Color? contentSecondary,
     Color? contentInverse,
     Color? actionPrimary,
+    Color? actionPrimaryStrong,
     Color? actionSecondary,
     Color? actionDestructive,
     Color? borderDefault,
@@ -187,6 +194,7 @@ class AgencyColors extends ThemeExtension<AgencyColors> {
       contentSecondary: contentSecondary ?? this.contentSecondary,
       contentInverse: contentInverse ?? this.contentInverse,
       actionPrimary: actionPrimary ?? this.actionPrimary,
+      actionPrimaryStrong: actionPrimaryStrong ?? this.actionPrimaryStrong,
       actionSecondary: actionSecondary ?? this.actionSecondary,
       actionDestructive: actionDestructive ?? this.actionDestructive,
       borderDefault: borderDefault ?? this.borderDefault,
@@ -216,6 +224,8 @@ class AgencyColors extends ThemeExtension<AgencyColors> {
           Color.lerp(contentSecondary, other.contentSecondary, t)!,
       contentInverse: Color.lerp(contentInverse, other.contentInverse, t)!,
       actionPrimary: Color.lerp(actionPrimary, other.actionPrimary, t)!,
+      actionPrimaryStrong:
+          Color.lerp(actionPrimaryStrong, other.actionPrimaryStrong, t)!,
       actionSecondary: Color.lerp(actionSecondary, other.actionSecondary, t)!,
       actionDestructive:
           Color.lerp(actionDestructive, other.actionDestructive, t)!,

@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../data/experience_api.dart';
 import '../domain/models.dart';
@@ -89,10 +90,38 @@ class OnboardingScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final colors = _c(context);
+    final compact = MediaQuery.sizeOf(context).height < 900;
     final banner = ref.watch(b2cAuthBannerProvider);
     return AuthScaffold(
       headline: 'Better prices for\nhome & business',
       subtitle: 'Retail deals · Trade pricing · GST invoices',
+      footer: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          FilledButton(
+            onPressed: () => context.go('/login'),
+            style: FilledButton.styleFrom(
+              backgroundColor: colors.actionPrimaryStrong,
+              foregroundColor: colors.contentInverse,
+              minimumSize: const Size.fromHeight(52),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(26),
+              ),
+            ),
+            child: const Text('Get Started'),
+          ),
+          TextButton(
+            onPressed: () => context.go('/'),
+            style: TextButton.styleFrom(
+              foregroundColor: colors.actionPrimaryStrong,
+              minimumSize: const Size.fromHeight(44),
+            ),
+            child: const Text('Browse without signing in'),
+          ),
+          const _LegalLinks(),
+        ],
+      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
@@ -101,13 +130,16 @@ class OnboardingScreen extends ConsumerWidget {
           // banner keeps the mock when the placement is empty or unreachable.
           WelcomeBanner(
             banner: banner,
-            aspectRatio: 1.9,
+            aspectRatio: compact ? 2.7 : 2.3,
             borderRadius: 24,
-            fallback: const BrandedBanner(showWordmark: true),
+            fallback: BrandedBanner(
+              showWordmark: true,
+              aspectRatio: compact ? 2.7 : 2.3,
+            ),
           ),
           const SizedBox(height: AgencySpacing.md),
           Text(
-            'Everything you need, delivered',
+            'Everything you need, delivered to your site.',
             style: TextStyle(
               fontSize: 22,
               height: 1.2,
@@ -117,7 +149,8 @@ class OnboardingScreen extends ConsumerWidget {
           ),
           const SizedBox(height: AgencySpacing.xs),
           Text(
-            'Lighting, décor, paint, tools and more',
+            'Shop for your home or business — from everyday essentials to '
+            'bulk building supplies.',
             style: TextStyle(
               fontSize: 14,
               height: 1.4,
@@ -126,24 +159,68 @@ class OnboardingScreen extends ConsumerWidget {
           ),
           const SizedBox(height: AgencySpacing.md),
           for (final b in _benefits)
-            AuthBenefit(icon: b.$1, title: b.$2, subtitle: b.$3),
-          const SizedBox(height: AgencySpacing.lg),
-          SizedBox(
-            width: double.infinity,
-            child: FilledButton(
-              onPressed: () => context.go('/login'),
-              style: FilledButton.styleFrom(
-                backgroundColor: colors.actionPrimary,
-                minimumSize: const Size.fromHeight(52),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(26),
-                ),
-              ),
-              child: const Text('Get Started'),
+            AuthBenefit(
+              icon: b.$1,
+              title: b.$2,
+              subtitle: b.$3,
+              dense: true,
             ),
-          ),
         ],
       ),
+    );
+  }
+}
+
+/// Terms and privacy links for the welcome screen.
+///
+/// The storefront hosts the governed policy pages; the app opens them in the
+/// platform browser so the copy stays in one place.
+class _LegalLinks extends StatelessWidget {
+  const _LegalLinks();
+
+  static final Uri _terms = Uri.parse('https://gobazarbee.com/terms');
+  static final Uri _privacy = Uri.parse('https://gobazarbee.com/privacy');
+
+  Future<void> _open(BuildContext context, Uri uri) async {
+    final launched = await launchUrl(uri, mode: LaunchMode.externalApplication);
+    if (!launched && context.mounted) {
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          const SnackBar(content: Text('Could not open the link.')),
+        );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = _c(context);
+    final labelStyle = Theme.of(context).textTheme.labelSmall?.copyWith(
+          fontSize: 12,
+          fontWeight: FontWeight.w500,
+          color: colors.contentSecondary,
+        );
+    final style = TextButton.styleFrom(
+      foregroundColor: colors.contentSecondary,
+      minimumSize: const Size(44, 44),
+      padding: const EdgeInsets.symmetric(horizontal: 8),
+      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+    );
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: <Widget>[
+        TextButton(
+          style: style,
+          onPressed: () => _open(context, _terms),
+          child: Text('Terms', style: labelStyle),
+        ),
+        Text('·', style: labelStyle),
+        TextButton(
+          style: style,
+          onPressed: () => _open(context, _privacy),
+          child: Text('Privacy', style: labelStyle),
+        ),
+      ],
     );
   }
 }
@@ -456,8 +533,7 @@ class _OtpScreenState extends ConsumerState<OtpScreen> {
     final previewCode = challenge?['preview_code'] as String?;
     final email = (challenge?['identifier'] as String?)?.trim();
     final hasEmail = email != null && email.isNotEmpty;
-    final countdown =
-        '${(_secondsLeft ~/ 60).toString().padLeft(2, '0')}:'
+    final countdown = '${(_secondsLeft ~/ 60).toString().padLeft(2, '0')}:'
         '${(_secondsLeft % 60).toString().padLeft(2, '0')}';
 
     return Scaffold(
@@ -475,8 +551,7 @@ class _OtpScreenState extends ConsumerState<OtpScreen> {
           if (previewCode != null) ...<Widget>[
             const SizedBox(height: AgencySpacing.xs),
             Text('Staging preview code: $previewCode',
-                style:
-                    TextStyle(fontSize: 12, color: colors.contentSecondary)),
+                style: TextStyle(fontSize: 12, color: colors.contentSecondary)),
           ],
           const SizedBox(height: AgencySpacing.xs),
           Text('Didn’t get it? Check your spam folder.',

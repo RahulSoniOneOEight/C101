@@ -74,13 +74,17 @@ void main() {
     ));
     await tester.pumpAndSettle();
 
-    expect(find.text('Everything you need, delivered'), findsOneWidget);
+    expect(find.text('Everything you need, delivered to your site.'),
+        findsOneWidget);
     expect(find.text('Delivery to your doorstep'), findsOneWidget);
     expect(find.text('Convenient delivery for home and project needs.'),
         findsOneWidget);
     expect(find.text('Better prices for every buyer'), findsOneWidget);
     expect(find.text('Business buying made easy'), findsOneWidget);
     expect(find.text('Get Started'), findsOneWidget);
+    expect(find.text('Browse without signing in'), findsOneWidget);
+    expect(find.text('Terms'), findsOneWidget);
+    expect(find.text('Privacy'), findsOneWidget);
   });
 }
 
