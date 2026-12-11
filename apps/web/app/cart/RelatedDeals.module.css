@@ -349,6 +349,13 @@
   color: var(--rd-white);
 }
 
+.add[data-done="true"]:disabled {
+  border-color: var(--rd-success);
+  background: var(--rd-success);
+  color: var(--rd-white);
+  cursor: default;
+}
+
 .add:disabled {
   border-color: var(--rd-muted);
   color: var(--rd-muted);

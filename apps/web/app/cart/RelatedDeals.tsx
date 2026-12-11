@@ -121,7 +121,7 @@ function RelatedDealCard({
         type="button"
         className={styles.add}
         data-done={added}
-        disabled={!deal.inStock}
+        disabled={!deal.inStock || added}
         onClick={() => onAdd(deal)}
         aria-label={
           added ? `${deal.title} added` : `Add ${deal.title} to cart`
@@ -148,6 +148,8 @@ export function RelatedDeals({
 }) {
   const rootRef = useRef<HTMLElement | null>(null);
   const laneRef = useRef<HTMLDivElement | null>(null);
+  const shimmerTimer = useRef<number | null>(null);
+  const openRef = useRef(false);
   const initialized = useRef(false);
   const [data, setData] = useState<RelatedDealsResponse | null>(null);
   const [resolved, setResolved] = useState(false);
@@ -166,13 +168,13 @@ export function RelatedDeals({
     }
   });
   const laneId = `rd-lane-${item.offerId.replace(/[^a-zA-Z0-9_-]/g, "")}`;
+  openRef.current = open;
 
   // Resolve the catalogue only once the block is near the viewport.
   useEffect(() => {
     const element = rootRef.current;
     if (!element) return;
     if (initialized.current) return;
-    let timer: number | null = null;
     const observer = new IntersectionObserver(
       ([entry]) => {
         if (!entry?.isIntersecting) return;
@@ -192,17 +194,26 @@ export function RelatedDeals({
         setOpen(shouldOpen);
         if (!shouldOpen && !window.sessionStorage.getItem(SESSION_SHIMMERED)) {
           window.sessionStorage.setItem(SESSION_SHIMMERED, "1");
-          timer = window.setTimeout(() => setShine(true), 600);
+          shimmerTimer.current = window.setTimeout(() => {
+            if (openRef.current) return;
+            setShine(true);
+          }, 600);
         }
       },
       { threshold: 0.5, rootMargin: "200px 0px" },
     );
     observer.observe(element);
-    return () => {
-      observer.disconnect();
-      if (timer !== null) window.clearTimeout(timer);
-    };
+    return () => observer.disconnect();
   }, [item, catalogue, cartSize, cartProductIds, locale]);
+
+  useEffect(
+    () => () => {
+      if (shimmerTimer.current !== null) {
+        window.clearTimeout(shimmerTimer.current);
+      }
+    },
+    [],
+  );
 
   // One gentle nudge when the lane opens and the user has not scrolled it.
   useEffect(() => {

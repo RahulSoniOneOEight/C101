@@ -51,6 +51,7 @@ class _RelatedDealsBlockState extends ConsumerState<RelatedDealsBlock>
 
   Timer? _shimmerTimer;
   Timer? _peekTimer;
+  ScrollPosition? _scrollPosition;
   bool _initialized = false;
   bool _shimmerScheduled = false;
   bool _open = false;
@@ -62,6 +63,7 @@ class _RelatedDealsBlockState extends ConsumerState<RelatedDealsBlock>
   void dispose() {
     _shimmerTimer?.cancel();
     _peekTimer?.cancel();
+    _scrollPosition?.removeListener(_checkShimmerVisibility);
     _shine.dispose();
     _pulse.dispose();
     _cards.dispose();
@@ -107,7 +109,7 @@ class _RelatedDealsBlockState extends ConsumerState<RelatedDealsBlock>
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
         if (_open) _startOpen(reduceMotion);
-        _scheduleShimmer(reduceMotion);
+        _watchShimmer(reduceMotion);
       });
     }
 
@@ -363,8 +365,32 @@ class _RelatedDealsBlockState extends ConsumerState<RelatedDealsBlock>
     });
   }
 
-  void _scheduleShimmer(bool reduceMotion) {
+  void _watchShimmer(bool reduceMotion) {
     if (reduceMotion || _open || _shimmerScheduled) return;
+    final scrollable = Scrollable.maybeOf(context);
+    _scrollPosition = scrollable?.position;
+    if (_scrollPosition == null) {
+      _scheduleShimmerFire();
+      return;
+    }
+    _scrollPosition!.addListener(_checkShimmerVisibility);
+    _checkShimmerVisibility();
+  }
+
+  void _checkShimmerVisibility() {
+    if (!mounted || _open || _shimmerScheduled) return;
+    final box = context.findRenderObject() as RenderBox?;
+    if (box == null || !box.hasSize) return;
+    final top = box.localToGlobal(Offset.zero).dy;
+    final height = box.size.height;
+    final viewport = MediaQuery.sizeOf(context).height;
+    final visible = math.min(top + height, viewport) - math.max(top, 0);
+    if (visible < height * 0.5) return;
+    _scrollPosition?.removeListener(_checkShimmerVisibility);
+    _scheduleShimmerFire();
+  }
+
+  void _scheduleShimmerFire() {
     _shimmerScheduled = true;
     _shimmerTimer = Timer(RelatedDealsTokens.shimmerDelay, () {
       if (!mounted || _open) return;
@@ -561,7 +587,7 @@ class _DealCard extends StatelessWidget {
               SizedBox(
                 height: RelatedDealsTokens.addHeight,
                 child: OutlinedButton(
-                  onPressed: deal.inStock ? onAdd : null,
+                  onPressed: deal.inStock && !added ? onAdd : null,
                   style: OutlinedButton.styleFrom(
                     padding: EdgeInsets.zero,
                     minimumSize: const Size.fromHeight(
@@ -578,6 +604,11 @@ class _DealCard extends StatelessWidget {
                     foregroundColor: added
                         ? RelatedDealsTokens.white
                         : RelatedDealsTokens.indigo,
+                    disabledForegroundColor: added
+                        ? RelatedDealsTokens.white
+                        : RelatedDealsTokens.muted,
+                    disabledBackgroundColor:
+                        added ? RelatedDealsTokens.success : null,
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(
                         RelatedDealsTokens.addRadius,

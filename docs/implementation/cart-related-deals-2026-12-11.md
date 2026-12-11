@@ -54,7 +54,7 @@ Every cart line now has a compact **Related deals** block:
 | Web `npm run build` | pass |
 | Web 390 px, one-line cart | block auto-expanded; six cards; 2.5 cards visible; no horizontal page overflow |
 | Web collapsed state | 52 px header; `6 deals · save up to ₹195`; three thumbnails; chevron down |
-| Web add | button `✓ Added`; cart count 1 → 2; subtotal ₹110 → ₹225; block stayed expanded |
+| Web add | button `✓ Added`, disabled, green fill; cart count 1 → 2; subtotal ₹110 → ₹225; block stayed expanded |
 | Flutter `flutter analyze` | no issues |
 | Flutter `flutter test` | 323 pass (includes new selection/session/widget tests) |
 | Flutter widget | auto-expands for one line; tapping add marks the card `✓ Added` |
@@ -73,10 +73,11 @@ the repo.
    contract. Moving it behind the experience API is the next data-layer step,
    and it is required before the two clients can be guaranteed to agree if their
    catalogues age differently.
-2. **Flutter shimmer visibility.** Flutter has no 50%-visibility observer and
-   the app does not depend on `visibility_detector`; the first collapsed block
-   claims the session shimmer after 600 ms when it is built. The web uses the
-   specified IntersectionObserver threshold.
+2. **Flutter shimmer visibility.** The blocker waits until at least half of the
+   block is inside the screen using the enclosing cart scroll position, then
+   schedules the 600 ms shimmer. When there is no scrollable ancestor (for
+   example an isolated widget test) it schedules immediately. The threshold uses
+   the screen height rather than the scroll viewport rect.
 3. **Collapse timing.** The height change is 200 ms on Flutter and 250 ms on web
    (the CSS grid transition); the card fade is immediate. The spec's two-phase
    150 ms fade + 200 ms height is approximated.
