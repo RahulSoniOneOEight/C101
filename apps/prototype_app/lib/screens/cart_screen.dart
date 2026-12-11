@@ -16,6 +16,7 @@ import '../widgets/cart_feedback.dart';
 import '../widgets/cart_product_card.dart';
 import '../widgets/conversation_bell.dart';
 import '../widgets/promotion_panel.dart';
+import '../widgets/related_deals_block.dart';
 import '../widgets/status_views.dart';
 
 /// The active cart with quantity controls, a checkout summary, and a
@@ -62,8 +63,7 @@ class CartScreen extends ConsumerWidget {
                 if (items.isEmpty)
                   const EmptyView(message: 'Your cart is empty')
                 else ...<Widget>[
-                  for (final item in items)
-                    _CartLineWithDeals(item: item, catalogue: products),
+                  for (final item in items) _CartLineWithDeals(item: item),
                   const SizedBox(height: AgencySpacing.md),
                   PromotionPanel(cart: cart!),
                   if (cart.hasDiscount) _discountRow(context, cart),
@@ -357,63 +357,16 @@ class _AutoDeliveryBinderState extends ConsumerState<_AutoDeliveryBinder> {
   Widget build(BuildContext context) => widget.child;
 }
 
-/// Related products for one cart line.
-///
-/// The line's own product is excluded by product/variant id (not the cart-line
-/// id), and same-aisle items rank before same-brand items, then the rest.
-List<Product> relatedDealsForCartLine(
-    CartLineItem line, List<Product> catalogue) {
-  final current = catalogueProductForCartLine(line, catalogue);
-  final candidates = catalogue
-      .where((p) => p.id != line.productId && p.cartVariantId != line.variantId)
-      .toList();
-
-  final aisle = current == null
-      ? null
-      : (current.categoryPath.isNotEmpty
-          ? current.categoryPath.last.toLowerCase()
-          : current.categoryLabel?.toLowerCase());
-  final brand = (current?.brand ?? line.title.split(' ').first).toLowerCase();
-
-  int relevance(Product p) {
-    var score = 0;
-    if (aisle != null && aisle.isNotEmpty) {
-      final sameAisle =
-          p.categoryPath.any((name) => name.toLowerCase() == aisle) ||
-              p.categoryLabel?.toLowerCase() == aisle;
-      if (sameAisle) score += 2;
-    }
-    if (brand.isNotEmpty && p.brand?.toLowerCase() == brand) score += 1;
-    return score;
-  }
-
-  candidates.sort((a, b) => relevance(b).compareTo(relevance(a)));
-  return candidates.take(6).toList();
-}
-
-/// A cart line with a per-SKU "Related deals" expander: tapping reveals a
-/// horizontal rail of related products for that item.
-class _CartLineWithDeals extends ConsumerStatefulWidget {
-  const _CartLineWithDeals({required this.item, required this.catalogue});
+/// A cart line followed by its compact related-deals block.
+class _CartLineWithDeals extends ConsumerWidget {
+  const _CartLineWithDeals({required this.item});
 
   final CartLineItem item;
-  final List<Product> catalogue;
 
   @override
-  ConsumerState<_CartLineWithDeals> createState() => _CartLineWithDealsState();
-}
-
-class _CartLineWithDealsState extends ConsumerState<_CartLineWithDeals> {
-  bool _open = false;
-
-  List<Product> get _related =>
-      relatedDealsForCartLine(widget.item, widget.catalogue);
-
-  @override
-  Widget build(BuildContext context) {
-    final item = widget.item;
-    final related = _related;
-    final product = catalogueProductForCartLine(item, widget.catalogue);
+  Widget build(BuildContext context, WidgetRef ref) {
+    final products = ref.watch(productsProvider).value ?? const <Product>[];
+    final product = catalogueProductForCartLine(item, products);
     final variant = product?.variants
         .where((candidate) => candidate.id == item.variantId)
         .firstOrNull;
@@ -423,7 +376,7 @@ class _CartLineWithDealsState extends ConsumerState<_CartLineWithDeals> {
         PinCartLine(
           title: item.title,
           subtitle: item.unitPrice?.formatted,
-          imageUrl: cartLineImageUrl(item, widget.catalogue),
+          imageUrl: cartLineImageUrl(item, products),
           quantity: item.quantity,
           onIncrement: () => ref
               .read(cartProvider.notifier)
@@ -446,63 +399,8 @@ class _CartLineWithDealsState extends ConsumerState<_CartLineWithDeals> {
                     ),
                   ),
         ),
-        if (related.isNotEmpty)
-          Align(
-            alignment: Alignment.centerLeft,
-            child: TextButton.icon(
-              onPressed: () => setState(() => _open = !_open),
-              icon:
-                  Icon(_open ? Icons.expand_less : Icons.expand_more, size: 18),
-              label: Text(_open ? 'Hide related deals' : 'Related deals'),
-            ),
-          ),
-        if (_open)
-          SizedBox(
-            height: 244,
-            child: ListView.separated(
-              scrollDirection: Axis.horizontal,
-              itemCount: related.length,
-              separatorBuilder: (_, __) =>
-                  const SizedBox(width: AgencySpacing.sm),
-              itemBuilder: (context, i) {
-                final p = related[i];
-                return SizedBox(
-                  width: 150,
-                  child: CartProductCard(
-                    product: p,
-                    title: p.title,
-                    priceLabel: p.price?.formatted ?? 'Price on request',
-                    previousPriceLabel: p.mrp?.formatted,
-                    discountLabel: p.discountPercent == null
-                        ? null
-                        : '${p.discountPercent}% off',
-                    imageUrl: p.thumbnail,
-                    brand: p.brandLine,
-                    badges: p.badges,
-                    variant: ProductCardVariant.compact,
-                    onPressed: () => context.push('/product/${p.id}'),
-                    onAddToCart: () async {
-                      final added = await addToCartSafely(
-                        ref,
-                        offerId: p.cartOfferId,
-                        variantId: p.cartVariantId,
-                      );
-                      if (context.mounted) {
-                        added
-                            ? showCartAddedToast(context)
-                            : showCartErrorToast(context);
-                      }
-                    },
-                    onDiscuss: () =>
-                        ref.read(conversationDockProvider.notifier).discuss(
-                              ConversationAudience.household,
-                              ConversationProductCapture.fromProduct(p),
-                            ),
-                  ),
-                );
-              },
-            ),
-          ),
+        const SizedBox(height: AgencySpacing.sm),
+        RelatedDealsBlock(item: item),
         const Divider(height: AgencySpacing.lg),
       ],
     );

@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useEffect, useRef, useState } from "react";
 import type { StorefrontLocale } from "@/lib/locale-shared";
 import { useCart } from "@/lib/cart";
 
@@ -29,12 +30,26 @@ export function CartLink({
   locale?: StorefrontLocale;
 }) {
   const { count, ready } = useCart();
+  const [bump, setBump] = useState(false);
+  const previous = useRef(count);
+  useEffect(() => {
+    if (count > previous.current) {
+      setBump(true);
+      const timer = window.setTimeout(() => setBump(false), 400);
+      previous.current = count;
+      return () => window.clearTimeout(timer);
+    }
+    previous.current = count;
+  }, [count]);
   return (
     <Link className={compact ? "tab-item" : "header-action cart-link"} href="/cart">
       <span className="cart-icon-wrap">
         <CartIcon />
         {ready && count > 0 ? (
-          <span className="cart-count" aria-label={`${count} items in cart`}>
+          <span
+            className={`cart-count${bump ? " bump" : ""}`}
+            aria-label={`${count} items in cart`}
+          >
             {count > 99 ? "99+" : count}
           </span>
         ) : null}

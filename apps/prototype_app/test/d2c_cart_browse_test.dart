@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:prototype_app/data/experience_api.dart';
 import 'package:prototype_app/data/local_store.dart';
 import 'package:prototype_app/domain/models.dart';
+import 'package:prototype_app/domain/related_deals.dart';
 import 'package:prototype_app/providers/cart_providers.dart';
 import 'package:prototype_app/providers/catalog_providers.dart';
 import 'package:prototype_app/screens/cart_screen.dart';
@@ -18,7 +19,8 @@ class _UnreachableClient extends ExperienceApi {
   _UnreachableClient() : super(Dio());
 
   @override
-  Future<Cart> createCart({String? channel}) async => throw Exception('offline');
+  Future<Cart> createCart({String? channel}) async =>
+      throw Exception('offline');
 }
 
 Future<Widget> _host(Widget child) async {
@@ -78,34 +80,56 @@ void main() {
       quantity: 1,
       productId: 'p_jaquar',
       variantId: 'v_jaquar',
+      unitPrice: Money(amount: 200000, currencyCode: 'INR'),
     );
     const catalogue = <Product>[
       Product(
         id: 'p_jaquar',
         title: 'Jaquar Cistern',
         variantId: 'v_jaquar',
+        offerId: 'of_jaquar',
+        price: Money(amount: 200000, currencyCode: 'INR'),
         brand: 'Jaquar',
         categoryLabel: 'Sanitary & Bath Fittings',
-        categoryPath: <String>['Bathroom & Plumbing', 'Sanitary & Bath Fittings'],
+        categoryPath: <String>[
+          'Bathroom & Plumbing',
+          'Sanitary & Bath Fittings'
+        ],
       ),
       Product(
         id: 'p_jaquar2',
         title: 'Jaquar Spout',
+        variantId: 'v_jaquar2',
+        offerId: 'of_jaquar2',
+        price: Money(amount: 180000, currencyCode: 'INR'),
         brand: 'Jaquar',
         categoryLabel: 'Sanitary & Bath Fittings',
-        categoryPath: <String>['Bathroom & Plumbing', 'Sanitary & Bath Fittings'],
+        categoryPath: <String>[
+          'Bathroom & Plumbing',
+          'Sanitary & Bath Fittings'
+        ],
       ),
       Product(
         id: 'p_havells',
         title: 'Havells Wire',
+        variantId: 'v_havells',
+        offerId: 'of_havells',
+        price: Money(amount: 100000, currencyCode: 'INR'),
         brand: 'Havells',
         categoryPath: <String>['Lighting & Electrical', 'Wires'],
       ),
     ];
 
-    final related = relatedDealsForCartLine(line, catalogue);
-    expect(related.map((p) => p.id), isNot(contains('p_jaquar')));
-    expect(related.first.id, 'p_jaquar2');
+    final data = relatedDealsForLine(
+      line: line,
+      catalogue: catalogue,
+      cartSize: 2,
+      cartProductIds: const <String>{'p_jaquar'},
+    );
+    expect(data, isNotNull);
+    expect(
+        data!.deals.map((deal) => deal.productId), isNot(contains('p_jaquar')));
+    expect(data.deals.first.productId, 'p_jaquar2');
   });
 
   testWidgets('Browse tab uses the icon-led category rail', (tester) async {

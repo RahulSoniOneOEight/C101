@@ -568,6 +568,18 @@ a {
   text-align: center;
   box-shadow: 0 0 0 2px #fff;
 }
+.cart-count.bump {
+  animation: cart-count-bump 400ms ease-out;
+}
+@keyframes cart-count-bump {
+  0%,
+  100% {
+    transform: scale(1);
+  }
+  40% {
+    transform: scale(1.4);
+  }
+}
 .mobile-tabbar {
   display: none;
 }

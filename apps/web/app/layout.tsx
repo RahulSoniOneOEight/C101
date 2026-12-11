@@ -13,6 +13,7 @@ import { ChatDrawer } from "./components/chat-drawer";
 import { CartConflictToast } from "./components/cart-conflict-toast";
 import { SiteFooter, SiteHeader } from "./components/site-chrome";
 import "./globals.css";
+import "./cart/related-deals.tokens.css";
 
 const inter = localFont({
   src: "./fonts/inter-var.woff2",
