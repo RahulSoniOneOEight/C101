@@ -25,10 +25,12 @@ Every cart line now has a compact **Related deals** block:
 - Adding shows **✓ Added** for the session, disables that card's add button,
   keeps the block expanded, and updates the cart count and summary through the
   existing cart store.
-- Collapsed motion: one shimmer sweep and sparkle pulse per session. Expand:
-  card stagger, thumbnails fade, optional peek nudge. Collapse: 150 ms fade,
-  then 200 ms height. Reduced motion drops the shimmer, pulse, stagger, peek and
-  badge bump, keeping a short fade/height change.
+- Collapsed motion: one shimmer sweep and sparkle pulse per session, then a
+  subtle idle rhythm while collapsed — sparkle pulse every 4 s and shimmer sweep
+  every 7 s. Expand: card stagger, thumbnails fade, optional peek nudge.
+  Collapse: 150 ms fade, then 200 ms height. Reduced motion drops the shimmer,
+  pulse, stagger, peek, idle rhythm and badge bump, keeping a short fade/height
+  change.
 
 ## Data contract
 
@@ -86,7 +88,8 @@ GET /v1/cart/lines/{lineId}/related-deals
 | Production API endpoint | 200; 6 deals; `maxSaving` 195; rupee amounts |
 | Production Next proxy | 200; 6 deals |
 | Production browser at 390 px | block expanded; 6 cards; no horizontal overflow; add flow verified |
-| Production Flutter app | `app.gobazarbee.com/version.json` build `faf9a63f-related-deals`; welcome screen renders |
+| Production collapsed idle motion | sparkle has `rd-pulse, rd-idle-spark` (1.2 s / 4 s); header has `rd-shine, rd-idle-shine` (1.1 s / 7 s); `data-open=false` |
+| Production Flutter app | `app.gobazarbee.com/version.json` build `1493bad0-idle`; welcome screen renders |
 | Flutter `flutter analyze` | no issues |
 | Flutter `flutter test` | 320 pass |
 | Flutter widget with fake API | auto-expands for one line; add marks `✓ Added` |
@@ -103,15 +106,17 @@ no test data was left in the repo.
 
 - Pre-deploy config backup:
   `/opt/bazarbee-production/backups/related-deals-20261211T165102Z`.
+- Idle-animation config backup:
+  `/opt/bazarbee-production/backups/related-deals-idle-20261211T173458Z`.
 - Experience API and event workers:
   `bazarbee-prod-experience-api:faf9a63f-related-deals`
   (`sha256:465349dbcd2f69350869f4aadf9a3e813fba9339e84a76f72862c26a651225bf`).
-- Web: `bazarbee-prod-web:faf9a63f-related-deals`
-  (`sha256:e64b17ef218c0edebdcfd4ea94bad2009d093848d22b33c04d7c00c0fb58d346`).
+- Web: `bazarbee-prod-web:1493bad0-idle`
+  (`sha256:633d4a97ab9db11c6e56fa48721799180bdbc25aea24fd5adc7aea809399b865`).
 - Flutter artifact:
-  `/opt/bazarbee-production/artifacts/flutter-faf9a63f-20261211T165359Z`,
+  `/opt/bazarbee-production/artifacts/flutter-1493bad0-20261211T173635Z`,
   bundle `main.dart.js` SHA-256
-  `bf9a0c1e2565943153695a423b87cac0a9bb4d3f55fccb3ef32d331e5cdc9d67`.
+  `3bf9115fd596af8fd609f5c2549e703d5f3d5f853241a0b719e2abeae231c614`.
 - `production-pin-guard.sh` accepted both image tags on
   `feat/product-media-upload`.
 - `experience-api`, `event-workers`, `web` and `flutter` are running; API and
@@ -119,10 +124,12 @@ no test data was left in the repo.
 - Live smoke: API endpoint and Next proxy returned six deals; production browser
   at 390 px rendered the expanded block and completed the add flow.
 
-Rollback: restore `.env.bak-related-deals-*` (experience
-`ed902428-admin-qc`, web `5e38fc3e-pdp404`, Flutter
-`/opt/bazarbee-production/artifacts/flutter`) and recreate `experience-api`,
-`event-workers`, `web` and `flutter`. No schema or data migration is involved.
+Rollback: restore `.env.bak-idle-*` (web `bazarbee-prod-web:faf9a63f-related-deals`, Flutter
+`/opt/bazarbee-production/artifacts/flutter-faf9a63f-20261211T165359Z`;
+or `.env.bak-related-deals-*` for the pre-related-deals web
+`5e38fc3e-pdp404` and live `/opt/bazarbee-production/artifacts/flutter`) and
+recreate `experience-api`, `event-workers`, `web` and `flutter`. No schema or
+data migration is involved.
 
 ## Deviations and follow-ups
 
