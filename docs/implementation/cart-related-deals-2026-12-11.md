@@ -1,6 +1,6 @@
 # Related deals cart merchandising — 11 Dec 2026
 
-Status: **implemented on `feat/product-media-upload`; not deployed**
+Status: **deployed to production 2026-12-11** (release `faf9a63f`)
 Surfaces: web store cart (`/cart`) and Flutter store cart
 Spec: `C:\Users\LENOVO\Downloads\Related deals cart merchandising spec (web and Flutter).md`
 
@@ -83,30 +83,60 @@ GET /v1/cart/lines/{lineId}/related-deals
 | Web `npm run build` | pass |
 | Web server-contract QC (Next proxy → fixture API) | 4-card fixture rendered; 2.5 cards visible at 390 px; no horizontal overflow |
 | Web add via server contract | `✓ Added`, disabled, green; cart count 1 → 2; subtotal ₹110 → ₹225; block stayed expanded |
+| Production API endpoint | 200; 6 deals; `maxSaving` 195; rupee amounts |
+| Production Next proxy | 200; 6 deals |
+| Production browser at 390 px | block expanded; 6 cards; no horizontal overflow; add flow verified |
+| Production Flutter app | `app.gobazarbee.com/version.json` build `faf9a63f-related-deals`; welcome screen renders |
 | Flutter `flutter analyze` | no issues |
 | Flutter `flutter test` | 320 pass |
 | Flutter widget with fake API | auto-expands for one line; add marks `✓ Added` |
 | Flutter golden (review render) | card lane fits; no overflow; 118 px cards |
 
-The server-contract web QC used a fixture API behind the real Next proxy, not
-live Medusa; the production endpoint still needs a live smoke test. Temporary
-browser seeds, mock servers and review goldens were removed; no test data was
-left in the repo.
+The server-contract web QC used the real Next proxy and the live production
+endpoint; the production browser ran a seeded cart at 390 px and completed the
+add flow. The Flutter app build was verified live; the Flutter cart's related
+block is covered by widget tests because the authenticated cart needs a signed-in
+session. Temporary browser seeds, mock servers and review goldens were removed;
+no test data was left in the repo.
+
+## Production deployment (2026-12-11)
+
+- Pre-deploy config backup:
+  `/opt/bazarbee-production/backups/related-deals-20261211T165102Z`.
+- Experience API and event workers:
+  `bazarbee-prod-experience-api:faf9a63f-related-deals`
+  (`sha256:465349dbcd2f69350869f4aadf9a3e813fba9339e84a76f72862c26a651225bf`).
+- Web: `bazarbee-prod-web:faf9a63f-related-deals`
+  (`sha256:e64b17ef218c0edebdcfd4ea94bad2009d093848d22b33c04d7c00c0fb58d346`).
+- Flutter artifact:
+  `/opt/bazarbee-production/artifacts/flutter-faf9a63f-20261211T165359Z`,
+  bundle `main.dart.js` SHA-256
+  `bf9a0c1e2565943153695a423b87cac0a9bb4d3f55fccb3ef32d331e5cdc9d67`.
+- `production-pin-guard.sh` accepted both image tags on
+  `feat/product-media-upload`.
+- `experience-api`, `event-workers`, `web` and `flutter` are running; API and
+  web are healthy, event workers report ready.
+- Live smoke: API endpoint and Next proxy returned six deals; production browser
+  at 390 px rendered the expanded block and completed the add flow.
+
+Rollback: restore `.env.bak-related-deals-*` (experience
+`ed902428-admin-qc`, web `5e38fc3e-pdp404`, Flutter
+`/opt/bazarbee-production/artifacts/flutter`) and recreate `experience-api`,
+`event-workers`, `web` and `flutter`. No schema or data migration is involved.
 
 ## Deviations and follow-ups
 
-1. **Endpoint not deployed.** The experience API, web and Flutter images must be
-   rebuilt/deployed together; the clients now hide the block when the endpoint
-   is missing. A live smoke test against Medusa is the remaining deployment
-   check.
+1. **Flutter authenticated cart QC.** The Flutter app build is live and the
+   widget tests cover the block, but the signed-in Flutter cart was not
+   browser-automated; a signed-in device check remains.
 2. **Flutter shimmer visibility** uses the enclosing cart scroll position and a
    half-block threshold. When there is no scrollable ancestor (isolated widget
    tests) it schedules after the delay. It uses the scroll viewport rect where
    available.
 3. **Product links** use the existing `/products/{id}` route rather than the
    spec's `/p/{sku}` example.
-4. **No production deploy.** This change is committed to the feature branch
-   only.
+4. The production Medusa image changed independently to
+   `19fecfc9-admin-qc`; this deployment did not touch it.
 
 ## Rollback
 
