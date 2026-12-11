@@ -79,13 +79,15 @@ class _RelatedDealsBlockState extends ConsumerState<RelatedDealsBlock>
       return const SizedBox.shrink();
     }
     final reduceMotion = MediaQuery.of(context).disableAnimations;
+    final hindi = widget.hindi ||
+        Localizations.localeOf(context).languageCode.toLowerCase() == 'hi';
     final dataState = ref.watch(
       relatedDealsProvider(
         RelatedDealsRequest(
           lineId: _lineId,
           productId: productId,
           offerId: widget.item.offerId,
-          locale: widget.hindi ? 'hi-IN' : 'en-IN',
+          locale: hindi ? 'hi-IN' : 'en-IN',
         ),
       ),
     );
