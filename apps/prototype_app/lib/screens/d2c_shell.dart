@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:agency_flutter_ui/agency_flutter_ui.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -315,6 +317,7 @@ class _BrowseScreenState extends ConsumerState<BrowseScreen> {
     final productsState = ref.watch(productsProvider);
     final categories = ref.watch(categoriesProvider);
     final itemCount = ref.watch(cartProvider).value?.itemCount ?? 0;
+    final badgeBump = ref.watch(cartBadgeBumpProvider);
     final colors = _colors(context);
 
     return Scaffold(
@@ -327,10 +330,22 @@ class _BrowseScreenState extends ConsumerState<BrowseScreen> {
           IconButton(
             tooltip: 'Cart',
             onPressed: () => context.push('/cart'),
-            icon: Badge(
-              isLabelVisible: itemCount > 0,
-              label: Text('$itemCount'),
-              child: const Icon(Icons.shopping_cart_outlined),
+            icon: TweenAnimationBuilder<double>(
+              key: ValueKey<int>(badgeBump),
+              duration: badgeBump == 0
+                  ? Duration.zero
+                  : const Duration(milliseconds: 400),
+              tween: Tween<double>(begin: 0, end: 1),
+              builder: (context, value, child) {
+                final scale =
+                    badgeBump == 0 ? 1.0 : 1 + 0.4 * math.sin(math.pi * value);
+                return Transform.scale(scale: scale, child: child);
+              },
+              child: Badge(
+                isLabelVisible: itemCount > 0,
+                label: Text('$itemCount'),
+                child: const Icon(Icons.shopping_cart_outlined),
+              ),
             ),
           ),
         ],
@@ -617,8 +632,8 @@ class _BrowseScreenState extends ConsumerState<BrowseScreen> {
   /// A clickable category banner shown at the top of the Browse scroll.
   Widget _browseBanner() {
     return Padding(
-      padding: const EdgeInsets.fromLTRB(
-          AgencySpacing.md, AgencySpacing.sm, AgencySpacing.md, AgencySpacing.sm),
+      padding: const EdgeInsets.fromLTRB(AgencySpacing.md, AgencySpacing.sm,
+          AgencySpacing.md, AgencySpacing.sm),
       child: MerchandisingBanner(
         imageUrl: ref.watch(categoryBannerImageProvider(_category)),
         title: _category ?? 'Browse the catalogue',

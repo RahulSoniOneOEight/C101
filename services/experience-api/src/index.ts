@@ -179,6 +179,10 @@ import {
   imageQualityScore,
   orderByImageQuality,
 } from "./catalogue/image-quality-order.js";
+import {
+  buildRelatedDeals,
+  type RelatedDealCandidate,
+} from "./catalogue/related-deals.js";
 
 const config = loadConfig(process.env);
 const payment = new SimulatedPaymentAdapter();
@@ -1368,6 +1372,96 @@ function productCommercialReadiness(
     },
     visible: composed.selected !== null,
   };
+}
+
+const relatedDealCatalogueCache = new Map<
+  string,
+  { at: number; items: RelatedDealCandidate[] }
+>();
+const RELATED_DEAL_CACHE_MS = 60_000;
+
+/**
+ * Composes the storefront catalogue once per channel for related-deals
+ * requests. Ranking itself stays in the pure module; this only resolves
+ * commercially-ready products and their selected offer into the contract shape.
+ */
+async function loadRelatedDealCatalogue(
+  channel: "b2b" | "b2c",
+  regionId: string,
+  channelId: string | undefined,
+): Promise<RelatedDealCandidate[]> {
+  const cacheKey = `${channel}:${regionId}`;
+  const cached = relatedDealCatalogueCache.get(cacheKey);
+  if (cached && Date.now() - cached.at < RELATED_DEAL_CACHE_MS) {
+    return cached.items;
+  }
+
+  const products: StoreProduct[] = [];
+  for (
+    let start = 0;
+    start < MAX_CATALOGUE_SCAN;
+    start += CATALOGUE_SCAN_PAGE_SIZE
+  ) {
+    const page = await medusa.listProducts(
+      CATALOGUE_SCAN_PAGE_SIZE,
+      start,
+      channelId,
+    );
+    products.push(...page);
+    if (page.length < CATALOGUE_SCAN_PAGE_SIZE) break;
+  }
+
+  const { offers } = await getOffersCached(
+    products.map((product) => product.id),
+    `${config.medusaCountryCode}:inr:${channel}`,
+    regionId,
+    channelId,
+  );
+  const offersByProduct = new Map<string, StoreOffer[]>();
+  for (const offer of offers) {
+    const list = offersByProduct.get(offer.product_id) ?? [];
+    list.push(offer);
+    offersByProduct.set(offer.product_id, list);
+  }
+
+  const items: RelatedDealCandidate[] = [];
+  for (const product of products) {
+    const readiness = productCommercialReadiness(
+      product,
+      offersByProduct.get(product.id) ?? [],
+      channel,
+    );
+    const selected = readiness.selected;
+    if (!readiness.visible || !selected) continue;
+    const unit = selected.unit_amount_minor;
+    if (unit === null || unit <= 0) continue;
+    const list = Math.max(selected.list_amount_minor ?? unit, unit);
+    const brand =
+      typeof product.metadata?.brand === "string"
+        ? product.metadata.brand
+        : null;
+    items.push({
+      productId: product.id,
+      offerId: selected.id,
+      variantId: selected.variant_id ?? "",
+      sku: selected.sku ?? "",
+      title: product.title,
+      seller: selected.seller_name ?? "",
+      imageUrl: product.thumbnail ?? null,
+      price: Math.round(unit / 100),
+      mrp: Math.round(list / 100),
+      roots: (product.categories ?? []).map(
+        (category) => category.parent_category_id ?? category.id,
+      ),
+      brand,
+      inStock:
+        selected.in_stock !== false &&
+        (selected.inventory_quantity ?? 1) > 0,
+    });
+  }
+
+  relatedDealCatalogueCache.set(cacheKey, { at: Date.now(), items });
+  return items;
 }
 
 function deliveryTierFor(option: StoreShippingOption): "standard" | "express" {
@@ -10730,6 +10824,104 @@ ${input.body}
       return json(await loadCatalogueCounts());
     } catch {
       return json({ detail: "Counts are temporarily unavailable." }, 502);
+    }
+  }
+
+  // GET /v1/cart/lines/{lineId}/related-deals — server-ranked cart merchandising.
+  const relatedDealsRoute = url.pathname.match(
+    /^\/v1\/cart\/lines\/([^/]+)\/related-deals$/,
+  );
+  if (relatedDealsRoute && req.method === "GET") {
+    let lineId = relatedDealsRoute[1];
+    try {
+      lineId = decodeURIComponent(lineId);
+    } catch {
+      return problem(400, "invalid-line", "The cart line id is invalid.");
+    }
+    const productId = (url.searchParams.get("product_id") ?? "").trim();
+    const offerId = (url.searchParams.get("offer_id") ?? "").trim();
+    if (!productId) {
+      return problem(400, "product-required", "product_id is required.");
+    }
+    const authorization = await optionalAuthorization(req);
+    const regionId = regionFor(authorization);
+    const channel = requestedChannel(
+      url.searchParams.get("channel"),
+      authorization,
+    );
+    const channelId = salesChannelIdFor(channel);
+    try {
+      const catalogue = await loadRelatedDealCatalogue(
+        channel,
+        regionId,
+        channelId,
+      );
+      const lineBase = catalogue.find((item) => item.productId === productId);
+      if (!lineBase) {
+        return problem(
+          404,
+          "product-not-available",
+          "The product is not available in this channel.",
+        );
+      }
+      let line = lineBase;
+      if (offerId && offerId !== lineBase.offerId) {
+        const lineProduct = await medusa.getProduct(productId, channelId);
+        const { offers } = await getOffersCached(
+          [productId],
+          `${config.medusaCountryCode}:inr:${channel}`,
+          regionId,
+          channelId,
+        );
+        const readiness = productCommercialReadiness(
+          lineProduct,
+          offers,
+          channel,
+        );
+        const offer = readiness.offerViews.find(
+          (candidate) => candidate.id === offerId,
+        );
+        if (offer && offer.unit_amount_minor != null) {
+          const unit = offer.unit_amount_minor;
+          const list = Math.max(offer.list_amount_minor ?? unit, unit);
+          line = {
+            ...lineBase,
+            offerId: offer.id,
+            variantId: offer.variant_id ?? lineBase.variantId,
+            sku: offer.sku ?? lineBase.sku,
+            seller: offer.seller_name ?? lineBase.seller,
+            price: Math.round(unit / 100),
+            mrp: Math.round(list / 100),
+            inStock:
+              offer.in_stock !== false &&
+              (offer.inventory_quantity ?? 1) > 0,
+          };
+        }
+      }
+      const exclude = new Set(
+        (url.searchParams.get("exclude") ?? "")
+          .split(",")
+          .map((value) => value.trim())
+          .filter(Boolean),
+      );
+      const cartSizeRaw = Number(url.searchParams.get("cart_size") ?? 0);
+      const limitRaw = Number(url.searchParams.get("limit") ?? 6);
+      const result = buildRelatedDeals(line, catalogue, {
+        lineId,
+        cartSize: Number.isFinite(cartSizeRaw) ? Math.max(cartSizeRaw, 0) : 0,
+        excludeProductIds: exclude,
+        locale:
+          url.searchParams.get("locale") === "hi-IN" ? "hi-IN" : "en-IN",
+        limit: Number.isFinite(limitRaw) ? limitRaw : 6,
+      });
+      return json({
+        ...result,
+        environment: config.environment,
+        test_data: true,
+        correlation_id: cid,
+      });
+    } catch (error) {
+      return problem(502, "upstream-error", (error as Error).message);
     }
   }
 

@@ -171,6 +171,15 @@
 .collapseInner {
   overflow: hidden;
   min-width: 0;
+  transition: opacity var(--rd-collapse-fade) linear;
+}
+
+.closing {
+  opacity: 0;
+}
+
+.block[data-open="false"] .collapse {
+  transition-duration: var(--rd-collapse-height);
 }
 
 .laneWrap {

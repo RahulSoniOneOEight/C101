@@ -1,85 +1,75 @@
 import 'package:agency_flutter_ui/agency_flutter_ui.dart';
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:prototype_app/data/experience_api.dart';
 import 'package:prototype_app/domain/models.dart';
 import 'package:prototype_app/domain/related_deals.dart';
 import 'package:prototype_app/providers/cart_providers.dart';
-import 'package:prototype_app/providers/catalog_providers.dart';
 import 'package:prototype_app/providers/related_deals_providers.dart';
 import 'package:prototype_app/widgets/related_deals_block.dart';
 
-CartLineItem _line({String productId = 'p1', String variantId = 'v1'}) {
-  return CartLineItem(
-    id: 'line_1',
-    title: 'Line product',
-    quantity: 1,
-    productId: productId,
-    variantId: variantId,
-    unitPrice: const Money(amount: 200000, currencyCode: 'INR'),
+const CartLineItem _lineItem = CartLineItem(
+  id: 'line_1',
+  title: 'Line product',
+  quantity: 1,
+  productId: 'p1',
+  variantId: 'v1',
+  unitPrice: Money(amount: 200000, currencyCode: 'INR'),
+);
+
+RelatedDeal _deal(
+  String id, {
+  required int price,
+  required int mrp,
+  required RelatedDealRelation relation,
+}) {
+  return RelatedDeal(
+    offerId: 'of_$id',
+    productId: id,
+    variantId: 'v_$id',
+    sku: 'SKU-$id',
+    relation: relation,
+    relationLabel: relation == RelatedDealRelation.cheaper
+        ? 'Cheaper option'
+        : 'Upgrade option',
+    title: '$id title',
+    seller: 'Seller',
+    price: price,
+    mrp: mrp,
+    saving: mrp - price,
+    discountPct: 18,
+    inStock: true,
   );
 }
 
-const _catalogue = <Product>[
-  Product(
-    id: 'p1',
-    title: 'p1 title',
-    variantId: 'v1',
-    offerId: 'of_p1',
-    price: Money(amount: 200000, currencyCode: 'INR'),
-    categoryPath: <String>['Bath', 'Leaf'],
-  ),
-  Product(
-    id: 'p2',
-    title: 'p2 title',
-    variantId: 'v_p2',
-    offerId: 'of_p2',
-    price: Money(amount: 180000, currencyCode: 'INR'),
-    mrp: Money(amount: 200000, currencyCode: 'INR'),
-    categoryPath: <String>['Bath', 'Leaf'],
-  ),
-  Product(
-    id: 'p3',
-    title: 'p3 title',
-    variantId: 'v_p3',
-    offerId: 'of_p3',
-    price: Money(amount: 90000, currencyCode: 'INR'),
-    mrp: Money(amount: 110000, currencyCode: 'INR'),
-    categoryPath: <String>['Bath', 'Leaf'],
-  ),
-  Product(
-    id: 'p4',
-    title: 'p4 title',
-    variantId: 'v_p4',
-    offerId: 'of_p4',
-    price: Money(amount: 220000, currencyCode: 'INR'),
-    categoryPath: <String>['Bath', 'Leaf'],
-  ),
-  Product(
-    id: 'p5',
-    title: 'p5 title',
-    variantId: 'v_p5',
-    offerId: 'of_p5',
-    price: Money(amount: 90000, currencyCode: 'INR'),
-    categoryPath: <String>['Tools', 'Leaf'],
-  ),
-  Product(
-    id: 'p6',
-    title: 'p6 title',
-    variantId: 'v_p6',
-    offerId: 'of_p6',
-    price: Money(amount: 70000, currencyCode: 'INR'),
-    categoryPath: <String>['Tools', 'Leaf'],
-  ),
-  Product(
-    id: 'p7',
-    title: 'p7 title',
-    variantId: 'v_p7',
-    offerId: 'of_p7',
-    price: Money(amount: 60000, currencyCode: 'INR'),
-    categoryPath: <String>['Tools', 'Leaf'],
-  ),
-];
+final _data = RelatedDealsData(
+  lineId: 'line_1',
+  maxSaving: 195,
+  autoExpand: true,
+  deals: <RelatedDeal>[
+    _deal('p2', price: 115, mrp: 140, relation: RelatedDealRelation.cheaper),
+    _deal('p3', price: 955, mrp: 1150, relation: RelatedDealRelation.upgrade),
+    _deal('p4', price: 845, mrp: 1010, relation: RelatedDealRelation.upgrade),
+  ],
+);
+
+class _FakeExperienceApi extends ExperienceApi {
+  _FakeExperienceApi() : super(Dio());
+
+  @override
+  Future<RelatedDealsData?> getRelatedDeals({
+    required String lineId,
+    required String productId,
+    String? offerId,
+    required int cartSize,
+    Set<String> excludeProductIds = const <String>{},
+    String locale = 'en-IN',
+    String channel = 'b2c',
+  }) async =>
+      _data;
+}
 
 class _FakeCartNotifier extends CartNotifier {
   _FakeCartNotifier(this.cart);
@@ -102,48 +92,35 @@ class _FakeCartNotifier extends CartNotifier {
 }
 
 void main() {
-  test('related deals hide when fewer than two candidates exist', () {
-    final data = relatedDealsForLine(
-      line: _line(),
-      catalogue: const <Product>[
-        Product(
-            id: 'p1',
-            title: 'p1',
-            offerId: 'of_p1',
-            price: Money(amount: 100, currencyCode: 'INR')),
-        Product(
-            id: 'p2',
-            title: 'p2',
-            offerId: 'of_p2',
-            price: Money(amount: 90, currencyCode: 'INR')),
+  test('parses the server contract with rupee amounts and relation labels', () {
+    final data = RelatedDealsData.fromJson(<String, dynamic>{
+      'lineId': 'cl_1',
+      'maxSaving': 195,
+      'autoExpand': true,
+      'deals': <dynamic>[
+        <String, dynamic>{
+          'offerId': 'of_1',
+          'productId': 'p1',
+          'variantId': 'v1',
+          'sku': 'SKU-1',
+          'relation': 'cheaper',
+          'relationLabel': 'Cheaper option',
+          'title': 'Pump',
+          'seller': 'Seller',
+          'imageUrl': null,
+          'price': 955,
+          'mrp': 1150,
+          'saving': 195,
+          'discountPct': 17,
+          'inStock': true,
+        },
       ],
-      cartSize: 2,
-    );
-    expect(data, isNull);
-  });
-
-  test('single-line cart auto-expands and caps at six deals', () {
-    final data = relatedDealsForLine(
-      line: _line(),
-      catalogue: _catalogue,
-      cartSize: 1,
-    );
-    expect(data, isNotNull);
-    expect(data!.autoExpand, isTrue);
-    expect(data.deals.length, lessThanOrEqualTo(6));
-    expect(data.deals.map((deal) => deal.productId), isNot(contains('p1')));
-    expect(data.deals.first.productId, 'p2');
-    expect(data.deals.first.relation, RelatedDealRelation.cheaper);
-  });
-
-  test('a cheaper deal at least ₹1,000 below the line auto-expands', () {
-    final data = relatedDealsForLine(
-      line: _line(),
-      catalogue: _catalogue,
-      cartSize: 2,
-    );
-    expect(data, isNotNull);
-    expect(data!.autoExpand, isTrue);
+    });
+    expect(data.autoExpand, isTrue);
+    expect(data.maxSaving, 195);
+    expect(data.deals.single.price, 955);
+    expect(data.deals.single.relation, RelatedDealRelation.cheaper);
+    expect(data.deals.single.relationLabel, 'Cheaper option');
   });
 
   test('manual close is remembered per line', () {
@@ -153,14 +130,13 @@ void main() {
     expect(container.read(relatedDealsOpenProvider)['line_1'], isFalse);
   });
 
-  testWidgets('block auto-expands for one cart line and confirms an add',
-      (tester) async {
-    final cart = Cart(id: 'cart_1', items: <CartLineItem>[_line()]);
+  testWidgets('block auto-expands and confirms an add', (tester) async {
+    final cart = const Cart(id: 'cart_1', items: <CartLineItem>[_lineItem]);
     final fake = _FakeCartNotifier(cart);
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
-          productsProvider.overrideWith((ref) async => _catalogue),
+          experienceApiProvider.overrideWithValue(_FakeExperienceApi()),
           cartProvider.overrideWith(() => fake),
         ],
         child: MaterialApp(
@@ -175,7 +151,8 @@ void main() {
       ),
     );
     await tester.pump();
-    await tester.pump(const Duration(milliseconds: 700));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 1200));
 
     expect(find.text('Related deals'), findsOneWidget);
     expect(find.text('+ Add'), findsWidgets);
@@ -186,12 +163,3 @@ void main() {
     expect(find.text('✓ Added'), findsOneWidget);
   });
 }
-
-const CartLineItem _lineItem = CartLineItem(
-  id: 'line_1',
-  title: 'Line product',
-  quantity: 1,
-  productId: 'p1',
-  variantId: 'v1',
-  unitPrice: Money(amount: 200000, currencyCode: 'INR'),
-);

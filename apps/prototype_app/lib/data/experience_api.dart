@@ -10,6 +10,7 @@ import '../domain/bought_together.dart';
 import '../domain/app_notification.dart';
 import '../domain/presentation.dart';
 import '../domain/storefront_collection.dart';
+import '../domain/related_deals.dart';
 import '../domain/workspace_models.dart';
 
 /// Client for the shared BuildKart Experience API (`:9020`), which composes Medusa/Mercur/Tryton.
@@ -119,10 +120,8 @@ class ExperienceApi {
     final user = data['user'];
     final email =
         user is Map<String, dynamic> ? user['email'] as String? : null;
-    final name =
-        user is Map<String, dynamic> ? user['name'] as String? : null;
-    final userId =
-        user is Map<String, dynamic> ? user['id'] as String? : null;
+    final name = user is Map<String, dynamic> ? user['name'] as String? : null;
+    final userId = user is Map<String, dynamic> ? user['id'] as String? : null;
     _sessionEmail = email;
     _sessionName = name;
     _sessionUserId = userId;
@@ -382,6 +381,36 @@ class ExperienceApi {
       if (count == null && batch.length < pageSize) break;
     }
     return collected;
+  }
+
+  /// Server-ranked related deals for one cart line. Returns null when the
+  /// server hides the block (fewer than two deals).
+  Future<RelatedDealsData?> getRelatedDeals({
+    required String lineId,
+    required String productId,
+    String? offerId,
+    required int cartSize,
+    Set<String> excludeProductIds = const <String>{},
+    String locale = 'en-IN',
+    String channel = 'b2c',
+  }) async {
+    final res = await _retryTransient(() => _dio.get<Map<String, dynamic>>(
+          '/v1/cart/lines/${Uri.encodeComponent(lineId)}/related-deals',
+          queryParameters: <String, dynamic>{
+            'product_id': productId,
+            if (offerId != null && offerId.isNotEmpty) 'offer_id': offerId,
+            'cart_size': cartSize,
+            'locale': locale,
+            'channel': channel,
+            'limit': 6,
+            if (excludeProductIds.isNotEmpty)
+              'exclude': excludeProductIds.join(','),
+          },
+        ));
+    final data = res.data;
+    if (data == null) return null;
+    final result = RelatedDealsData.fromJson(data);
+    return result.deals.length >= 2 ? result : null;
   }
 
   Future<(List<Product>, int?)> _fetchComposedProducts({

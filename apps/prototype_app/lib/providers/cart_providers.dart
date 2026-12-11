@@ -55,6 +55,8 @@ class CartNotifier extends Notifier<AsyncValue<Cart?>> {
     await _store.writeCart(cart);
   }
 
+  void _bumpBadge() => ref.read(cartBadgeBumpProvider.notifier).bump();
+
   Future<void> replaceFromServer(Cart cart) => _setCart(cart);
 
   /// Refreshes from the canonical cart. Best-effort: an offline checkout keeps
@@ -161,6 +163,7 @@ class CartNotifier extends Notifier<AsyncValue<Cart?>> {
       try {
         final updated = await _client.addLineItem(cart.id, offerId, quantity);
         await _setCart(updated);
+        _bumpBadge();
         return;
       } catch (error) {
         // A cached server cart can expire or be deleted server-side. Recover
@@ -170,6 +173,7 @@ class CartNotifier extends Notifier<AsyncValue<Cart?>> {
         await _setCart(cart);
         final retried = await _client.addLineItem(cart.id, offerId, quantity);
         await _setCart(retried);
+        _bumpBadge();
         return;
       }
     } catch (_) {
@@ -181,6 +185,7 @@ class CartNotifier extends Notifier<AsyncValue<Cart?>> {
             : const Cart(id: _localCartId);
         await _setCart(
             _localAdd(base, variantId, quantity, unitPrice: unitPrice));
+        _bumpBadge();
         return;
       }
       throw const CartUnavailable();
@@ -275,3 +280,14 @@ class CartNotifier extends Notifier<AsyncValue<Cart?>> {
 
 final cartProvider =
     NotifierProvider<CartNotifier, AsyncValue<Cart?>>(CartNotifier.new);
+
+/// Increments when a line is added successfully, so the cart badge can bump.
+class CartBadgeBumpNotifier extends Notifier<int> {
+  @override
+  int build() => 0;
+
+  void bump() => state = state + 1;
+}
+
+final cartBadgeBumpProvider =
+    NotifierProvider<CartBadgeBumpNotifier, int>(CartBadgeBumpNotifier.new);

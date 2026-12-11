@@ -12,7 +12,6 @@ import { RelatedDeals } from "./RelatedDeals";
 
 function CartLine({
   item,
-  catalogue,
   cartSize,
   cartProductIds,
   locale,
@@ -20,7 +19,6 @@ function CartLine({
   onRemove,
 }: {
   item: CartItem;
-  catalogue: ComposedProduct[];
   cartSize: number;
   cartProductIds: Set<string>;
   locale: StorefrontLocale;
@@ -93,7 +91,6 @@ function CartLine({
 
       <RelatedDeals
         item={item}
-        catalogue={catalogue}
         cartSize={cartSize}
         cartProductIds={cartProductIds}
         locale={locale}
@@ -188,7 +185,6 @@ export function CartView({
             <CartLine
               key={item.offerId}
               item={item}
-              catalogue={catalogue}
               cartSize={items.length}
               cartProductIds={inCart}
               locale={locale}

@@ -1,4 +1,4 @@
-import 'package:agency_flutter_ui/agency_flutter_ui.dart';
+﻿import 'package:agency_flutter_ui/agency_flutter_ui.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -6,7 +6,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:prototype_app/data/experience_api.dart';
 import 'package:prototype_app/data/local_store.dart';
 import 'package:prototype_app/domain/models.dart';
-import 'package:prototype_app/domain/related_deals.dart';
 import 'package:prototype_app/providers/cart_providers.dart';
 import 'package:prototype_app/providers/catalog_providers.dart';
 import 'package:prototype_app/screens/cart_screen.dart';
@@ -71,65 +70,6 @@ void main() {
     expect(find.byType(ProductCard), findsWidgets);
     // Quick link to Orders (Orders lives under Account).
     expect(find.text('My Orders'), findsWidgets);
-  });
-
-  test('per-line related deals exclude the item and prefer its aisle', () {
-    const line = CartLineItem(
-      id: 'cali_1',
-      title: 'Jaquar Cistern',
-      quantity: 1,
-      productId: 'p_jaquar',
-      variantId: 'v_jaquar',
-      unitPrice: Money(amount: 200000, currencyCode: 'INR'),
-    );
-    const catalogue = <Product>[
-      Product(
-        id: 'p_jaquar',
-        title: 'Jaquar Cistern',
-        variantId: 'v_jaquar',
-        offerId: 'of_jaquar',
-        price: Money(amount: 200000, currencyCode: 'INR'),
-        brand: 'Jaquar',
-        categoryLabel: 'Sanitary & Bath Fittings',
-        categoryPath: <String>[
-          'Bathroom & Plumbing',
-          'Sanitary & Bath Fittings'
-        ],
-      ),
-      Product(
-        id: 'p_jaquar2',
-        title: 'Jaquar Spout',
-        variantId: 'v_jaquar2',
-        offerId: 'of_jaquar2',
-        price: Money(amount: 180000, currencyCode: 'INR'),
-        brand: 'Jaquar',
-        categoryLabel: 'Sanitary & Bath Fittings',
-        categoryPath: <String>[
-          'Bathroom & Plumbing',
-          'Sanitary & Bath Fittings'
-        ],
-      ),
-      Product(
-        id: 'p_havells',
-        title: 'Havells Wire',
-        variantId: 'v_havells',
-        offerId: 'of_havells',
-        price: Money(amount: 100000, currencyCode: 'INR'),
-        brand: 'Havells',
-        categoryPath: <String>['Lighting & Electrical', 'Wires'],
-      ),
-    ];
-
-    final data = relatedDealsForLine(
-      line: line,
-      catalogue: catalogue,
-      cartSize: 2,
-      cartProductIds: const <String>{'p_jaquar'},
-    );
-    expect(data, isNotNull);
-    expect(
-        data!.deals.map((deal) => deal.productId), isNot(contains('p_jaquar')));
-    expect(data.deals.first.productId, 'p_jaquar2');
   });
 
   testWidgets('Browse tab uses the icon-led category rail', (tester) async {

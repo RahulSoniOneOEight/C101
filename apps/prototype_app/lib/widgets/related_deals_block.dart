@@ -8,8 +8,6 @@ import 'package:go_router/go_router.dart';
 import '../domain/models.dart';
 import '../domain/related_deals.dart';
 import '../providers/cart_actions.dart';
-import '../providers/cart_providers.dart';
-import '../providers/catalog_providers.dart';
 import '../providers/related_deals_providers.dart';
 import '../theme/related_deals_tokens.dart';
 import 'cart_feedback.dart';
@@ -51,11 +49,12 @@ class _RelatedDealsBlockState extends ConsumerState<RelatedDealsBlock>
 
   Timer? _shimmerTimer;
   Timer? _peekTimer;
+  Timer? _collapseTimer;
   ScrollPosition? _scrollPosition;
   bool _initialized = false;
   bool _shimmerScheduled = false;
   bool _open = false;
-  RelatedDealsData? _data;
+  bool _showLane = false;
 
   String get _lineId => widget.item.offerId ?? widget.item.id;
 
@@ -63,6 +62,7 @@ class _RelatedDealsBlockState extends ConsumerState<RelatedDealsBlock>
   void dispose() {
     _shimmerTimer?.cancel();
     _peekTimer?.cancel();
+    _collapseTimer?.cancel();
     _scrollPosition?.removeListener(_checkShimmerVisibility);
     _shine.dispose();
     _pulse.dispose();
@@ -74,32 +74,30 @@ class _RelatedDealsBlockState extends ConsumerState<RelatedDealsBlock>
 
   @override
   Widget build(BuildContext context) {
-    final productsState = ref.watch(productsProvider);
-    final cart = ref.watch(cartProvider).value;
+    final productId = widget.item.productId;
+    if (productId == null || productId.isEmpty) {
+      return const SizedBox.shrink();
+    }
     final reduceMotion = MediaQuery.of(context).disableAnimations;
+    final dataState = ref.watch(
+      relatedDealsProvider(
+        RelatedDealsRequest(
+          lineId: _lineId,
+          productId: productId,
+          offerId: widget.item.offerId,
+          locale: widget.hindi ? 'hi-IN' : 'en-IN',
+        ),
+      ),
+    );
 
-    if (productsState.isLoading) {
+    if (dataState.isLoading) {
       return const _RelatedDealsSkeleton();
     }
 
-    final catalogue = productsState.value ?? const <Product>[];
-    if (catalogue.isEmpty) return const SizedBox.shrink();
-
-    if (_data == null) {
-      final cartProductIds = <String>{
-        for (final line in cart?.items ?? const <CartLineItem>[])
-          if (line.productId != null) line.productId!,
-      };
-      _data = relatedDealsForLine(
-        line: widget.item,
-        catalogue: catalogue,
-        cartSize: cart?.items.length ?? 0,
-        cartProductIds: cartProductIds,
-        hindi: widget.hindi,
-      );
+    final data = dataState.value;
+    if (data == null || data.deals.length < 2) {
+      return const SizedBox.shrink();
     }
-    final data = _data;
-    if (data == null) return const SizedBox.shrink();
 
     final stored = ref.watch(relatedDealsOpenProvider)[_lineId];
     _open = stored ?? data.autoExpand;
@@ -114,6 +112,7 @@ class _RelatedDealsBlockState extends ConsumerState<RelatedDealsBlock>
     }
 
     final added = ref.watch(relatedDealsAddedProvider);
+    final showLane = _open || _showLane;
 
     return ClipRRect(
       borderRadius: BorderRadius.circular(RelatedDealsTokens.blockRadius),
@@ -135,8 +134,12 @@ class _RelatedDealsBlockState extends ConsumerState<RelatedDealsBlock>
                       : RelatedDealsTokens.collapseHeight),
               curve: RelatedDealsTokens.expandCurve,
               alignment: Alignment.topCenter,
-              child: _open
-                  ? _laneView(data, added, reduceMotion)
+              child: showLane
+                  ? AnimatedOpacity(
+                      opacity: _open ? 1 : 0,
+                      duration: RelatedDealsTokens.collapseFade,
+                      child: _laneView(data, added, reduceMotion),
+                    )
                   : const SizedBox(width: double.infinity, height: 0),
             ),
           ],
@@ -151,7 +154,7 @@ class _RelatedDealsBlockState extends ConsumerState<RelatedDealsBlock>
   ) {
     final thumbnails = data.deals.take(RelatedDealsTokens.thumbMax).toList();
     final subtitle =
-        '${data.deals.length} deals · save up to ${_money(data.maxSavingMinor)}';
+        '${data.deals.length} deals · save up to ${_money(data.maxSaving)}';
 
     return Material(
       color: Colors.transparent,
@@ -341,15 +344,28 @@ class _RelatedDealsBlockState extends ConsumerState<RelatedDealsBlock>
   }
 
   void _toggle() {
-    final next = !_open;
-    ref.read(relatedDealsOpenProvider.notifier).setOpen(_lineId, next);
-    setState(() => _open = next);
-    if (next) {
-      _startOpen(MediaQuery.of(context).disableAnimations);
-    } else {
-      _cards.value = 0;
+    final reduceMotion = MediaQuery.of(context).disableAnimations;
+    if (_open) {
+      ref.read(relatedDealsOpenProvider.notifier).setOpen(_lineId, false);
+      setState(() {
+        _open = false;
+        _showLane = true;
+      });
+      _collapseTimer?.cancel();
+      _collapseTimer = Timer(RelatedDealsTokens.collapseFade, () {
+        if (!mounted) return;
+        setState(() => _showLane = false);
+      });
       _peek.stop();
       _peekTimer?.cancel();
+    } else {
+      _collapseTimer?.cancel();
+      ref.read(relatedDealsOpenProvider.notifier).setOpen(_lineId, true);
+      setState(() {
+        _open = true;
+        _showLane = true;
+      });
+      _startOpen(reduceMotion);
     }
   }
 
@@ -383,8 +399,14 @@ class _RelatedDealsBlockState extends ConsumerState<RelatedDealsBlock>
     if (box == null || !box.hasSize) return;
     final top = box.localToGlobal(Offset.zero).dy;
     final height = box.size.height;
-    final viewport = MediaQuery.sizeOf(context).height;
-    final visible = math.min(top + height, viewport) - math.max(top, 0);
+    final scrollBox = _scrollPosition?.context.notificationContext
+        ?.findRenderObject() as RenderBox?;
+    final viewportTop = scrollBox?.localToGlobal(Offset.zero).dy ?? 0.0;
+    final viewportHeight =
+        scrollBox?.size.height ?? MediaQuery.sizeOf(context).height;
+    final viewportBottom = viewportTop + viewportHeight;
+    final visible =
+        math.min(top + height, viewportBottom) - math.max(top, viewportTop);
     if (visible < height * 0.5) return;
     _scrollPosition?.removeListener(_checkShimmerVisibility);
     _scheduleShimmerFire();
@@ -405,7 +427,7 @@ class _RelatedDealsBlockState extends ConsumerState<RelatedDealsBlock>
       ref,
       offerId: deal.offerId,
       variantId: deal.variantId,
-      unitPrice: Money(amount: deal.priceMinor, currencyCode: 'INR'),
+      unitPrice: Money(amount: deal.price * 100, currencyCode: 'INR'),
     );
     if (!mounted) return;
     if (!ok) {
@@ -417,8 +439,8 @@ class _RelatedDealsBlockState extends ConsumerState<RelatedDealsBlock>
         .add('$_lineId:${deal.offerId}');
   }
 
-  String _money(int minor) =>
-      Money(amount: minor, currencyCode: 'INR').formatted;
+  String _money(int rupees) =>
+      Money(amount: rupees * 100, currencyCode: 'INR').formatted;
 }
 
 class _ThumbStack extends StatelessWidget {
@@ -544,17 +566,17 @@ class _DealCard extends StatelessWidget {
               Row(
                 children: <Widget>[
                   Text(
-                    _money(deal.priceMinor),
+                    _money(deal.price),
                     style: const TextStyle(
                       fontSize: RelatedDealsTokens.priceSize,
                       fontWeight: RelatedDealsTokens.priceWeight,
                     ),
                   ),
-                  if (deal.mrpMinor > deal.priceMinor) ...<Widget>[
+                  if (deal.mrp > deal.price) ...<Widget>[
                     const SizedBox(width: 3),
                     Expanded(
                       child: Text(
-                        _money(deal.mrpMinor),
+                        _money(deal.mrp),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
@@ -572,9 +594,7 @@ class _DealCard extends StatelessWidget {
                 child: Align(
                   alignment: Alignment.centerLeft,
                   child: Text(
-                    deal.savingMinor > 0
-                        ? 'Save ${_money(deal.savingMinor)}'
-                        : '',
+                    deal.saving > 0 ? 'Save ${_money(deal.saving)}' : '',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
@@ -676,8 +696,8 @@ class _DealCard extends StatelessWidget {
     );
   }
 
-  String _money(int minor) =>
-      Money(amount: minor, currencyCode: 'INR').formatted;
+  String _money(int rupees) =>
+      Money(amount: rupees * 100, currencyCode: 'INR').formatted;
 }
 
 class _AnimatedDealCard extends StatelessWidget {

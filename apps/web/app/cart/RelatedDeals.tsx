@@ -2,12 +2,11 @@
 
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
-import type { ComposedProduct } from "@/lib/experience-api";
-import { formatMoney } from "@/lib/money";
 import { addToCart, announceCartConflict, type CartItem } from "@/lib/cart";
 import type { StorefrontLocale } from "@/lib/locale-shared";
 import {
-  relatedDealsForLine,
+  fetchRelatedDeals,
+  inr,
   type RelatedDeal,
   type RelatedDealsResponse,
 } from "./related-deals";
@@ -16,6 +15,7 @@ import styles from "./RelatedDeals.module.css";
 const SESSION_OPEN_PREFIX = "rd-open-";
 const SESSION_SHIMMERED = "rd-shimmered";
 const SESSION_ADDED_PREFIX = "rd-added-";
+const SESSION_DATA_PREFIX = "rd-data-";
 
 function openKey(lineId: string): string {
   return `${SESSION_OPEN_PREFIX}${lineId}`;
@@ -107,15 +107,11 @@ function RelatedDealCard({
         {deal.title}
       </Link>
       <p className={styles.price}>
-        {formatMoney(deal.priceMinor, "INR")}
-        {deal.mrpMinor > deal.priceMinor ? (
-          <s>{formatMoney(deal.mrpMinor, "INR")}</s>
-        ) : null}
+        {inr(deal.price)}
+        {deal.mrp > deal.price ? <s>{inr(deal.mrp)}</s> : null}
       </p>
       <p className={styles.save}>
-        {deal.savingMinor > 0
-          ? `Save ${formatMoney(deal.savingMinor, "INR")}`
-          : " "}
+        {deal.saving > 0 ? `Save ${inr(deal.saving)}` : " "}
       </p>
       <button
         type="button"
@@ -135,13 +131,11 @@ function RelatedDealCard({
 
 export function RelatedDeals({
   item,
-  catalogue,
   cartSize,
   cartProductIds,
   locale,
 }: {
   item: CartItem;
-  catalogue: ComposedProduct[];
   cartSize: number;
   cartProductIds: Set<string>;
   locale: StorefrontLocale;
@@ -149,11 +143,16 @@ export function RelatedDeals({
   const rootRef = useRef<HTMLElement | null>(null);
   const laneRef = useRef<HTMLDivElement | null>(null);
   const shimmerTimer = useRef<number | null>(null);
+  const collapseOpenTimer = useRef<number | null>(null);
+  const collapseDoneTimer = useRef<number | null>(null);
   const openRef = useRef(false);
   const initialized = useRef(false);
+  const lineRef = useRef({ item, cartSize, cartProductIds, locale });
+  lineRef.current = { item, cartSize, cartProductIds, locale };
   const [data, setData] = useState<RelatedDealsResponse | null>(null);
   const [resolved, setResolved] = useState(false);
   const [open, setOpen] = useState(false);
+  const [closing, setClosing] = useState(false);
   const [shine, setShine] = useState(false);
   const [peek, setPeek] = useState(false);
   const [added, setAdded] = useState<Set<string>>(() => {
@@ -170,46 +169,75 @@ export function RelatedDeals({
   const laneId = `rd-lane-${item.offerId.replace(/[^a-zA-Z0-9_-]/g, "")}`;
   openRef.current = open;
 
-  // Resolve the catalogue only once the block is near the viewport.
+  // Fetch the server contract only once the block is near the viewport.
   useEffect(() => {
     const element = rootRef.current;
     if (!element) return;
     if (initialized.current) return;
+    let cancelled = false;
     const observer = new IntersectionObserver(
       ([entry]) => {
         if (!entry?.isIntersecting) return;
         observer.disconnect();
         initialized.current = true;
-        const next = relatedDealsForLine(item, catalogue, {
-          cartSize,
-          cartProductIds,
-          locale,
-        });
-        setResolved(true);
-        setData(next);
-        if (!next) return;
-        const saved = window.sessionStorage.getItem(openKey(item.offerId));
-        const shouldOpen =
-          saved !== null ? saved === "1" : next.autoExpand || cartSize === 1;
-        setOpen(shouldOpen);
-        if (!shouldOpen && !window.sessionStorage.getItem(SESSION_SHIMMERED)) {
-          window.sessionStorage.setItem(SESSION_SHIMMERED, "1");
-          shimmerTimer.current = window.setTimeout(() => {
-            if (openRef.current) return;
-            setShine(true);
-          }, 600);
-        }
+        void (async () => {
+          const cacheKey = `${SESSION_DATA_PREFIX}${item.offerId}`;
+          const cached = window.sessionStorage.getItem(cacheKey);
+          let next: RelatedDealsResponse | null = null;
+          if (cached !== null) {
+            try {
+              next = JSON.parse(cached) as RelatedDealsResponse | null;
+            } catch {
+              next = null;
+            }
+          } else {
+            const current = lineRef.current;
+            next = await fetchRelatedDeals(current.item, {
+              cartSize: current.cartSize,
+              cartProductIds: current.cartProductIds,
+              locale: current.locale,
+            });
+            window.sessionStorage.setItem(cacheKey, JSON.stringify(next));
+          }
+          if (cancelled) return;
+          setResolved(true);
+          setData(next);
+          if (!next) return;
+          const saved = window.sessionStorage.getItem(openKey(item.offerId));
+          const shouldOpen =
+            saved !== null ? saved === "1" : next.autoExpand;
+          setOpen(shouldOpen);
+          if (
+            !shouldOpen &&
+            !window.sessionStorage.getItem(SESSION_SHIMMERED)
+          ) {
+            window.sessionStorage.setItem(SESSION_SHIMMERED, "1");
+            shimmerTimer.current = window.setTimeout(() => {
+              if (openRef.current) return;
+              setShine(true);
+            }, 600);
+          }
+        })();
       },
       { threshold: 0.5, rootMargin: "200px 0px" },
     );
     observer.observe(element);
-    return () => observer.disconnect();
-  }, [item, catalogue, cartSize, cartProductIds, locale]);
+    return () => {
+      cancelled = true;
+      observer.disconnect();
+    };
+  }, [item.offerId]);
 
   useEffect(
     () => () => {
       if (shimmerTimer.current !== null) {
         window.clearTimeout(shimmerTimer.current);
+      }
+      if (collapseOpenTimer.current !== null) {
+        window.clearTimeout(collapseOpenTimer.current);
+      }
+      if (collapseDoneTimer.current !== null) {
+        window.clearTimeout(collapseDoneTimer.current);
       }
     },
     [],
@@ -225,11 +253,30 @@ export function RelatedDeals({
   }, [open]);
 
   const toggle = () => {
-    const next = !open;
-    setOpen(next);
-    setPeek(false);
-    window.sessionStorage.setItem(openKey(item.offerId), next ? "1" : "0");
-    track(next ? "rd_expand" : "rd_collapse", { lineId: item.offerId });
+    if (closing) return;
+    if (open) {
+      setClosing(true);
+      setPeek(false);
+      window.sessionStorage.setItem(openKey(item.offerId), "0");
+      track("rd_collapse", { lineId: item.offerId });
+      collapseOpenTimer.current = window.setTimeout(() => {
+        setOpen(false);
+      }, 150);
+      collapseDoneTimer.current = window.setTimeout(() => {
+        setClosing(false);
+      }, 350);
+    } else {
+      if (collapseOpenTimer.current !== null) {
+        window.clearTimeout(collapseOpenTimer.current);
+      }
+      if (collapseDoneTimer.current !== null) {
+        window.clearTimeout(collapseDoneTimer.current);
+      }
+      setClosing(false);
+      setOpen(true);
+      window.sessionStorage.setItem(openKey(item.offerId), "1");
+      track("rd_expand", { lineId: item.offerId });
+    }
   };
 
   const add = (deal: RelatedDeal) => {
@@ -240,7 +287,7 @@ export function RelatedDeals({
         sku: deal.sku,
         title: deal.title,
         seller: deal.seller,
-        priceMinor: deal.priceMinor,
+        priceMinor: deal.price * 100,
         currency: "INR",
         image: deal.imageUrl,
       },
@@ -303,8 +350,7 @@ export function RelatedDeals({
         <span className={styles.titles}>
           <span className={styles.title}>Related deals</span>
           <span className={styles.subtitle}>
-            {data.deals.length} deals · save up to{" "}
-            {formatMoney(data.maxSavingMinor, "INR")}
+            {data.deals.length} deals · save up to {inr(data.maxSaving)}
           </span>
         </span>
         <span className={styles.thumbs} aria-hidden="true">
@@ -323,7 +369,9 @@ export function RelatedDeals({
       </button>
 
       <div className={styles.collapse}>
-        <div className={styles.collapseInner}>
+        <div
+          className={`${styles.collapseInner}${closing ? ` ${styles.closing}` : ""}`}
+        >
           <div className={styles.laneWrap}>
             <div
               id={laneId}
