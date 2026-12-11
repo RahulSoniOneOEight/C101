@@ -4,8 +4,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:prototype_app/data/experience_api.dart';
+import 'package:prototype_app/domain/account_models.dart';
 import 'package:prototype_app/domain/models.dart';
 import 'package:prototype_app/domain/related_deals.dart';
+import 'package:prototype_app/providers/account_providers.dart';
 import 'package:prototype_app/providers/cart_providers.dart';
 import 'package:prototype_app/providers/related_deals_providers.dart';
 import 'package:prototype_app/widgets/related_deals_block.dart';
@@ -91,6 +93,15 @@ class _FakeCartNotifier extends CartNotifier {
   }
 }
 
+class _FakeSettingsNotifier extends SettingsNotifier {
+  _FakeSettingsNotifier(this.language);
+
+  final AppLanguage language;
+
+  @override
+  AppSettings build() => AppSettings(language: language);
+}
+
 void main() {
   test('parses the server contract with rupee amounts and relation labels', () {
     final data = RelatedDealsData.fromJson(<String, dynamic>{
@@ -138,6 +149,9 @@ void main() {
         overrides: [
           experienceApiProvider.overrideWithValue(_FakeExperienceApi()),
           cartProvider.overrideWith(() => fake),
+          settingsProvider.overrideWith(
+            () => _FakeSettingsNotifier(AppLanguage.english),
+          ),
         ],
         child: MaterialApp(
           theme: AgencyTheme.light(),
@@ -161,5 +175,39 @@ void main() {
     await tester.pump();
     expect(fake.addCount, 1);
     expect(find.text('✓ Added'), findsOneWidget);
+  });
+
+  testWidgets('block renders Hindi chrome when the app language is Hindi',
+      (tester) async {
+    final cart = const Cart(id: 'cart_1', items: <CartLineItem>[_lineItem]);
+    final fake = _FakeCartNotifier(cart);
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          experienceApiProvider.overrideWithValue(_FakeExperienceApi()),
+          cartProvider.overrideWith(() => fake),
+          settingsProvider.overrideWith(
+            () => _FakeSettingsNotifier(AppLanguage.hindi),
+          ),
+        ],
+        child: MaterialApp(
+          theme: AgencyTheme.light(),
+          home: const Scaffold(
+            body: Padding(
+              padding: EdgeInsets.all(16),
+              child: RelatedDealsBlock(item: _lineItem),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 1200));
+
+    expect(find.text('संबंधित ऑफ़र'), findsOneWidget);
+    expect(find.text('+ जोड़ें'), findsWidgets);
+    expect(find.textContaining('तक बचत'), findsOneWidget);
+    expect(find.textContaining('छूट'), findsWidgets);
   });
 }

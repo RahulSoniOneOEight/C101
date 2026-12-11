@@ -5,8 +5,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../domain/account_models.dart';
 import '../domain/models.dart';
 import '../domain/related_deals.dart';
+import '../domain/related_deals_copy.dart';
+import '../providers/account_providers.dart';
 import '../providers/cart_actions.dart';
 import '../providers/related_deals_providers.dart';
 import '../theme/related_deals_tokens.dart';
@@ -86,8 +89,11 @@ class _RelatedDealsBlockState extends ConsumerState<RelatedDealsBlock>
       return const SizedBox.shrink();
     }
     final reduceMotion = MediaQuery.of(context).disableAnimations;
+    final settings = ref.watch(settingsProvider);
     final hindi = widget.hindi ||
+        settings.language == AppLanguage.hindi ||
         Localizations.localeOf(context).languageCode.toLowerCase() == 'hi';
+    final copy = hindi ? RelatedDealsCopy.hi : RelatedDealsCopy.en;
     final dataState = ref.watch(
       relatedDealsProvider(
         RelatedDealsRequest(
@@ -138,7 +144,7 @@ class _RelatedDealsBlockState extends ConsumerState<RelatedDealsBlock>
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: <Widget>[
-            _header(data, reduceMotion),
+            _header(data, reduceMotion, copy),
             AnimatedSize(
               duration: reduceMotion
                   ? RelatedDealsTokens.collapseFade
@@ -151,7 +157,7 @@ class _RelatedDealsBlockState extends ConsumerState<RelatedDealsBlock>
                   ? AnimatedOpacity(
                       opacity: _open ? 1 : 0,
                       duration: RelatedDealsTokens.collapseFade,
-                      child: _laneView(data, added, reduceMotion),
+                      child: _laneView(data, added, reduceMotion, copy),
                     )
                   : const SizedBox(width: double.infinity, height: 0),
             ),
@@ -164,17 +170,17 @@ class _RelatedDealsBlockState extends ConsumerState<RelatedDealsBlock>
   Widget _header(
     RelatedDealsData data,
     bool reduceMotion,
+    RelatedDealsCopy copy,
   ) {
     final thumbnails = data.deals.take(RelatedDealsTokens.thumbMax).toList();
-    final subtitle =
-        '${data.deals.length} deals · save up to ${_money(data.maxSaving)}';
+    final subtitle = copy.deals(data.deals.length, _money(data.maxSaving));
 
     return Material(
       color: Colors.transparent,
       child: Semantics(
         button: true,
         expanded: _open,
-        label: 'Related deals',
+        label: copy.title,
         child: InkWell(
           onTap: _toggle,
           child: SizedBox(
@@ -229,11 +235,11 @@ class _RelatedDealsBlockState extends ConsumerState<RelatedDealsBlock>
                           mainAxisAlignment: MainAxisAlignment.center,
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: <Widget>[
-                            const Text(
-                              'Related deals',
+                            Text(
+                              copy.title,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
+                              style: const TextStyle(
                                 fontSize: RelatedDealsTokens.headerTitleSize,
                                 fontWeight: RelatedDealsTokens.titleWeight,
                                 height: 1.3,
@@ -311,6 +317,7 @@ class _RelatedDealsBlockState extends ConsumerState<RelatedDealsBlock>
     RelatedDealsData data,
     Set<String> added,
     bool reduceMotion,
+    RelatedDealsCopy copy,
   ) {
     final wide = MediaQuery.sizeOf(context).width > 600;
     final cardWidth =
@@ -354,6 +361,7 @@ class _RelatedDealsBlockState extends ConsumerState<RelatedDealsBlock>
                 child: _DealCard(
                   deal: deal,
                   added: isAdded,
+                  copy: copy,
                   onAdd: () => _add(deal),
                   onOpen: () => context.push('/product/${deal.productId}'),
                 ),
@@ -472,7 +480,13 @@ class _RelatedDealsBlockState extends ConsumerState<RelatedDealsBlock>
     );
     if (!mounted) return;
     if (!ok) {
-      showCartErrorToast(context);
+      final hindi = widget.hindi ||
+          ref.read(settingsProvider).language == AppLanguage.hindi ||
+          Localizations.localeOf(context).languageCode.toLowerCase() == 'hi';
+      showCartErrorToast(
+        context,
+        (hindi ? RelatedDealsCopy.hi : RelatedDealsCopy.en).addError,
+      );
       return;
     }
     ref
@@ -543,12 +557,14 @@ class _DealCard extends StatelessWidget {
   const _DealCard({
     required this.deal,
     required this.added,
+    required this.copy,
     required this.onAdd,
     required this.onOpen,
   });
 
   final RelatedDeal deal;
   final bool added;
+  final RelatedDealsCopy copy;
   final VoidCallback onAdd;
   final VoidCallback onOpen;
 
@@ -635,7 +651,7 @@ class _DealCard extends StatelessWidget {
                 child: Align(
                   alignment: Alignment.centerLeft,
                   child: Text(
-                    deal.saving > 0 ? 'Save ${_money(deal.saving)}' : '',
+                    deal.saving > 0 ? copy.save(_money(deal.saving)) : '',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
@@ -677,7 +693,7 @@ class _DealCard extends StatelessWidget {
                     ),
                     textStyle: labelStyle,
                   ),
-                  child: Text(added ? '✓ Added' : '+ Add'),
+                  child: Text(added ? copy.added : copy.add),
                 ),
               ),
             ],
@@ -722,7 +738,7 @@ class _DealCard extends StatelessWidget {
                     borderRadius: BorderRadius.circular(6),
                   ),
                   child: Text(
-                    '${deal.discountPct}% off',
+                    copy.discount(deal.discountPct),
                     style: const TextStyle(
                       color: RelatedDealsTokens.tagText,
                       fontSize: RelatedDealsTokens.tagSize,

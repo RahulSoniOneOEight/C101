@@ -17,6 +17,49 @@ const SESSION_SHIMMERED = "rd-shimmered";
 const SESSION_ADDED_PREFIX = "rd-added-";
 const SESSION_DATA_PREFIX = "rd-data-";
 
+interface RelatedDealsCopy {
+  title: string;
+  deals: (count: number, max: string) => string;
+  save: (value: string) => string;
+  add: string;
+  added: string;
+  sectionLabel: (title: string) => string;
+  addLabel: (title: string) => string;
+  addedLabel: (title: string) => string;
+  previous: string;
+  more: string;
+  discount: (pct: number) => string;
+}
+
+const COPY: Record<StorefrontLocale, RelatedDealsCopy> = {
+  "en-IN": {
+    title: "Related deals",
+    deals: (count, max) => `${count} deals · save up to ${max}`,
+    save: (value) => `Save ${value}`,
+    add: "+ Add",
+    added: "✓ Added",
+    sectionLabel: (title) => `Related deals for ${title}`,
+    addLabel: (title) => `Add ${title} to cart`,
+    addedLabel: (title) => `${title} added`,
+    previous: "Previous related deals",
+    more: "More related deals",
+    discount: (pct) => `${pct}% off`,
+  },
+  "hi-IN": {
+    title: "संबंधित ऑफ़र",
+    deals: (count, max) => `${count} ऑफ़र · ${max} तक बचत`,
+    save: (value) => `${value} बचत`,
+    add: "+ जोड़ें",
+    added: "✓ जोड़ा गया",
+    sectionLabel: (title) => `${title} के लिए संबंधित ऑफ़र`,
+    addLabel: (title) => `${title} को कार्ट में जोड़ें`,
+    addedLabel: (title) => `${title} जोड़ा गया`,
+    previous: "पिछले संबंधित ऑफ़र",
+    more: "और संबंधित ऑफ़र",
+    discount: (pct) => `${pct}% छूट`,
+  },
+};
+
 function openKey(lineId: string): string {
   return `${SESSION_OPEN_PREFIX}${lineId}`;
 }
@@ -69,11 +112,13 @@ function RelatedDealCard({
   deal,
   index,
   added,
+  copy,
   onAdd,
 }: {
   deal: RelatedDeal;
   index: number;
   added: boolean;
+  copy: RelatedDealsCopy;
   onAdd: (deal: RelatedDeal) => void;
 }) {
   return (
@@ -96,7 +141,9 @@ function RelatedDealCard({
           />
         ) : null}
         {deal.discountPct > 0 ? (
-          <span className={styles.tag}>{deal.discountPct}% off</span>
+          <span className={styles.tag}>
+            {copy.discount(deal.discountPct)}
+          </span>
         ) : null}
       </Link>
       <p className={styles.relation}>{deal.relationLabel}</p>
@@ -111,7 +158,7 @@ function RelatedDealCard({
         {deal.mrp > deal.price ? <s>{inr(deal.mrp)}</s> : null}
       </p>
       <p className={styles.save}>
-        {deal.saving > 0 ? `Save ${inr(deal.saving)}` : " "}
+        {deal.saving > 0 ? copy.save(inr(deal.saving)) : " "}
       </p>
       <button
         type="button"
@@ -120,10 +167,10 @@ function RelatedDealCard({
         disabled={!deal.inStock || added}
         onClick={() => onAdd(deal)}
         aria-label={
-          added ? `${deal.title} added` : `Add ${deal.title} to cart`
+          added ? copy.addedLabel(deal.title) : copy.addLabel(deal.title)
         }
       >
-        {added ? "✓ Added" : "+ Add"}
+        {added ? copy.added : copy.add}
       </button>
     </article>
   );
@@ -328,6 +375,7 @@ export function RelatedDeals({
     );
   }
 
+  const copy = COPY[locale] ?? COPY["en-IN"];
   const thumbs = data.deals.slice(0, 3);
 
   return (
@@ -335,7 +383,7 @@ export function RelatedDeals({
       ref={rootRef}
       className={styles.block}
       data-open={open}
-      aria-label={`Related deals for ${item.title}`}
+      aria-label={copy.sectionLabel(item.title)}
     >
       <button
         type="button"
@@ -348,9 +396,9 @@ export function RelatedDeals({
           <Sparkle />
         </span>
         <span className={styles.titles}>
-          <span className={styles.title}>Related deals</span>
+          <span className={styles.title}>{copy.title}</span>
           <span className={styles.subtitle}>
-            {data.deals.length} deals · save up to {inr(data.maxSaving)}
+            {copy.deals(data.deals.length, inr(data.maxSaving))}
           </span>
         </span>
         <span className={styles.thumbs} aria-hidden="true">
@@ -386,6 +434,7 @@ export function RelatedDeals({
                   deal={deal}
                   index={index}
                   added={added.has(deal.offerId)}
+                  copy={copy}
                   onAdd={add}
                 />
               ))}
@@ -393,7 +442,7 @@ export function RelatedDeals({
             <button
               type="button"
               className={`${styles.arrow} ${styles.arrowPrev}`}
-              aria-label="Previous related deals"
+              aria-label={copy.previous}
               onClick={() =>
                 laneRef.current?.scrollBy({ left: -236, behavior: "smooth" })
               }
@@ -403,7 +452,7 @@ export function RelatedDeals({
             <button
               type="button"
               className={`${styles.arrow} ${styles.arrowNext}`}
-              aria-label="More related deals"
+              aria-label={copy.more}
               onClick={() =>
                 laneRef.current?.scrollBy({ left: 236, behavior: "smooth" })
               }
