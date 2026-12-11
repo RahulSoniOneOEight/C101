@@ -37,6 +37,10 @@ class _RelatedDealsBlockState extends ConsumerState<RelatedDealsBlock>
     vsync: this,
     duration: RelatedDealsTokens.pulse * RelatedDealsTokens.pulseCount,
   );
+  late final AnimationController _idle = AnimationController(
+    vsync: this,
+    duration: const Duration(seconds: 4),
+  );
   late final AnimationController _cards = AnimationController(
     vsync: this,
     duration: const Duration(milliseconds: 900),
@@ -50,6 +54,7 @@ class _RelatedDealsBlockState extends ConsumerState<RelatedDealsBlock>
   Timer? _shimmerTimer;
   Timer? _peekTimer;
   Timer? _collapseTimer;
+  Timer? _idleShimmerTimer;
   ScrollPosition? _scrollPosition;
   bool _initialized = false;
   bool _shimmerScheduled = false;
@@ -63,9 +68,11 @@ class _RelatedDealsBlockState extends ConsumerState<RelatedDealsBlock>
     _shimmerTimer?.cancel();
     _peekTimer?.cancel();
     _collapseTimer?.cancel();
+    _idleShimmerTimer?.cancel();
     _scrollPosition?.removeListener(_checkShimmerVisibility);
     _shine.dispose();
     _pulse.dispose();
+    _idle.dispose();
     _cards.dispose();
     _peek.dispose();
     _lane.dispose();
@@ -108,7 +115,11 @@ class _RelatedDealsBlockState extends ConsumerState<RelatedDealsBlock>
       _initialized = true;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
-        if (_open) _startOpen(reduceMotion);
+        if (_open) {
+          _startOpen(reduceMotion);
+        } else {
+          _startIdle(reduceMotion);
+        }
         _watchShimmer(reduceMotion);
       });
     }
@@ -179,10 +190,19 @@ class _RelatedDealsBlockState extends ConsumerState<RelatedDealsBlock>
                     children: <Widget>[
                       if (!reduceMotion)
                         AnimatedBuilder(
-                          animation: _pulse,
+                          animation: Listenable.merge(<Listenable>[
+                            _pulse,
+                            _idle,
+                          ]),
                           builder: (context, child) {
-                            final pulse =
-                                math.sin(math.pi * 2 * _pulse.value).abs();
+                            final one = _pulse.isAnimating
+                                ? math.sin(math.pi * 2 * _pulse.value).abs()
+                                : 0.0;
+                            final idleT = _idle.value;
+                            final idle = idleT < 0.7
+                                ? 0.0
+                                : math.sin(((idleT - 0.7) / 0.3) * math.pi);
+                            final pulse = math.max(one, idle);
                             return Transform.rotate(
                               angle: 20 * math.pi / 180 * pulse,
                               child: Transform.scale(
@@ -360,8 +380,10 @@ class _RelatedDealsBlockState extends ConsumerState<RelatedDealsBlock>
       });
       _peek.stop();
       _peekTimer?.cancel();
+      _startIdle(reduceMotion);
     } else {
       _collapseTimer?.cancel();
+      _stopIdle();
       ref.read(relatedDealsOpenProvider.notifier).setOpen(_lineId, true);
       setState(() {
         _open = true;
@@ -369,6 +391,23 @@ class _RelatedDealsBlockState extends ConsumerState<RelatedDealsBlock>
       });
       _startOpen(reduceMotion);
     }
+  }
+
+  void _startIdle(bool reduceMotion) {
+    if (reduceMotion || _open) return;
+    if (!_idle.isAnimating) _idle.repeat();
+    _idleShimmerTimer?.cancel();
+    _idleShimmerTimer = Timer.periodic(const Duration(seconds: 7), (_) {
+      if (!mounted || _open) return;
+      _shine.forward(from: 0);
+    });
+  }
+
+  void _stopIdle() {
+    _idle.stop();
+    _idle.value = 0;
+    _idleShimmerTimer?.cancel();
+    _idleShimmerTimer = null;
   }
 
   void _startOpen(bool reduceMotion) {

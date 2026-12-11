@@ -76,8 +76,29 @@
   animation: rd-shine var(--rd-shimmer) ease-out;
 }
 
+.block[data-open="false"] .header::after {
+  animation: rd-idle-shine 7s ease-out infinite;
+}
+
+.block[data-open="false"] .header.shine::after {
+  animation:
+    rd-shine var(--rd-shimmer) ease-out,
+    rd-idle-shine 7s ease-out var(--rd-shimmer) infinite;
+}
+
 @keyframes rd-shine {
   to {
+    transform: translateX(100%);
+  }
+}
+
+@keyframes rd-idle-shine {
+  0%,
+  82% {
+    transform: translateX(-100%);
+  }
+  90%,
+  100% {
     transform: translateX(100%);
   }
 }
@@ -94,9 +115,34 @@
   animation: rd-pulse var(--rd-pulse) ease-in-out var(--rd-pulse-count);
 }
 
+.block[data-open="false"] .spark {
+  animation: rd-idle-spark 4s ease-in-out infinite;
+}
+
+.block[data-open="false"] .spark.pulse {
+  animation:
+    rd-pulse var(--rd-pulse) ease-in-out var(--rd-pulse-count),
+    rd-idle-spark 4s ease-in-out
+      calc(var(--rd-pulse) * var(--rd-pulse-count)) infinite;
+}
+
 @keyframes rd-pulse {
   50% {
     transform: scale(1.35) rotate(20deg);
+  }
+}
+
+@keyframes rd-idle-spark {
+  0%,
+  70%,
+  100% {
+    transform: scale(1);
+  }
+  80% {
+    transform: scale(1.12) rotate(8deg);
+  }
+  90% {
+    transform: scale(1);
   }
 }
 
@@ -385,10 +431,12 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .shine::after,
-  .pulse,
+  .block .header::after,
+  .block .spark,
+  .block .header.shine::after,
+  .block .spark.pulse,
   .peek {
-    animation: none;
+    animation: none !important;
   }
 
   .block[data-open="true"] .card {
