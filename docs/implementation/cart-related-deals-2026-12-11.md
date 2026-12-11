@@ -1,6 +1,6 @@
 # Related deals cart merchandising — 11 Dec 2026
 
-Status: **deployed to production 2026-12-11** (release `faf9a63f`)
+Status: **deployed to production 2026-12-11** (release `be807986`)
 Surfaces: web store cart (`/cart`) and Flutter store cart
 Spec: `C:\Users\LENOVO\Downloads\Related deals cart merchandising spec (web and Flutter).md`
 
@@ -31,6 +31,8 @@ Every cart line now has a compact **Related deals** block:
   Collapse: 150 ms fade, then 200 ms height. Reduced motion drops the shimmer,
   pulse, stagger, peek, idle rhythm and badge bump, keeping a short fade/height
   change.
+- Hindi: the server supplies Hindi relation labels; the block chrome is
+  localized on web (storefront locale) and Flutter (app language setting).
 
 ## Data contract
 
@@ -69,6 +71,7 @@ GET /v1/cart/lines/{lineId}/related-deals
 | Web cart integration | `apps/web/app/cart/cart-view.tsx`, `apps/web/app/cart/page.tsx` |
 | Web cart badge bump | `apps/web/app/components/cart-link.tsx`, `globals.css` |
 | Flutter contract | `apps/prototype_app/lib/domain/related_deals.dart` |
+| Flutter Hindi chrome | `apps/prototype_app/lib/domain/related_deals_copy.dart` |
 | Flutter API | `apps/prototype_app/lib/data/experience_api.dart` |
 | Flutter session state/cache | `apps/prototype_app/lib/providers/related_deals_providers.dart` |
 | Flutter component | `apps/prototype_app/lib/widgets/related_deals_block.dart` |
@@ -89,7 +92,9 @@ GET /v1/cart/lines/{lineId}/related-deals
 | Production Next proxy | 200; 6 deals |
 | Production browser at 390 px | block expanded; 6 cards; no horizontal overflow; add flow verified |
 | Production collapsed idle motion | sparkle has `rd-pulse, rd-idle-spark` (1.2 s / 4 s); header has `rd-shine, rd-idle-shine` (1.1 s / 7 s); `data-open=false` |
-| Production Flutter app | `app.gobazarbee.com/version.json` build `1493bad0-idle`; welcome screen renders |
+| Production Hindi chrome | `संबंधित ऑफ़र`, `6 ऑफ़र · ₹195 तक बचत`, `+ जोड़ें`, `18% छूट`, `₹25 बचत`; server relation `समान विकल्प`; add → `✓ जोड़ा गया` |
+| Flutter Hindi widget test | settings `AppLanguage.hindi` renders `संबंधित ऑफ़र`, `+ जोड़ें`, `तक बचत`, `छूट` |
+| Production Flutter app | `app.gobazarbee.com/version.json` build `be807986-hi`; welcome screen renders |
 | Flutter `flutter analyze` | no issues |
 | Flutter `flutter test` | 320 pass |
 | Flutter widget with fake API | auto-expands for one line; add marks `✓ Added` |
@@ -108,15 +113,17 @@ no test data was left in the repo.
   `/opt/bazarbee-production/backups/related-deals-20261211T165102Z`.
 - Idle-animation config backup:
   `/opt/bazarbee-production/backups/related-deals-idle-20261211T173458Z`.
+- Hindi-release config backup:
+  `/opt/bazarbee-production/backups/related-deals-hi-20261211T175920Z`.
 - Experience API and event workers:
   `bazarbee-prod-experience-api:faf9a63f-related-deals`
   (`sha256:465349dbcd2f69350869f4aadf9a3e813fba9339e84a76f72862c26a651225bf`).
-- Web: `bazarbee-prod-web:1493bad0-idle`
-  (`sha256:633d4a97ab9db11c6e56fa48721799180bdbc25aea24fd5adc7aea809399b865`).
+- Web: `bazarbee-prod-web:be807986-hi`
+  (`sha256:e2c9030fb5430675cad04d5feafacb34127b9f196240a146c08712f4baf84088`).
 - Flutter artifact:
-  `/opt/bazarbee-production/artifacts/flutter-1493bad0-20261211T173635Z`,
+  `/opt/bazarbee-production/artifacts/flutter-be807986-20261211T180050Z`,
   bundle `main.dart.js` SHA-256
-  `3bf9115fd596af8fd609f5c2549e703d5f3d5f853241a0b719e2abeae231c614`.
+  `8ee0d82b4e9020a53dd8bc02487137a97ccf0ab0baad449e3124c2d1b4f826b8`.
 - `production-pin-guard.sh` accepted both image tags on
   `feat/product-media-upload`.
 - `experience-api`, `event-workers`, `web` and `flutter` are running; API and
@@ -124,25 +131,33 @@ no test data was left in the repo.
 - Live smoke: API endpoint and Next proxy returned six deals; production browser
   at 390 px rendered the expanded block and completed the add flow.
 
-Rollback: restore `.env.bak-idle-*` (web `bazarbee-prod-web:faf9a63f-related-deals`, Flutter
-`/opt/bazarbee-production/artifacts/flutter-faf9a63f-20261211T165359Z`;
-or `.env.bak-related-deals-*` for the pre-related-deals web
-`5e38fc3e-pdp404` and live `/opt/bazarbee-production/artifacts/flutter`) and
-recreate `experience-api`, `event-workers`, `web` and `flutter`. No schema or
-data migration is involved.
+Rollback: restore `.env.bak-hi-*` (web
+`bazarbee-prod-web:1493bad0-idle`, Flutter
+`/opt/bazarbee-production/artifacts/flutter-1493bad0-20261211T173635Z`),
+`.env.bak-idle-*` (web `bazarbee-prod-web:faf9a63f-related-deals`, Flutter
+`/opt/bazarbee-production/artifacts/flutter-faf9a63f-20261211T165359Z`), or
+`.env.bak-related-deals-*` for the pre-related-deals web `5e38fc3e-pdp404` and
+live `/opt/bazarbee-production/artifacts/flutter`; recreate `web` and `flutter`
+(and the API if rolling back the API release). No schema or data migration is
+involved.
 
 ## Deviations and follow-ups
 
-1. **Flutter authenticated cart QC.** The Flutter app build is live and the
+1. **Hindi scope.** The related-deals block, its add/error states and server
+   relation labels are localized. The surrounding cart page and the rest of the
+   app still use English copy; a full app localization pass is a separate
+   change. The Flutter selector now drives the block's Hindi copy but does not
+   switch the whole app locale.
+2. **Flutter authenticated cart QC.** The Flutter app build is live and the
    widget tests cover the block, but the signed-in Flutter cart was not
    browser-automated; a signed-in device check remains.
-2. **Flutter shimmer visibility** uses the enclosing cart scroll position and a
+3. **Flutter shimmer visibility** uses the enclosing cart scroll position and a
    half-block threshold. When there is no scrollable ancestor (isolated widget
    tests) it schedules after the delay. It uses the scroll viewport rect where
    available.
-3. **Product links** use the existing `/products/{id}` route rather than the
+4. **Product links** use the existing `/products/{id}` route rather than the
    spec's `/p/{sku}` example.
-4. The production Medusa image changed independently to
+5. The production Medusa image changed independently to
    `19fecfc9-admin-qc`; this deployment did not touch it.
 
 ## Rollback
