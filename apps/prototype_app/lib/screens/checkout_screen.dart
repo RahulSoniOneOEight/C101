@@ -844,6 +844,10 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
   Widget _pickupGate() {
     final colors =
         Theme.of(context).extension<AgencyColors>() ?? AgencyColors.light;
+    final seller = ref.watch(cartProvider).value?.pickupSellerName?.trim();
+    final title = (seller != null && seller.isNotEmpty)
+        ? 'Pickup from $seller'
+        : sellerPickupPoint.name;
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.all(AgencySpacing.md),
@@ -861,7 +865,7 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
                   size: 18, color: colors.actionPrimary),
               const SizedBox(width: AgencySpacing.xs),
               Expanded(
-                child: Text(sellerPickupPoint.name,
+                child: Text(title,
                     style: TextStyle(
                         fontSize: 14,
                         fontWeight: FontWeight.w700,

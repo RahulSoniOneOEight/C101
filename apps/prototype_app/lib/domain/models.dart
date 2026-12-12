@@ -878,7 +878,8 @@ class Cart {
       this.shippingDiscountTotal,
       this.promotions = const <AppliedPromotion>[],
       this.adjustments = const <CartAdjustment>[],
-      this.delivery});
+      this.delivery,
+      this.pickupSellerName});
 
   factory Cart.fromJson(Map<String, dynamic> json) {
     final items = (json['items'] as List<dynamic>? ?? const <dynamic>[])
@@ -916,6 +917,9 @@ class Cart {
               currency: currency,
             )
           : null,
+      pickupSellerName: json['pickup'] is Map<String, dynamic>
+          ? ((json['pickup'] as Map<String, dynamic>)['seller_name'] as String?)
+          : null,
     );
   }
 
@@ -940,6 +944,9 @@ class Cart {
   /// Per-seller delivery fees resolved from the bound pincode (U-009).
   final CartDelivery? delivery;
 
+  /// Seller name carried by the applied pickup method, when pickup is selected.
+  final String? pickupSellerName;
+
   int get itemCount => items.fold(0, (sum, item) => sum + item.quantity);
 
   bool get hasDiscount => (discountTotal?.amount ?? 0) > 0;
@@ -956,6 +963,8 @@ class Cart {
         'adjustments': adjustments.map((e) => e.toJson()).toList(),
         'currency_code': total?.currencyCode,
         if (delivery != null) 'delivery': delivery!.toJson(),
+        if (pickupSellerName != null)
+          'pickup': <String, dynamic>{'seller_name': pickupSellerName},
       };
 }
 
