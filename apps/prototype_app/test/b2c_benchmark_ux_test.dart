@@ -312,21 +312,22 @@ void main() {
     expect(purchasableQuickAddVariants(product), hasLength(1));
   });
 
-  testWidgets('pickup preference is visible and checkout stays gated',
+  testWidgets('pickup preference shows seller-location pickup at checkout',
       (tester) async {
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     final prefs = await _prefs(<String, Object>{
       'fulfilment_preference_v1':
-          '{"mode":"pickup","pickup_point_id":"pickup_staging_bhiwadi"}',
+          '{"mode":"pickup","pickup_point_id":"pickup_banswara_seller"}',
     });
     await tester.pumpWidget(_host(prefs, const CheckoutScreen()));
     await tester.pumpAndSettle();
 
-    expect(find.text('BazarBee collection desk'), findsOneWidget);
-    expect(find.text('Switch to delivery to place order'), findsOneWidget);
-    expect(find.textContaining('No order will be submitted as delivery'),
+    expect(find.text('Pickup from the seller'), findsOneWidget);
+    expect(find.text('Place pickup order'), findsOneWidget);
+    expect(
+        find.textContaining('exact pickup address is shared after order'),
         findsOneWidget);
   });
 

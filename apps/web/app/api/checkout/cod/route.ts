@@ -49,6 +49,8 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "The cart is empty." }, { status: 400 });
     }
     const channel = body.channel === "b2b" ? "b2b" : "b2c";
+    const fulfilment =
+      channel === "b2b" || body.fulfilment !== "pickup" ? "delivery" : "pickup";
     if (lines.some((line) => line.channel !== channel)) {
       return NextResponse.json(
         { error: "The cart channel does not match its items." },
@@ -70,6 +72,7 @@ export async function POST(request: Request) {
         postalCode: typeof body.postalCode === "string" ? body.postalCode : "",
         promoCode: typeof body.promoCode === "string" ? body.promoCode : undefined,
         channel,
+        fulfilment,
       },
       token,
       request.headers.get("idempotency-key") ?? undefined,

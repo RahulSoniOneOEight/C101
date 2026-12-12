@@ -475,6 +475,16 @@ export interface CustomerOrderSummary {
   total_minor: number | null;
   currency_code: string;
   payment_mode: string;
+  payment_method?: string | null;
+  fulfilment_mode?: "delivery" | "pickup";
+  pickup?: {
+    city?: string;
+    state?: string;
+    postal_code?: string;
+    hours?: string;
+    address_note?: string;
+    seller_name?: string | null;
+  } | null;
   test_data: true;
   lines: CustomerOrderLine[];
 }
@@ -1292,6 +1302,7 @@ export interface CheckoutInput {
   postalCode: string;
   promoCode?: string;
   channel?: "b2c" | "b2b";
+  fulfilment?: "delivery" | "pickup";
 }
 
 /**
@@ -1307,6 +1318,19 @@ export interface CartQuote {
   itemCount: number;
   promotions?: { code: string; label: string; isAutomatic: boolean }[];
   autoOffer?: { code: string; label: string } | null;
+  fulfilmentMode?: "delivery" | "pickup";
+  pickupEligible?: boolean;
+  sellerCount?: number;
+  pickup?: {
+    city: string;
+    state: string;
+    postalCode: string;
+    hours: string;
+    addressNote: string;
+    sellerId: string | null;
+    sellerName: string | null;
+    addressSharedAfterOrder: boolean;
+  } | null;
 }
 
 interface CartView {
@@ -1317,6 +1341,18 @@ interface CartView {
   discount_total?: number;
   total?: number;
   currency_code?: string;
+  fulfilment_mode?: "delivery" | "pickup";
+  pickup_eligible?: boolean;
+  seller_count?: number;
+  pickup?: {
+    city?: unknown;
+    state?: unknown;
+    postal_code?: unknown;
+    hours?: unknown;
+    address_note?: unknown;
+    seller_id?: unknown;
+    seller_name?: unknown;
+  } | null;
   promotions?: { code?: unknown; label?: unknown; is_automatic?: unknown }[];
   auto_offer?: { code?: unknown; label?: unknown } | null;
 }
@@ -1336,6 +1372,7 @@ export async function quoteCart(
     email: string;
     promoCode?: string;
     channel?: "b2c" | "b2b";
+    fulfilment?: "delivery" | "pickup";
   },
   sessionToken: string,
 ): Promise<CartQuote> {
@@ -1351,6 +1388,8 @@ export async function quoteCart(
     input.channel ??
     (Array.from(lineChannels)[0] as "b2c" | "b2b" | undefined) ??
     "b2c";
+  const fulfilment =
+    channel === "b2b" ? "delivery" : input.fulfilment === "pickup" ? "pickup" : "delivery";
   const auth = authenticatedHeaders(sessionToken);
   const cart = await call<{ id: string }>("/v1/carts", {
     method: "POST",
@@ -1371,14 +1410,26 @@ export async function quoteCart(
     headers: auth,
     body: JSON.stringify({
       email: input.email,
-      shipping_address: {
-        first_name: "Quote",
-        last_name: "Buyer",
-        address_1: "Quote address",
-        city: "Jaipur",
-        postal_code: /^\d{6}$/.test(input.postalCode) ? input.postalCode : "302001",
-        country_code: "IN",
-      },
+      fulfilment,
+      shipping_address:
+        fulfilment === "pickup"
+          ? {
+              first_name: "Pickup",
+              last_name: "Buyer",
+              address_1: "Pickup from seller - address shared after order",
+              city: "Banswara",
+              province: "Rajasthan",
+              postal_code: "327001",
+              country_code: "IN",
+            }
+          : {
+              first_name: "Quote",
+              last_name: "Buyer",
+              address_1: "Quote address",
+              city: "Jaipur",
+              postal_code: /^\d{6}$/.test(input.postalCode) ? input.postalCode : "302001",
+              country_code: "IN",
+            },
     }),
   });
   const promoCode = input.promoCode?.trim();
@@ -1389,16 +1440,18 @@ export async function quoteCart(
       body: JSON.stringify({ code: promoCode }),
     });
   }
-  const delivery = await call<{ unavailable?: unknown[] }>(
-    `/v1/carts/${encodeURIComponent(cart.id)}/delivery-tier`,
-    {
-      method: "POST",
-      headers: auth,
-      body: JSON.stringify({ tier: "standard" }),
-    },
-  );
-  if (delivery.unavailable?.length) {
-    throw new Error("Standard delivery is not available for this postal code.");
+  if (fulfilment !== "pickup") {
+    const delivery = await call<{ unavailable?: unknown[] }>(
+      `/v1/carts/${encodeURIComponent(cart.id)}/delivery-tier`,
+      {
+        method: "POST",
+        headers: auth,
+        body: JSON.stringify({ tier: "standard" }),
+      },
+    );
+    if (delivery.unavailable?.length) {
+      throw new Error("Standard delivery is not available for this postal code.");
+    }
   }
   const view = await call<CartView>(`/v1/carts/${encodeURIComponent(cart.id)}`, {
     headers: auth,
@@ -1443,6 +1496,30 @@ function cartQuoteFromView(view: CartView, fallbackItemCount = 0): CartQuote {
     itemCount: Array.isArray(view.items) ? view.items.length : fallbackItemCount,
     promotions,
     autoOffer,
+    fulfilmentMode: view.fulfilment_mode === "pickup" ? "pickup" : "delivery",
+    pickupEligible: Boolean(view.pickup_eligible),
+    sellerCount: typeof view.seller_count === "number" ? view.seller_count : undefined,
+    pickup:
+      view.pickup && typeof view.pickup === "object"
+        ? {
+            city: typeof view.pickup.city === "string" ? view.pickup.city : "Banswara",
+            state: typeof view.pickup.state === "string" ? view.pickup.state : "Rajasthan",
+            postalCode:
+              typeof view.pickup.postal_code === "string"
+                ? view.pickup.postal_code
+                : "327001",
+            hours: typeof view.pickup.hours === "string" ? view.pickup.hours : "10:00-19:00",
+            addressNote:
+              typeof view.pickup.address_note === "string"
+                ? view.pickup.address_note
+                : "The seller will share the exact pickup address after order confirmation.",
+            sellerId:
+              typeof view.pickup.seller_id === "string" ? view.pickup.seller_id : null,
+            sellerName:
+              typeof view.pickup.seller_name === "string" ? view.pickup.seller_name : null,
+            addressSharedAfterOrder: true,
+          }
+        : null,
   };
 }
 
@@ -1450,6 +1527,7 @@ export async function quoteGuestCart(input: {
   lines: CheckoutLineInput[];
   postalCode: string;
   promoCode?: string;
+  fulfilment?: "delivery" | "pickup";
 }): Promise<CartQuote> {
   const view = await call<CartView & { item_count?: number }>("/v1/guest/cart-quote", {
     method: "POST",
@@ -1460,6 +1538,7 @@ export async function quoteGuestCart(input: {
       })),
       postalCode: input.postalCode,
       promoCode: input.promoCode,
+      fulfilment: input.fulfilment === "pickup" ? "pickup" : "delivery",
       channel: "b2c",
     }),
   });
@@ -1634,6 +1713,7 @@ export interface CodCheckoutInput {
   postalCode: string;
   promoCode?: string;
   channel: "b2c" | "b2b";
+  fulfilment?: "delivery" | "pickup";
 }
 
 /**

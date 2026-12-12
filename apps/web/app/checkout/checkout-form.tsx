@@ -19,7 +19,8 @@ type State =
       orderNumber: string | null;
       orderType: string;
       totalMinor: number | null;
-      paymentKind: "prepaid" | "cod";
+      paymentKind: "prepaid" | "cod" | "pickup";
+      pickupSeller: string | null;
     };
 
 type QuoteState =
@@ -90,6 +91,7 @@ export function CheckoutForm({
   const [paymentMethod, setPaymentMethod] = useState<"razorpay" | "cod">(
     paymentMode === "cod" ? "cod" : "razorpay",
   );
+  const [fulfilment, setFulfilment] = useState<"delivery" | "pickup">("delivery");
   const [postalCode, setPostalCode] = useState("302001");
   const [city, setCity] = useState("Jaipur");
   const [quote, setQuote] = useState<QuoteState>({ status: "idle" });
@@ -97,6 +99,10 @@ export function CheckoutForm({
   const [appliedPromo, setAppliedPromo] = useState("");
   const [promoError, setPromoError] = useState("");
   const linesKey = items.map((item) => `${item.offerId}:${item.quantity}`).join("|");
+  const sellerNames = [
+    ...new Set(items.map((item) => item.seller.trim()).filter(Boolean)),
+  ];
+  const pickupSeller = sellerNames[0] ?? items[0]?.seller ?? "the seller";
 
   useEffect(() => {
     return () => {
@@ -133,7 +139,7 @@ export function CheckoutForm({
   useEffect(() => {
     if (!ready || items.length === 0 || !cartChannel) return;
     // Keep the last valid quote while a six-digit postal code is being typed.
-    if (!/^\d{6}$/.test(postalCode)) return;
+    if (fulfilment === "delivery" && !/^\d{6}$/.test(postalCode)) return;
     const controller = new AbortController();
     const timer = window.setTimeout(async () => {
       setQuote({ status: "loading" });
@@ -151,6 +157,7 @@ export function CheckoutForm({
             postalCode,
             promoCode: appliedPromo || undefined,
             channel: cartChannel,
+            fulfilment,
           }),
         });
         const data = (await response.json()) as CartQuote & { error?: string };
@@ -183,13 +190,20 @@ export function CheckoutForm({
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [items, linesKey, postalCode, ready, appliedPromo, cartChannel]);
+  }, [items, linesKey, postalCode, ready, appliedPromo, cartChannel, fulfilment]);
 
   useEffect(() => {
     if (!cartChannel) setQuote({ status: "idle" });
   }, [cartChannel]);
 
   const quoted = quote.status === "ready" ? quote.data : null;
+  const singleSeller =
+    quoted?.pickupEligible ??
+    (typeof quoted?.sellerCount === "number"
+      ? quoted.sellerCount <= 1
+      : sellerNames.length <= 1);
+  const pickupAvailable =
+    singleSeller && paymentMode !== "simulated" && cartChannel === "b2c";
   const summarySubtotal = quoted?.subtotal ?? subtotalMinor;
   const summaryCurrency = quoted?.currency ?? currency;
   const autoPromotion =
@@ -217,17 +231,21 @@ export function CheckoutForm({
     setPromoDraft("");
   }
 
-  function finishOrder(data: {
-    error?: string;
-    type?: string;
-    order_group?: { id: string };
-    order_number?: string | null;
-    total_minor?: number | null;
-    payment?: { payment_mode?: string; test_data?: boolean };
-  }) {
+  function finishOrder(
+    data: {
+      error?: string;
+      type?: string;
+      order_group?: { id: string };
+      order_number?: string | null;
+      total_minor?: number | null;
+      payment?: { payment_mode?: string; payment_method?: string; test_data?: boolean };
+    },
+    mode: "delivery" | "pickup" = "delivery",
+  ) {
     const provider = data.payment?.payment_mode === "provider";
     const cod = data.payment?.payment_mode === "cod";
     const simulated = data.payment?.payment_mode === "simulated";
+    const pickup = cod && mode === "pickup";
     if (
       data.type !== "order_group" ||
       !data.order_group?.id ||
@@ -247,7 +265,8 @@ export function CheckoutForm({
       orderNumber: data.order_number ?? null,
       orderType: data.type,
       totalMinor: data.total_minor ?? quoted?.total ?? null,
-      paymentKind: cod ? "cod" : "prepaid",
+      paymentKind: pickup ? "pickup" : cod ? "cod" : "prepaid",
+      pickupSeller: pickup ? pickupSeller : null,
     });
   }
 
@@ -449,6 +468,7 @@ export function CheckoutForm({
           postalCode: form.get("postalCode"),
           promoCode: appliedPromo || undefined,
           channel: cartChannel,
+          fulfilment,
         }),
       });
       const data = (await res.json()) as {
@@ -457,7 +477,7 @@ export function CheckoutForm({
         order_group?: { id: string };
         order_number?: string | null;
         total_minor?: number | null;
-        payment?: { payment_mode?: string; test_data?: boolean };
+        payment?: { payment_mode?: string; payment_method?: string; test_data?: boolean };
       };
       if (!res.ok) {
         setState({
@@ -467,7 +487,7 @@ export function CheckoutForm({
         });
         return;
       }
-      finishOrder(data);
+      finishOrder(data, fulfilment);
     } catch (error) {
       setState({ status: "error", message: (error as Error).message });
     } finally {
@@ -489,6 +509,10 @@ export function CheckoutForm({
     const form = new FormData(event.currentTarget);
     if (!signedIn && !idempotencyKeyRef.current) {
       idempotencyKeyRef.current = crypto.randomUUID();
+    }
+    if (fulfilment === "pickup") {
+      await placeCodOrder(form);
+      return;
     }
     if (paymentMode === "cod") {
       await placeCodOrder(form);
@@ -552,6 +576,7 @@ export function CheckoutForm({
   }
 
   if (state.status === "done") {
+    const pickupOrder = state.paymentKind === "pickup";
     const codOrder = state.paymentKind === "cod";
     return (
       <>
@@ -559,16 +584,24 @@ export function CheckoutForm({
         <div className="checkout-success">
           <span className="success-mark" aria-hidden="true">✓</span>
         <span className="eyebrow">Order confirmed</span>
-        <h1>{codOrder ? "Order confirmed — pay on delivery." : "Thanks — your order is in."}</h1>
+        <h1>
+          {pickupOrder
+            ? "Order confirmed — pay at pickup."
+            : codOrder
+              ? "Order confirmed — pay on delivery."
+              : "Thanks — your order is in."}
+        </h1>
         <p className="muted">
-          {codOrder
-            ? `Your order is confirmed with cash on delivery. No online payment was taken; pay the seller when the order arrives.`
-            : signedIn
-              ? `The Experience API returned a canonical ${state.orderType.replaceAll(
-                  "_",
-                  " ",
-                )} with a ${paymentMode === "provider" ? "Razorpay" : paymentMode === "cod" ? "cash on delivery" : "simulated"} payment. Your owner-scoped tracking is available in Orders.`
-              : `Your guest order is confirmed with a ${paymentMode === "provider" ? "Razorpay" : paymentMode === "cod" ? "cash on delivery" : "simulated"} payment. No sign-in account or password was created. Keep this reference for support; the mobile you entered is recorded for delivery.`}
+          {pickupOrder
+            ? `Your order is confirmed for pickup from ${state.pickupSeller ?? "the seller"} in Banswara, Rajasthan. The exact pickup address will be shared after order confirmation. Collect between 10:00 and 19:00 and pay by cash or UPI at pickup — no online payment was taken.`
+            : codOrder
+              ? `Your order is confirmed with cash on delivery. No online payment was taken; pay the seller when the order arrives.`
+              : signedIn
+                ? `The Experience API returned a canonical ${state.orderType.replaceAll(
+                    "_",
+                    " ",
+                  )} with a ${paymentMode === "provider" ? "Razorpay" : paymentMode === "cod" ? "cash on delivery" : "simulated"} payment. Your owner-scoped tracking is available in Orders.`
+                : `Your guest order is confirmed with a ${paymentMode === "provider" ? "Razorpay" : paymentMode === "cod" ? "cash on delivery" : "simulated"} payment. No sign-in account or password was created. Keep this reference for support; the mobile you entered is recorded for delivery.`}
         </p>
         <div className="order-reference">
           <span>Order reference</span>
@@ -584,16 +617,22 @@ export function CheckoutForm({
           <div>
             <dt>Payment</dt>
             <dd>
-              {codOrder
-                ? "Cash on delivery · pay the seller"
-                : paymentMode === "provider"
-                  ? "Razorpay"
-                  : "Simulated payment · test data"}
+              {pickupOrder
+                ? "Cash or UPI at pickup"
+                : codOrder
+                  ? "Cash on delivery · pay the seller"
+                  : paymentMode === "provider"
+                    ? "Razorpay"
+                    : "Simulated payment · test data"}
             </dd>
           </div>
           <div>
-            <dt>Delivery</dt>
-            <dd>Standard · 3–5 business days</dd>
+            <dt>{pickupOrder ? "Pickup" : "Delivery"}</dt>
+            <dd>
+              {pickupOrder
+                ? `Pickup from ${state.pickupSeller ?? "the seller"} · Banswara, Rajasthan · 10:00–19:00`
+                : "Standard · 3–5 business days"}
+            </dd>
           </div>
           <div>
             <dt>Invoice</dt>
@@ -672,11 +711,80 @@ export function CheckoutForm({
       <div className="checkout-layout">
       <form className="checkout-form" onSubmit={onSubmit}>
         <div className="checkout-block">
+          <span className="eyebrow">Fulfilment</span>
+          <h2>How would you like to get this order?</h2>
+          <div className="payment-options" role="radiogroup" aria-label="Fulfilment method">
+            <button
+              type="button"
+              role="radio"
+              aria-checked={fulfilment === "delivery"}
+              className={`payment-choice option${fulfilment === "delivery" ? " selected" : ""}`}
+              onClick={() => setFulfilment("delivery")}
+            >
+              <span className="payment-radio" aria-hidden="true">
+                {fulfilment === "delivery" ? "●" : "○"}
+              </span>
+              <div>
+                <strong>Delivery</strong>
+                <p>Delivered to your address in 3–5 business days.</p>
+              </div>
+              {fulfilment === "delivery" ? <span className="status-pill">Selected</span> : null}
+            </button>
+            <button
+              type="button"
+              role="radio"
+              aria-checked={fulfilment === "pickup"}
+              className={`payment-choice option${fulfilment === "pickup" ? " selected" : ""}`}
+              onClick={() => {
+                if (pickupAvailable) setFulfilment("pickup");
+              }}
+              disabled={!pickupAvailable}
+            >
+              <span className="payment-radio" aria-hidden="true">
+                {fulfilment === "pickup" ? "●" : "○"}
+              </span>
+              <div>
+                <strong>Pickup from the seller</strong>
+                <p>
+                  {singleSeller
+                    ? `Collect from ${pickupSeller} in Banswara. Pay by cash or UPI at pickup.`
+                    : "Available when every item is from one seller."}
+                </p>
+              </div>
+              {fulfilment === "pickup" ? <span className="status-pill">Selected</span> : null}
+            </button>
+          </div>
+          {!singleSeller ? (
+            <p className="field-hint">
+              Pickup is available only when every item in your cart is from one seller. Remove
+              items from other sellers to use pickup.
+            </p>
+          ) : null}
+          {singleSeller && paymentMode === "simulated" ? (
+            <p className="field-hint">
+              Pickup needs pay-at-pickup, which is enabled on the live store.
+            </p>
+          ) : null}
+          {fulfilment === "pickup" ? (
+            <div className="notice">
+              <strong>Pickup from {pickupSeller}</strong>
+              <p>
+                {quoted?.pickup
+                  ? `${quoted.pickup.city}, ${quoted.pickup.state} ${quoted.pickup.postalCode} · ${quoted.pickup.hours}. ${quoted.pickup.addressNote}`
+                  : "Banswara, Rajasthan 327001 · 10:00–19:00. The seller will share the exact pickup address after order confirmation."}{" "}
+                Pay by cash or UPI when you collect.
+              </p>
+            </div>
+          ) : null}
+        </div>
+
+        <div className="checkout-block">
           <span className="eyebrow">Contact</span>
           <h2>Where should we send the receipt?</h2>
           {!signedIn ? (
             <p className="muted">
-              Guest checkout — no account needed. We will use this mobile for delivery updates.
+              Guest checkout — no account needed. We will use this mobile for
+              {fulfilment === "pickup" ? " pickup" : " delivery"} updates.
             </p>
           ) : null}
           <label>
@@ -706,55 +814,72 @@ export function CheckoutForm({
           ) : null}
         </div>
 
-        <div className="checkout-block">
-          <span className="eyebrow">Delivery address</span>
-          <h2>Where is this going?</h2>
-          <div className="form-grid">
-            <label>
-              First name
-              <input name="firstName" required autoComplete="given-name" placeholder="Pilot" />
-            </label>
-            <label>
-              Last name
-              <input name="lastName" required autoComplete="family-name" placeholder="Buyer" />
-            </label>
-            <label className="form-span">
-              Address
-              <input
-                name="address1"
-                required
-                autoComplete="address-line1"
-                placeholder="101 Test Yard"
-              />
-            </label>
-            <label>
-              City
-              <input
-                name="city"
-                required
-                autoComplete="address-level2"
-                placeholder="Jaipur"
-                value={city}
-                onChange={(event) => setCity(event.target.value)}
-              />
-            </label>
-            <label>
-              Postal code
-              <input
-                name="postalCode"
-                required
-                inputMode="numeric"
-                pattern="\d{6}"
-                autoComplete="postal-code"
-                placeholder="302001"
-                value={postalCode}
-                onChange={(event) =>
-                  setPostalCode(event.target.value.replace(/\D/g, "").slice(0, 6))
-                }
-              />
-            </label>
+        {fulfilment === "pickup" ? (
+          <div className="checkout-block">
+            <span className="eyebrow">Pickup contact</span>
+            <h2>Who is collecting?</h2>
+            <div className="form-grid">
+              <label>
+                First name
+                <input name="firstName" required autoComplete="given-name" placeholder="Pilot" />
+              </label>
+              <label>
+                Last name
+                <input name="lastName" required autoComplete="family-name" placeholder="Buyer" />
+              </label>
+            </div>
           </div>
-        </div>
+        ) : (
+          <div className="checkout-block">
+            <span className="eyebrow">Delivery address</span>
+            <h2>Where is this going?</h2>
+            <div className="form-grid">
+              <label>
+                First name
+                <input name="firstName" required autoComplete="given-name" placeholder="Pilot" />
+              </label>
+              <label>
+                Last name
+                <input name="lastName" required autoComplete="family-name" placeholder="Buyer" />
+              </label>
+              <label className="form-span">
+                Address
+                <input
+                  name="address1"
+                  required
+                  autoComplete="address-line1"
+                  placeholder="101 Test Yard"
+                />
+              </label>
+              <label>
+                City
+                <input
+                  name="city"
+                  required
+                  autoComplete="address-level2"
+                  placeholder="Jaipur"
+                  value={city}
+                  onChange={(event) => setCity(event.target.value)}
+                />
+              </label>
+              <label>
+                Postal code
+                <input
+                  name="postalCode"
+                  required
+                  inputMode="numeric"
+                  pattern="\d{6}"
+                  autoComplete="postal-code"
+                  placeholder="302001"
+                  value={postalCode}
+                  onChange={(event) =>
+                    setPostalCode(event.target.value.replace(/\D/g, "").slice(0, 6))
+                  }
+                />
+              </label>
+            </div>
+          </div>
+        )}
 
         <div className="checkout-block">
           <span className="eyebrow">Offers &amp; promo codes</span>
@@ -825,20 +950,33 @@ export function CheckoutForm({
         <div className="checkout-block">
           <span className="eyebrow">Payment</span>
           <h2>
-            {paymentMode === "provider"
-              ? "How would you like to pay?"
-              : paymentMode === "cod"
-                ? "Cash on delivery"
-                : "Simulated prepaid payment"}
+            {fulfilment === "pickup"
+              ? "Pay at pickup"
+              : paymentMode === "provider"
+                ? "How would you like to pay?"
+                : paymentMode === "cod"
+                  ? "Cash on delivery"
+                  : "Simulated prepaid payment"}
           </h2>
           <p className="muted">
-            {paymentMode === "provider"
-              ? "Pay online now with Razorpay, or choose cash on delivery and pay the seller when the order arrives."
-              : paymentMode === "cod"
-                ? "Pay the seller in cash when the order arrives. No online payment is taken."
-                : "This staging pilot records a simulated payment only. No card is charged and no money moves."}
+            {fulfilment === "pickup"
+              ? "Pay the seller by cash or UPI when you collect the order. No online payment is taken."
+              : paymentMode === "provider"
+                ? "Pay online now with Razorpay, or choose cash on delivery and pay the seller when the order arrives."
+                : paymentMode === "cod"
+                  ? "Pay the seller in cash when the order arrives. No online payment is taken."
+                  : "This staging pilot records a simulated payment only. No card is charged and no money moves."}
           </p>
-          {paymentMode === "provider" ? (
+          {fulfilment === "pickup" ? (
+            <div className="payment-choice">
+              <span className="payment-radio" aria-hidden="true">●</span>
+              <div>
+                <strong>Cash or UPI at pickup</strong>
+                <p>Pay the seller when you collect. No online payment is taken.</p>
+              </div>
+              <span className="status-pill">Selected</span>
+            </div>
+          ) : paymentMode === "provider" ? (
             <div className="payment-options" role="radiogroup" aria-label="Payment method">
               <button
                 type="button"
@@ -906,24 +1044,34 @@ export function CheckoutForm({
         <button
           className="button button-lg button-block"
           type="submit"
-          disabled={state.status === "busy" || !cartChannel}
+          disabled={
+            state.status === "busy" ||
+            !cartChannel ||
+            (fulfilment === "pickup" && !pickupAvailable)
+          }
         >
           {state.status === "busy"
-            ? paymentMode === "provider" && paymentMethod === "razorpay"
-              ? "Opening Razorpay…"
-              : "Placing your order…"
+            ? fulfilment === "pickup"
+              ? "Placing your pickup order…"
+              : paymentMode === "provider" && paymentMethod === "razorpay"
+                ? "Opening Razorpay…"
+                : "Placing your order…"
             : quoted
-              ? paymentMode === "provider" && paymentMethod === "razorpay"
-                ? `Pay ${formatMoney(quoted.total, summaryCurrency)} with Razorpay`
-                : (paymentMode === "provider" && paymentMethod === "cod") || paymentMode === "cod"
-                  ? `Place COD order — ${formatMoney(quoted.total, summaryCurrency)}`
-                  : `Place order — ${formatMoney(quoted.total, summaryCurrency)}`
+              ? fulfilment === "pickup"
+                ? `Place pickup order — ${formatMoney(quoted.total, summaryCurrency)}`
+                : paymentMode === "provider" && paymentMethod === "razorpay"
+                  ? `Pay ${formatMoney(quoted.total, summaryCurrency)} with Razorpay`
+                  : (paymentMode === "provider" && paymentMethod === "cod") || paymentMode === "cod"
+                    ? `Place COD order — ${formatMoney(quoted.total, summaryCurrency)}`
+                    : `Place order — ${formatMoney(quoted.total, summaryCurrency)}`
               : "Place order"}
         </button>
         <p className="field-hint checkout-terms">
-          {paymentMode === "simulated"
-            ? "By placing the order you confirm this is a staging test. Prices are composed by the shared Experience API and re-checked server-side."
-            : "By placing the order you confirm your delivery details. Prices are re-checked server-side before the order is created."}
+          {fulfilment === "pickup"
+            ? "By placing the order you confirm the pickup contact details. Pay cash or UPI at collection; prices are re-checked server-side."
+            : paymentMode === "simulated"
+              ? "By placing the order you confirm this is a staging test. Prices are composed by the shared Experience API and re-checked server-side."
+              : "By placing the order you confirm your delivery details. Prices are re-checked server-side before the order is created."}
         </p>
       </form>
 
@@ -961,15 +1109,17 @@ export function CheckoutForm({
             </div>
           ) : null}
           <div>
-            <dt>Standard delivery</dt>
+            <dt>{fulfilment === "pickup" ? "Pickup" : "Standard delivery"}</dt>
             <dd>
-              {quoted
-                ? quoted.shipping === 0
-                  ? "Free"
-                  : formatMoney(quoted.shipping, summaryCurrency)
-                : quote.status === "error"
-                  ? "At confirmation"
-                  : "Calculating…"}
+              {fulfilment === "pickup"
+                ? "Free"
+                : quoted
+                  ? quoted.shipping === 0
+                    ? "Free"
+                    : formatMoney(quoted.shipping, summaryCurrency)
+                  : quote.status === "error"
+                    ? "At confirmation"
+                    : "Calculating…"}
             </dd>
           </div>
           <div className="total-row">
@@ -982,11 +1132,17 @@ export function CheckoutForm({
           </div>
         </dl>
         {quote.status === "loading" ? (
-          <p className="field-hint">Recalculating delivery for {postalCode || "your address"}…</p>
+          <p className="field-hint">
+            {fulfilment === "pickup"
+              ? "Calculating the pickup total…"
+              : `Recalculating delivery for ${postalCode || "your address"}…`}
+          </p>
         ) : null}
         {quote.status === "error" ? (
           <p className="field-hint">
-            Delivery and discounts will be confirmed when you place the order.
+            {fulfilment === "pickup"
+              ? "Pickup and discounts will be confirmed when you place the order."
+              : "Delivery and discounts will be confirmed when you place the order."}
           </p>
         ) : null}
         <Link className="text-button" href="/cart">

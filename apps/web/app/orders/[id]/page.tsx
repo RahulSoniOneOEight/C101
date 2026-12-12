@@ -73,35 +73,59 @@ export default async function OrderDetailPage({
           </div>
           <dl className="money-summary">
             <div><dt>Subtotal</dt><dd>{order.subtotal_minor === null ? "—" : formatMoney(order.subtotal_minor, order.currency_code)}</dd></div>
-            <div><dt>Shipping</dt><dd>{order.shipping_minor === null ? "—" : formatMoney(order.shipping_minor, order.currency_code)}</dd></div>
+            <div><dt>{order.fulfilment_mode === "pickup" ? "Pickup" : "Shipping"}</dt><dd>{order.shipping_minor === null ? "—" : formatMoney(order.shipping_minor, order.currency_code)}</dd></div>
             <div><dt>Discount</dt><dd>{order.discount_minor === null ? "—" : `−${formatMoney(order.discount_minor, order.currency_code)}`}</dd></div>
             <div className="total-row"><dt>Total</dt><dd>{order.total_minor === null ? "—" : formatMoney(order.total_minor, order.currency_code)}</dd></div>
           </dl>
         </article>
 
-        <article className="detail-card">
-          <h2>Delivery tracking</h2>
-          {order.shipments.length === 0 ? (
-            <p className="muted">No simulated shipment has been booked yet.</p>
-          ) : (
-            <div className="stack-list">
-              {order.shipments.map((shipment) => (
-                <div className="status-block" key={shipment.id}>
-                  <div className="card-row">
-                    <strong>{label(shipment.status)}</strong>
-                    <span className="marker">simulated</span>
+        {order.fulfilment_mode === "pickup" && order.pickup ? (
+          <article className="detail-card">
+            <h2>Pickup</h2>
+            <p>
+              <strong>{order.pickup.seller_name ?? "Seller pickup"}</strong>
+            </p>
+            <p className="muted">
+              {[order.pickup.city, order.pickup.state, order.pickup.postal_code]
+                .filter(Boolean)
+                .join(", ")}
+              {order.pickup.hours ? ` · ${order.pickup.hours}` : ""}
+            </p>
+            <p className="muted">
+              {order.pickup.address_note ??
+                "The seller will share the exact pickup address after order confirmation."}
+            </p>
+            <p className="muted">
+              Payment: {order.payment_method === "pay_at_pickup"
+                ? "cash or UPI at pickup"
+                : "cash at pickup"}
+            </p>
+          </article>
+        ) : (
+          <article className="detail-card">
+            <h2>Delivery tracking</h2>
+            {order.shipments.length === 0 ? (
+              <p className="muted">No simulated shipment has been booked yet.</p>
+            ) : (
+              <div className="stack-list">
+                {order.shipments.map((shipment) => (
+                  <div className="status-block" key={shipment.id}>
+                    <div className="card-row">
+                      <strong>{label(shipment.status)}</strong>
+                      <span className="marker">simulated</span>
+                    </div>
+                    <span className="muted">
+                      Tracking {shipment.trackingNumber || "pending"} · {shipment.provider}
+                    </span>
+                    {shipment.deliveredAt ? (
+                      <span className="muted">Delivered {new Date(shipment.deliveredAt).toLocaleString("en-IN")}</span>
+                    ) : null}
                   </div>
-                  <span className="muted">
-                    Tracking {shipment.trackingNumber || "pending"} · {shipment.provider}
-                  </span>
-                  {shipment.deliveredAt ? (
-                    <span className="muted">Delivered {new Date(shipment.deliveredAt).toLocaleString("en-IN")}</span>
-                  ) : null}
-                </div>
-              ))}
-            </div>
-          )}
-        </article>
+                ))}
+              </div>
+            )}
+          </article>
+        )}
       </div>
 
       <article className="detail-card section-card">

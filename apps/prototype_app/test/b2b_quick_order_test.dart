@@ -751,6 +751,7 @@ class _FakeB2BApi extends ExperienceApi {
     String cartId, {
     required String email,
     required Address shippingAddress,
+    String? fulfilment,
   }) async =>
       _cart();
 

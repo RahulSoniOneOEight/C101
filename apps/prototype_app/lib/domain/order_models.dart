@@ -219,6 +219,37 @@ String _addressLabel(Map<String, dynamic>? address) {
       : parts.join(', ');
 }
 
+/// Seller-location pickup details stored on a confirmed order.
+class PickupDetails {
+  const PickupDetails({
+    required this.city,
+    required this.state,
+    required this.postalCode,
+    required this.hours,
+    required this.addressNote,
+    this.sellerName,
+  });
+
+  factory PickupDetails.fromJson(Map<String, dynamic> json) => PickupDetails(
+        city: json['city'] as String? ?? 'Banswara',
+        state: json['state'] as String? ?? 'Rajasthan',
+        postalCode: json['postal_code'] as String? ?? '327001',
+        hours: json['hours'] as String? ?? '10:00–19:00',
+        addressNote: json['address_note'] as String? ??
+            'The seller will share the exact pickup address after order confirmation.',
+        sellerName: json['seller_name'] as String?,
+      );
+
+  final String city;
+  final String state;
+  final String postalCode;
+  final String hours;
+  final String addressNote;
+  final String? sellerName;
+
+  String get location => '$city, $state $postalCode';
+}
+
 /// A consumer order.
 class CustomerOrder {
   const CustomerOrder({
@@ -240,6 +271,9 @@ class CustomerOrder {
     this.discountMinor,
     this.totalMinor,
     this.currencyCode = 'INR',
+    this.fulfilmentMode = 'delivery',
+    this.paymentMethod,
+    this.pickup,
   });
 
   final String id;
@@ -265,6 +299,13 @@ class CustomerOrder {
   final int? discountMinor;
   final int? totalMinor;
   final String currencyCode;
+  final String fulfilmentMode;
+  final String? paymentMethod;
+  final PickupDetails? pickup;
+
+  bool get isPickup => fulfilmentMode == 'pickup';
+
+  String get fulfilmentLabel => isPickup ? 'Pickup' : 'Delivery address';
 
   int get itemCount => lines.fold(0, (sum, l) => sum + l.quantity);
 
@@ -405,6 +446,11 @@ class CustomerOrder {
       discountMinor: minor('discount_minor'),
       totalMinor: minor('total_minor'),
       currencyCode: currency,
+      fulfilmentMode: json['fulfilment_mode'] as String? ?? 'delivery',
+      paymentMethod: json['payment_method'] as String?,
+      pickup: json['pickup'] is Map<String, dynamic>
+          ? PickupDetails.fromJson(json['pickup'] as Map<String, dynamic>)
+          : null,
     );
   }
 

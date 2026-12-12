@@ -26,6 +26,7 @@ export async function POST(request: Request) {
     postalCode?: string;
     promoCode?: string;
     channel?: string;
+    fulfilment?: string;
   };
   try {
     body = (await request.json()) as typeof body;
@@ -63,6 +64,9 @@ export async function POST(request: Request) {
     );
   }
   const requestedChannel = body.channel === "b2b" ? "b2b" : "b2c";
+  const fulfilment = requestedChannel === "b2b" || body.fulfilment !== "pickup"
+    ? "delivery"
+    : "pickup";
   if (!lineChannels.has(requestedChannel)) {
     return NextResponse.json(
       { error: "The cart channel does not match its items." },
@@ -92,6 +96,7 @@ export async function POST(request: Request) {
                 ? body.promoCode.trim().slice(0, 40) || undefined
                 : undefined,
             channel: body.channel === "b2b" ? "b2b" : "b2c",
+            fulfilment,
           },
           token,
         )
@@ -102,6 +107,7 @@ export async function POST(request: Request) {
             typeof body.promoCode === "string"
               ? body.promoCode.trim().slice(0, 40) || undefined
               : undefined,
+          fulfilment,
         });
     return NextResponse.json(quote, { headers: { "cache-control": "no-store" } });
   } catch (error) {

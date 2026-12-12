@@ -651,12 +651,14 @@ class ExperienceApi {
     String cartId, {
     required String email,
     required Address shippingAddress,
+    String? fulfilment,
   }) async {
     final res = await _dio.post<Map<String, dynamic>>(
       '/v1/carts/$cartId/customer-details',
       data: {
         'email': email,
         'shipping_address': shippingAddress.toJson(),
+        if (fulfilment != null) 'fulfilment': fulfilment,
       },
     );
     return Cart.fromJson(res.data!);
@@ -692,6 +694,16 @@ class ExperienceApi {
     return Cart.fromJson(res.data!);
   }
 
+  /// Applies the zero-fee seller-location pickup method. The server accepts it
+  /// only when every cart line belongs to one seller and returns the cart with
+  /// its `pickup` block.
+  Future<Cart> applyPickup(String cartId) async {
+    final res = await _dio.post<Map<String, dynamic>>(
+      '/v1/carts/$cartId/pickup',
+    );
+    return Cart.fromJson(res.data!);
+  }
+
   /// Retained for older call sites; the tier is ignored by the server.
   Future<Cart> selectDeliveryTier(String cartId, String tier) =>
       applyDelivery(cartId);
@@ -714,6 +726,7 @@ class ExperienceApi {
     required String city,
     required String postalCode,
     String? mobile,
+    String? fulfilment,
     String channel = 'b2c',
   }) async {
     final res = await _dio.post<Map<String, dynamic>>(
@@ -728,6 +741,7 @@ class ExperienceApi {
         'city': city,
         'postalCode': postalCode,
         'channel': channel,
+        if (fulfilment != null) 'fulfilment': fulfilment,
       },
       options: Options(
         headers: <String, dynamic>{

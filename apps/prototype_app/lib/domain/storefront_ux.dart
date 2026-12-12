@@ -193,10 +193,12 @@ class PickupPoint {
   final String hours;
 }
 
-/// Fixture only: it is intentionally not presented as a real public location.
-const PickupPoint stagingPickupPoint = PickupPoint(
-  id: 'pickup_staging_bhiwadi',
-  name: 'BazarBee collection desk',
-  location: 'Bhiwadi, Rajasthan 301019',
-  hours: 'Mon–Sat · 9:00–18:00',
+/// Seller-location pickup for v1. The exact street address is shared with the
+/// buyer after the order is confirmed; checkout shows only the city, state,
+/// postcode and collection window.
+const PickupPoint sellerPickupPoint = PickupPoint(
+  id: 'pickup_banswara_seller',
+  name: 'Pickup from the seller',
+  location: 'Banswara, Rajasthan 327001',
+  hours: '10:00–19:00',
 );

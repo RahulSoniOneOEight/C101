@@ -121,6 +121,7 @@ class _CheckoutExperienceApi extends ExperienceApi {
     String cartId, {
     required String email,
     required Address shippingAddress,
+    String? fulfilment,
   }) async {
     return preparedCart;
   }

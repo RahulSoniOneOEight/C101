@@ -268,14 +268,19 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
   }
 
   String? _validate() {
-    if (ref.read(fulfilmentPreferenceProvider).mode == FulfilmentMode.pickup) {
-      return 'Pickup ordering is not connected yet. Switch to delivery to place this order.';
-    }
-    final address = _resolveAddress(ref.read(addressesProvider));
-    if (address == null) return 'Select a delivery address to continue.';
+    final pickup =
+        ref.read(fulfilmentPreferenceProvider).mode == FulfilmentMode.pickup;
     if (_checkoutEmail.isEmpty) {
       return 'Sign in again to place an order.';
     }
+    if (pickup) {
+      if ((ref.read(cartProvider).value?.items.isEmpty ?? true)) {
+        return 'Your cart is empty.';
+      }
+      return null;
+    }
+    final address = _resolveAddress(ref.read(addressesProvider));
+    if (address == null) return 'Select a delivery address to continue.';
     final delivery = ref.read(cartProvider).value?.delivery;
     if (delivery == null || delivery.applied.isEmpty) {
       return 'Delivery could not be resolved for this address. Retry to continue.';
@@ -284,6 +289,26 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
       return 'Delivery is not available for every seller in this cart.';
     }
     return null;
+  }
+
+  /// Collector name and phone for a pickup order. A saved address is preferred
+  /// because it carries the buyer's delivery phone; the profile is the fallback
+  /// when no address has been saved yet.
+  (String, String, String?) _pickupContact(SavedAddress? address) {
+    final api = ref.read(experienceApiProvider);
+    final profile = ref.read(profileProvider);
+    final name = (address?.fullName.trim().isNotEmpty ?? false)
+        ? address!.fullName.trim()
+        : (api.sessionName?.trim().isNotEmpty ?? false)
+            ? api.sessionName!.trim()
+            : profile.name.trim();
+    final parts = name.split(RegExp(r'\s+')).where((part) => part.isNotEmpty);
+    final first = parts.isNotEmpty ? parts.first : 'BazarBee';
+    final last = parts.length > 1 ? parts.skip(1).join(' ') : 'Buyer';
+    final phone = (address?.phone.trim().isNotEmpty ?? false)
+        ? address!.phone.trim()
+        : (profile.phone.trim().isNotEmpty ? profile.phone.trim() : null);
+    return (first, last, phone);
   }
 
   /// Sticky checkout CTA: keeps the total and the action visible without
@@ -324,11 +349,7 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
             ],
             Expanded(
               child: FilledButton(
-                onPressed: _submitting || _orderPlaced
-                    ? null
-                    : isPickup
-                        ? _switchToDelivery
-                        : _placeOrder,
+                onPressed: _submitting || _orderPlaced ? null : _placeOrder,
                 style: FilledButton.styleFrom(
                   minimumSize: const Size.fromHeight(48),
                 ),
@@ -341,7 +362,7 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
                     : Text(_orderPlaced
                         ? 'Order placed'
                         : isPickup
-                            ? 'Switch to delivery to place order'
+                            ? 'Place pickup order'
                             : 'Place order'),
               ),
             ),
@@ -358,8 +379,9 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
       setState(() => _inlineError = error);
       return;
     }
-    final address = _resolveAddress(ref.read(addressesProvider))!;
-    final checkoutAddress = address.toCheckoutAddress();
+    final pickup =
+        ref.read(fulfilmentPreferenceProvider).mode == FulfilmentMode.pickup;
+    final address = _resolveAddress(ref.read(addressesProvider));
     final email = _checkoutEmail;
     final cart = ref.read(cartProvider).value;
     setState(() {
@@ -371,6 +393,60 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
         throw StateError('Your cart is empty.');
       }
       final client = ref.read(experienceApiProvider);
+
+      if (pickup) {
+        if (cart.items.any((line) => (line.offerId ?? '').isEmpty)) {
+          throw StateError(
+              'Pickup needs the catalogue offer for every cart line.');
+        }
+        final contact = _pickupContact(address);
+        final cod = await client.placeCodOrder(
+          lines: cart.items
+              .map((line) => <String, dynamic>{
+                    'offerId': line.offerId,
+                    'quantity': line.quantity,
+                    'channel': 'b2c',
+                  })
+              .toList(),
+          email: email,
+          firstName: contact.$1,
+          lastName: contact.$2,
+          address1: 'Pickup from seller — address shared after order',
+          city: 'Banswara',
+          postalCode: '327001',
+          mobile: contact.$3,
+          fulfilment: 'pickup',
+          channel: 'b2c',
+        );
+        if (cod['type'] != 'order_group' ||
+            cod['payment']?['payment_mode'] != 'cod') {
+          throw StateError(
+              'The server did not return a canonical pay-at-pickup order.');
+        }
+        _orderPlaced = true;
+        if (!mounted) return;
+        await ref.read(cartProvider.notifier).clearAfterOrder();
+        if (!mounted) return;
+        final number = (cod['order_number'] as String?)?.trim();
+        final total = (cod['total_minor'] as num?)?.toInt();
+        context.go(
+          Uri(
+            path: '/order-confirmed',
+            queryParameters: <String, String>{
+              if (number != null && number.isNotEmpty) 'number': number,
+              if (total != null) 'total': '$total',
+              'currency': 'INR',
+              'payment': 'pickup',
+            },
+          ).toString(),
+        );
+        return;
+      }
+
+      if (address == null) {
+        throw StateError('Select a delivery address to continue.');
+      }
+      final checkoutAddress = address.toCheckoutAddress();
       final updated = await client.updateCartCustomerDetails(
         cart.id,
         email: email,
@@ -479,6 +555,21 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
   }
 
   Future<void> _selectPickup() async {
+    final cart = ref.read(cartProvider).value;
+    if (cart != null) {
+      setState(() => _inlineError = null);
+      try {
+        final updated =
+            await ref.read(experienceApiProvider).applyPickup(cart.id);
+        await ref.read(cartProvider.notifier).replaceFromServer(updated);
+      } catch (error) {
+        if (!mounted) return;
+        setState(() {
+          _inlineError = checkoutFailureMessage(error);
+        });
+        return;
+      }
+    }
     await ref.read(fulfilmentPreferenceProvider.notifier).selectPickup();
     if (mounted) {
       setState(() {
@@ -500,17 +591,28 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
     final discount = effectiveCart?.discountTotal;
     final cartShipping = effectiveCart?.shippingTotal;
     final delivery = effectiveCart?.delivery;
-    final shipping = (cartShipping?.amount ?? 0) > 0
-        ? cartShipping!.formatted
-        : (delivery?.applied.isNotEmpty ?? false)
-            ? 'Free'
-            : 'Set a delivery address';
+    final cartTotal = effectiveCart?.total;
+    final shippingMinor = cartShipping?.amount ?? 0;
+    final pickupTotal = cartTotal == null
+        ? null
+        : Money(
+            amount:
+                (cartTotal.amount - shippingMinor).clamp(0, cartTotal.amount).toInt(),
+            currencyCode: cartTotal.currencyCode);
+    final summaryTotal = isPickup ? pickupTotal : cartTotal;
+    final shipping = isPickup
+        ? 'Free'
+        : (cartShipping?.amount ?? 0) > 0
+            ? cartShipping!.formatted
+            : (delivery?.applied.isNotEmpty ?? false)
+                ? 'Free'
+                : 'Set a delivery address';
 
     return Scaffold(
       appBar: AppBar(title: const Text('Checkout')),
       bottomNavigationBar: _stickyCheckoutBar(
         context,
-        totalLabel: effectiveCart?.total?.formatted,
+        totalLabel: summaryTotal?.formatted,
         isPickup: isPickup,
       ),
       body: ListView(
@@ -518,9 +620,11 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
         children: <Widget>[
           _fulfilmentSelector(fulfilment),
           const SizedBox(height: AgencySpacing.md),
-          if (isPickup)
-            _pickupGate()
-          else ...<Widget>[
+          if (isPickup) ...<Widget>[
+            _pickupGate(),
+            const SizedBox(height: AgencySpacing.md),
+            _contactCard(address),
+          ] else ...<Widget>[
             _addressCard(address),
             const SizedBox(height: AgencySpacing.md),
             _contactCard(address),
@@ -615,38 +719,56 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
           const SizedBox(height: AgencySpacing.lg),
           Text('Payment method', style: AgencyText.title),
           const SizedBox(height: AgencySpacing.sm),
-          Card(
-            child: RadioGroup<bool>(
-              groupValue: _codSelected,
-              onChanged: (value) =>
-                  setState(() => _codSelected = value ?? false),
-              child: Column(
-                children: <Widget>[
-                  if (AppConfig.environment != 'production') ...<Widget>[
+          if (isPickup)
+            const Card(
+              child: ListTile(
+                leading: Icon(Icons.payments_outlined),
+                title: Text('Cash or UPI at pickup'),
+                subtitle: Text(
+                  'Pay the seller when you collect. No online payment is taken.',
+                ),
+                trailing: Text('Selected'),
+              ),
+            )
+          else
+            Card(
+              child: RadioGroup<bool>(
+                groupValue: _codSelected,
+                onChanged: (value) =>
+                    setState(() => _codSelected = value ?? false),
+                child: Column(
+                  children: <Widget>[
+                    if (AppConfig.environment != 'production') ...<Widget>[
+                      const RadioListTile<bool>(
+                        value: false,
+                        title: Text('Prepaid (staging simulated)'),
+                        subtitle: Text(
+                          'Bounded staging pilot only · no real charge or payment gateway',
+                        ),
+                      ),
+                      const Divider(height: 1),
+                    ],
                     const RadioListTile<bool>(
-                      value: false,
-                      title: Text('Prepaid (staging simulated)'),
+                      value: true,
+                      title: Text('Cash on delivery'),
                       subtitle: Text(
-                        'Bounded staging pilot only · no real charge or payment gateway',
+                        'Pay the seller in cash when the order arrives. No online payment is taken.',
                       ),
                     ),
-                    const Divider(height: 1),
                   ],
-                  const RadioListTile<bool>(
-                    value: true,
-                    title: Text('Cash on delivery'),
-                    subtitle: Text(
-                      'Pay the seller in cash when the order arrives. No online payment is taken.',
-                    ),
-                  ),
-                ],
+                ),
               ),
             ),
-          ),
           const SizedBox(height: AgencySpacing.md),
           if (effectiveCart != null) PromotionPanel(cart: effectiveCart),
           const SizedBox(height: AgencySpacing.md),
-          _summary(effectiveCart, discount, shipping),
+          _summary(
+            effectiveCart,
+            discount,
+            shipping,
+            shippingLabel: isPickup ? 'Pickup' : 'Shipping',
+            totalOverride: pickupTotal,
+          ),
           if (_inlineError != null) ...<Widget>[
             const SizedBox(height: AgencySpacing.md),
             Container(
@@ -666,9 +788,11 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
           ],
           const SizedBox(height: AgencySpacing.md),
           Text(
-            _codSelected
-                ? 'Cash on delivery · pay the seller when the order arrives'
-                : 'Simulated prepaid payment · staging only',
+            isPickup
+                ? 'Cash or UPI at pickup · pay the seller when you collect'
+                : _codSelected
+                    ? 'Cash on delivery · pay the seller when the order arrives'
+                    : 'Simulated prepaid payment · staging only',
             textAlign: TextAlign.center,
             style: TextStyle(
                 fontSize: 11,
@@ -724,26 +848,35 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
       width: double.infinity,
       padding: const EdgeInsets.all(AgencySpacing.md),
       decoration: BoxDecoration(
-        color: colors.surfaceInteractive,
+        color: colors.surfaceRaised,
         borderRadius: BorderRadius.circular(AgencyRadius.lg),
-        border: Border.all(color: colors.feedbackWarning),
+        border: Border.all(color: colors.borderDefault),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
-          Text(stagingPickupPoint.name,
-              style: TextStyle(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w700,
-                  color: colors.contentPrimary)),
+          Row(
+            children: <Widget>[
+              Icon(Icons.storefront_outlined,
+                  size: 18, color: colors.actionPrimary),
+              const SizedBox(width: AgencySpacing.xs),
+              Expanded(
+                child: Text(sellerPickupPoint.name,
+                    style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w700,
+                        color: colors.contentPrimary)),
+              ),
+            ],
+          ),
           const SizedBox(height: 2),
-          Text('${stagingPickupPoint.location} · ${stagingPickupPoint.hours}',
+          Text('${sellerPickupPoint.location} · ${sellerPickupPoint.hours}',
               style: TextStyle(fontSize: 12, color: colors.contentSecondary)),
           const SizedBox(height: AgencySpacing.sm),
           Text(
-            'Pickup is saved as a preference. No pickup shipping option is available yet. No order will be submitted as delivery on your behalf.',
+            'The exact pickup address is shared after order confirmation. Pay the seller by cash or UPI when you collect the order. No online payment is taken.',
             style: TextStyle(
-                fontSize: 11, height: 1.4, color: colors.contentSecondary),
+                fontSize: 12, height: 1.4, color: colors.contentSecondary),
           ),
         ],
       ),
@@ -886,7 +1019,13 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
     );
   }
 
-  Widget _summary(Cart? cart, Money? discount, String shipping) {
+  Widget _summary(
+    Cart? cart,
+    Money? discount,
+    String shipping, {
+    String shippingLabel = 'Shipping',
+    Money? totalOverride,
+  }) {
     final colors =
         Theme.of(context).extension<AgencyColors>() ?? AgencyColors.light;
     return Container(
@@ -902,9 +1041,10 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
           if ((discount?.amount ?? 0) > 0)
             _summaryRow('Discount', '-${discount!.formatted}',
                 color: colors.feedbackSuccess),
-          _summaryRow('Shipping', shipping),
+          _summaryRow(shippingLabel, shipping),
           const Divider(),
-          _summaryRow('Total', cart?.total?.formatted ?? '—', bold: true),
+          _summaryRow('Total', (totalOverride ?? cart?.total)?.formatted ?? '—',
+              bold: true),
         ],
       ),
     );

@@ -21,6 +21,7 @@ export type GuestQuoteParse =
         lines: Array<{ offerId: string; quantity: number }>;
         postalCode: string;
         promoCode?: string;
+        fulfilment: "delivery" | "pickup";
       };
     }
   | { ok: false; error: string };
@@ -69,10 +70,13 @@ export function parseGuestQuoteBody(body: unknown): GuestQuoteParse {
   }
   const parsedLines = parseLines(candidate.lines);
   if (!parsedLines.ok) return parsedLines;
+  const fulfilment = candidate.fulfilment === "pickup" ? "pickup" : "delivery";
   const postalCode =
-    typeof candidate.postalCode === "string"
-      ? candidate.postalCode.replace(/\D/g, "").slice(0, 6)
-      : "";
+    fulfilment === "pickup"
+      ? "327001"
+      : typeof candidate.postalCode === "string"
+        ? candidate.postalCode.replace(/\D/g, "").slice(0, 6)
+        : "";
   if (!/^\d{6}$/.test(postalCode)) {
     return { ok: false, error: "A six-digit postal code is required." };
   }
@@ -80,7 +84,10 @@ export function parseGuestQuoteBody(body: unknown): GuestQuoteParse {
     typeof candidate.promoCode === "string"
       ? candidate.promoCode.trim().slice(0, 40) || undefined
       : undefined;
-  return { ok: true, value: { lines: parsedLines.lines, postalCode, promoCode } };
+  return {
+    ok: true,
+    value: { lines: parsedLines.lines, postalCode, promoCode, fulfilment },
+  };
 }
 
 export function parseGuestCheckoutBody(body: unknown): GuestCheckoutParse {
@@ -88,6 +95,12 @@ export function parseGuestCheckoutBody(body: unknown): GuestCheckoutParse {
     return { ok: false, error: "Expected a JSON checkout body." };
   }
   const candidate = body as Record<string, unknown>;
+  if (candidate.fulfilment === "pickup") {
+    return {
+      ok: false,
+      error: "Pickup orders are confirmed with payment at pickup, not prepaid checkout.",
+    };
+  }
   const parsedLines = parseLines(candidate.lines);
   if (!parsedLines.ok) return parsedLines;
   const lines = parsedLines.lines;

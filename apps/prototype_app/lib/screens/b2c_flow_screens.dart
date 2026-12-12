@@ -1517,6 +1517,25 @@ class OrderDetailScreen extends ConsumerWidget {
           const SizedBox(height: AgencySpacing.md),
           _section(context, 'Items'),
           for (final line in order.lines) _line(context, line),
+          if (order.isPickup && order.pickup != null) ...<Widget>[
+            const SizedBox(height: AgencySpacing.md),
+            _section(context, 'Pickup'),
+            Text(
+              '${order.pickup!.sellerName ?? 'Seller'} · ${order.pickup!.location}',
+              style: TextStyle(
+                  fontSize: 12, height: 1.4, color: colors.contentSecondary),
+            ),
+            Text(
+              '${order.pickup!.hours} · Pay cash or UPI at pickup',
+              style: TextStyle(
+                  fontSize: 12, height: 1.4, color: colors.contentSecondary),
+            ),
+            Text(
+              order.pickup!.addressNote,
+              style: TextStyle(
+                  fontSize: 12, height: 1.4, color: colors.contentSecondary),
+            ),
+          ],
           if (order.shipments.isNotEmpty) ...<Widget>[
             const SizedBox(height: AgencySpacing.md),
             _section(context, 'Delivery'),
@@ -1529,8 +1548,11 @@ class OrderDetailScreen extends ConsumerWidget {
             for (final record in order.returns) _returnCard(context, record),
           ],
           const SizedBox(height: AgencySpacing.md),
-          _section(context, 'Delivery address'),
-          Text(order.addressLabel,
+          _section(context, order.fulfilmentLabel),
+          Text(
+              order.isPickup && order.pickup != null
+                  ? order.pickup!.location
+                  : order.addressLabel,
               style: TextStyle(
                   fontSize: 12, height: 1.4, color: colors.contentSecondary)),
           const SizedBox(height: AgencySpacing.md),
@@ -1542,7 +1564,7 @@ class OrderDetailScreen extends ConsumerWidget {
           if (order.shipping != null)
             _row(
               context,
-              'Shipping',
+              order.isPickup ? 'Pickup' : 'Shipping',
               order.shipping!.amount == 0 ? 'Free' : order.shipping!.formatted,
             ),
           if ((order.discount?.amount ?? 0) > 0)
@@ -2000,9 +2022,11 @@ class OrderConfirmedScreen extends StatelessWidget {
               ],
               const SizedBox(height: AgencySpacing.xs),
               Text(
-                  paymentMethod == 'cod'
-                      ? 'Cash on delivery · pay the seller when the order arrives'
-                      : 'Simulated payment authorized · no real charge',
+                  paymentMethod == 'pickup'
+                      ? 'Pickup confirmed · Banswara, Rajasthan · 10:00–19:00. Pay cash or UPI at the seller. The exact address is shared after confirmation.'
+                      : paymentMethod == 'cod'
+                          ? 'Cash on delivery · pay the seller when the order arrives'
+                          : 'Simulated payment authorized · no real charge',
                   textAlign: TextAlign.center,
                   style:
                       TextStyle(fontSize: 12, color: colors.contentSecondary)),

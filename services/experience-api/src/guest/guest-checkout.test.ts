@@ -57,6 +57,10 @@ describe("parseGuestCheckoutBody", () => {
     ).toBe(false);
     expect(parseGuestCheckoutBody({ ...valid, mobile: "12345" }).ok).toBe(false);
   });
+
+  test("does not accept pickup through the prepaid guest checkout", () => {
+    expect(parseGuestCheckoutBody({ ...valid, fulfilment: "pickup" }).ok).toBe(false);
+  });
 });
 
 describe("parseGuestQuoteBody", () => {
@@ -67,6 +71,20 @@ describe("parseGuestQuoteBody", () => {
       channel: "b2c",
     });
     expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    expect(parsed.value.fulfilment).toBe("delivery");
+  });
+
+  test("accepts a pickup quote without a postal code and pins Banswara", () => {
+    const parsed = parseGuestQuoteBody({
+      lines: [{ offerId: "offer_1", quantity: 1 }],
+      fulfilment: "pickup",
+      channel: "b2c",
+    });
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    expect(parsed.value.fulfilment).toBe("pickup");
+    expect(parsed.value.postalCode).toBe("327001");
   });
 
   test("rejects trade quotes and invalid pincodes", () => {

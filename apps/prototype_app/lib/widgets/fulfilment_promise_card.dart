@@ -196,13 +196,13 @@ class FulfilmentPromiseCard extends ConsumerWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: <Widget>[
-                Text(stagingPickupPoint.name,
+                Text(sellerPickupPoint.name,
                     style: TextStyle(
                         fontSize: 12,
                         fontWeight: FontWeight.w600,
                         color: colors.contentPrimary)),
                 Text(
-                    '${stagingPickupPoint.location} · ${stagingPickupPoint.hours}',
+                    '${sellerPickupPoint.location} · ${sellerPickupPoint.hours}',
                     style: TextStyle(
                         fontSize: 11, color: colors.contentSecondary)),
                 const SizedBox(height: 2),

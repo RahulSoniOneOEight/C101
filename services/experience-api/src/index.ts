@@ -2153,6 +2153,37 @@ function findValidSimulatedSession(
 /** Cart metadata key holding the per-seller delivery lines applied by this API. */
 const CART_DELIVERY_LINES_KEY = "delivery_lines";
 const CART_DELIVERY_PINCODE_KEY = "delivery_pincode";
+const CART_FULFILMENT_MODE_KEY = "fulfilment_mode";
+const CART_PICKUP_KEY = "pickup";
+
+/**
+ * Seller-location pickup for v1. The seller's street address is deliberately not exposed at
+ * checkout; the confirmed order carries the collection window and the postcode is shared with
+ * the buyer in the confirmation message.
+ */
+export const PICKUP_LOCATION = {
+  city: "Banswara",
+  province: "Rajasthan",
+  postal_code: "327001",
+  hours: "10:00-19:00",
+  country_code: "in",
+} as const;
+
+export const PICKUP_ADDRESS_NOTE =
+  "The seller will share the exact pickup address after order confirmation.";
+
+export type FulfilmentMode = "delivery" | "pickup";
+
+export type CartPickup = {
+  city: string;
+  state: string;
+  postal_code: string;
+  hours: string;
+  address_note: string;
+  seller_id: string | null;
+  seller_name: string | null;
+  address_shared_after_order: true;
+};
 
 export type DeliveryLine = {
   seller_id: string | null;
@@ -2198,6 +2229,40 @@ function deliveryFromMetadata(cart: StoreCart): CartDelivery {
   };
 }
 
+function cartSellerIds(cart: StoreCart): string[] {
+  return [
+    ...new Set(
+      (cart.items ?? [])
+        .map((item) => item.seller_id)
+        .filter((sellerId): sellerId is string => typeof sellerId === "string" && sellerId.length > 0),
+    ),
+  ];
+}
+
+function fulfilmentModeOf(cart: StoreCart): FulfilmentMode {
+  return cart.metadata?.[CART_FULFILMENT_MODE_KEY] === "pickup" ? "pickup" : "delivery";
+}
+
+function pickupFromMetadata(cart: StoreCart): CartPickup | null {
+  const raw = cart.metadata?.[CART_PICKUP_KEY];
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const value = raw as Record<string, unknown>;
+  return {
+    city: typeof value.city === "string" ? value.city : PICKUP_LOCATION.city,
+    state: typeof value.state === "string" ? value.state : PICKUP_LOCATION.province,
+    postal_code:
+      typeof value.postal_code === "string"
+        ? value.postal_code
+        : PICKUP_LOCATION.postal_code,
+    hours: typeof value.hours === "string" ? value.hours : PICKUP_LOCATION.hours,
+    address_note:
+      typeof value.address_note === "string" ? value.address_note : PICKUP_ADDRESS_NOTE,
+    seller_id: typeof value.seller_id === "string" ? value.seller_id : null,
+    seller_name: typeof value.seller_name === "string" ? value.seller_name : null,
+    address_shared_after_order: true,
+  };
+}
+
 /**
  * Stable cart view for the storefront.
  *
@@ -2234,6 +2299,10 @@ function composeCartView(cart: StoreCart) {
     ...cart,
     items,
     delivery: deliveryFromMetadata(cart),
+    fulfilment_mode: fulfilmentModeOf(cart),
+    pickup: pickupFromMetadata(cart),
+    pickup_eligible: cartSellerIds(cart).length === 1,
+    seller_count: cartSellerIds(cart).length,
     total: medusaToMinorOr(cart.total),
     shipping_total: medusaToMinorOr(cart.shipping_total),
     // Stable storefront semantics: "subtotal" is products only. Preserve the
@@ -2545,6 +2614,9 @@ async function completeCanonicalCart(input: {
     const cart = await medusa.getCart(cartId);
     const isCod = input.payment?.method === "cod";
     const paymentMode = input.payment ? (isCod ? "cod" : "provider") : "simulated";
+    const fulfilmentMode = fulfilmentModeOf(cart);
+    const pickup = pickupFromMetadata(cart);
+    const payAtPickup = fulfilmentMode === "pickup";
     if (!cart.completed_at) {
       await medusa.updateCartMetadata(cartId, {
         ...(cart.metadata ?? {}),
@@ -2619,6 +2691,8 @@ async function completeCanonicalCart(input: {
         payment_session_id: paymentSession.id,
         provider_id: paymentSession.provider_id,
         payment_mode: paymentMode,
+        fulfilment_mode: fulfilmentMode,
+        ...(payAtPickup ? { payment_method: "pay_at_pickup" } : {}),
         test_data: paymentIsTest,
         ...(isCod
           ? {
@@ -2654,6 +2728,14 @@ async function completeCanonicalCart(input: {
           ? {
               guest_checkout: true,
               guest_contact: { email: guest.email, mobile: guest.mobile },
+            }
+          : {}),
+        fulfilment_mode: fulfilmentMode,
+        ...(payAtPickup
+          ? {
+              payment_method: "pay_at_pickup",
+              pickup,
+              pickup_status: "awaiting_pickup",
             }
           : {}),
         destination_postcode:
@@ -2851,7 +2933,9 @@ async function prepareGuestCart(input: {
   city: string;
   postalCode: string;
   promoCode?: string;
+  fulfilment?: FulfilmentMode;
 }, onCartCreated?: (cartId: string) => Promise<void>): Promise<StoreCart> {
+  const pickup = input.fulfilment === "pickup";
   const cart = await medusa.createCart(config.medusaRegionId, "inr");
   if (onCartCreated) await onCartCreated(cart.id);
   await medusa.updateCartMetadata(cart.id, {
@@ -2860,6 +2944,7 @@ async function prepareGuestCart(input: {
     guest_checkout: true,
     guest_email: input.email,
     ...(input.mobile ? { guest_mobile: input.mobile } : {}),
+    ...(pickup ? { [CART_FULFILMENT_MODE_KEY]: "pickup" } : {}),
   });
   for (const line of input.lines) {
     await medusa.addLineItem(cart.id, line.offerId, line.quantity);
@@ -2867,15 +2952,26 @@ async function prepareGuestCart(input: {
   const withOffer = await applyAutomaticOffer(cart.id, await medusa.getCart(cart.id));
   await medusa.updateCartCustomerDetails(cart.id, {
     email: input.email,
-    shipping_address: {
-      first_name: input.firstName,
-      last_name: input.lastName,
-      address_1: input.address1,
-      city: input.city,
-      postal_code: input.postalCode,
-      country_code: "in",
-      ...(input.mobile ? { phone: input.mobile } : {}),
-    },
+    shipping_address: pickup
+      ? {
+          first_name: input.firstName,
+          last_name: input.lastName,
+          address_1: "Pickup from seller — address shared after order",
+          city: PICKUP_LOCATION.city,
+          province: PICKUP_LOCATION.province,
+          postal_code: PICKUP_LOCATION.postal_code,
+          country_code: PICKUP_LOCATION.country_code,
+          ...(input.mobile ? { phone: input.mobile } : {}),
+        }
+      : {
+          first_name: input.firstName,
+          last_name: input.lastName,
+          address_1: input.address1,
+          city: input.city,
+          postal_code: input.postalCode,
+          country_code: "in",
+          ...(input.mobile ? { phone: input.mobile } : {}),
+        },
   });
   if (input.promoCode) {
     for (const code of appliedPromotionCodes(withOffer)) {
@@ -2892,7 +2988,7 @@ async function prepareGuestCart(input: {
       });
     }
   }
-  return applyDeliveryForCart(cart.id);
+  return pickup ? applyPickupForCart(cart.id) : applyDeliveryForCart(cart.id);
 }
 
 async function applyDeliveryForCart(cartId: string): Promise<StoreCart> {
@@ -2977,6 +3073,65 @@ async function applyDeliveryForCart(cartId: string): Promise<StoreCart> {
   return medusa.updateCartMetadata(cartId, {
     [CART_DELIVERY_LINES_KEY]: lines,
     [CART_DELIVERY_PINCODE_KEY]: refreshed.shipping_address?.postal_code ?? null,
+    [CART_FULFILMENT_MODE_KEY]: "delivery",
+    [CART_PICKUP_KEY]: null,
+    pickup_status: null,
+  });
+}
+
+/**
+ * Apply the zero-fee seller-location pickup option.
+ *
+ * v1 accepts pickup only when every line belongs to one seller. The buyer sees the pickup city,
+ * state and collection window; the exact street address travels with the confirmed order. The
+ * applied pickup method is authoritative, so delivery fees cannot leak into a pickup cart.
+ */
+async function applyPickupForCart(cartId: string): Promise<StoreCart> {
+  const current = await medusa.getCart(cartId);
+  const sellerIds = cartSellerIds(current);
+  if (sellerIds.length !== 1) {
+    throw Object.assign(
+      new Error("Pickup is available only when every item in the cart is from one seller."),
+      { code: "pickup-single-seller" },
+    );
+  }
+  const sellerId = sellerIds[0];
+  const options = await medusa.listShippingOptions(cartId);
+  const option = options.find(
+    (candidate) =>
+      candidate.seller_id === sellerId &&
+      (candidate.type?.code?.trim().toLowerCase() === "pickup" ||
+        candidate.name.trim().toLowerCase() === "pickup"),
+  );
+  if (!option) {
+    throw Object.assign(new Error("Pickup is not available for this seller."), {
+      code: "pickup-unavailable",
+    });
+  }
+  const alreadyApplied = (current.shipping_methods ?? []).some(
+    (method) => method.shipping_option_id === option.id,
+  );
+  const cart = alreadyApplied ? current : await medusa.addShippingMethod(cartId, option.id);
+  const sellerNames = await medusa.listSellerNames();
+  const pickup: CartPickup = {
+    city: PICKUP_LOCATION.city,
+    state: PICKUP_LOCATION.province,
+    postal_code: PICKUP_LOCATION.postal_code,
+    hours: PICKUP_LOCATION.hours,
+    address_note: PICKUP_ADDRESS_NOTE,
+    seller_id: sellerId,
+    seller_name: sellerNames[sellerId] ?? null,
+    address_shared_after_order: true,
+  };
+  return medusa.updateCartMetadata(cartId, {
+    ...(cart.metadata ?? {}),
+    [CART_FULFILMENT_MODE_KEY]: "pickup",
+    [CART_PICKUP_KEY]: pickup,
+    // A pickup cart has no delivery fee lines; keeping these empty makes every
+    // existing "delivery total" reader render zero without special cases.
+    [CART_DELIVERY_LINES_KEY]: [],
+    [CART_DELIVERY_PINCODE_KEY]: pickup.postal_code,
+    pickup_status: "awaiting_pickup",
   });
 }
 
@@ -3160,7 +3315,10 @@ async function prepareRazorpayCart(input: RazorpayCartInput): Promise<{
   };
 }
 
-type CodCartInput = RazorpayCartInput & { buyerScope?: string };
+type CodCartInput = RazorpayCartInput & {
+  buyerScope?: string;
+  fulfilment?: FulfilmentMode;
+};
 
 /** Order-value caps in paise. Server-side only; the browser cannot raise them. */
 const COD_B2C_CAP_MINOR = Number(process.env.COD_B2C_MAX_MINOR ?? "2000000");
@@ -3184,6 +3342,7 @@ async function assertCodEligible(input: {
   buyerScope: string;
   totalMinor: number;
   items: NonNullable<StoreCart["items"]>;
+  fulfilment?: FulfilmentMode;
 }): Promise<void> {
   const productIds = [
     ...new Set(
@@ -3223,7 +3382,11 @@ async function assertCodEligible(input: {
         { code: "cod-not-eligible" },
       );
     }
-    if (policy.pincodes.length > 0 && !policy.pincodes.includes(input.postalCode)) {
+    if (
+      input.fulfilment !== "pickup" &&
+      policy.pincodes.length > 0 &&
+      !policy.pincodes.includes(input.postalCode)
+    ) {
       throw Object.assign(
         new Error("Cash on delivery is not available for this delivery postcode."),
         { code: "cod-not-eligible" },
@@ -3297,6 +3460,8 @@ async function prepareCodCart(input: CodCartInput): Promise<{
   currency: string;
   capMinor: number;
 }> {
+  const pickup = input.fulfilment === "pickup";
+  const paymentMethod = pickup ? "pay_at_pickup" : "cod";
   const cart = await medusa.createCart(
     // A Medusa country belongs to one region. The B2B region is a read-side pricing context with
     // no countries, so a canonical cart (B2C or B2B) must use the India delivery region.
@@ -3307,8 +3472,11 @@ async function prepareCodCart(input: CodCartInput): Promise<{
   await medusa.updateCartMetadata(cart.id, {
     ...(cart.metadata ?? {}),
     channel: input.channel,
-    payment_method: "cod",
+    payment_method: paymentMethod,
     cod_status: "pending",
+    ...(pickup
+      ? { [CART_FULFILMENT_MODE_KEY]: "pickup", pickup_status: "awaiting_pickup" }
+      : { [CART_FULFILMENT_MODE_KEY]: "delivery" }),
     ...(input.channel === "b2b" && input.businessAccountId
       ? { business_account_id: input.businessAccountId }
       : {}),
@@ -3320,15 +3488,26 @@ async function prepareCodCart(input: CodCartInput): Promise<{
   const withOffer = await applyAutomaticOffer(cart.id, await medusa.getCart(cart.id));
   await medusa.updateCartCustomerDetails(cart.id, {
     email: input.email,
-    shipping_address: {
-      first_name: input.firstName,
-      last_name: input.lastName,
-      address_1: input.address1,
-      city: input.city,
-      postal_code: input.postalCode,
-      country_code: "in",
-      ...(input.mobile ? { phone: input.mobile } : {}),
-    },
+    shipping_address: pickup
+      ? {
+          first_name: input.firstName,
+          last_name: input.lastName,
+          address_1: "Pickup from seller — address shared after order",
+          city: PICKUP_LOCATION.city,
+          province: PICKUP_LOCATION.province,
+          postal_code: PICKUP_LOCATION.postal_code,
+          country_code: PICKUP_LOCATION.country_code,
+          ...(input.mobile ? { phone: input.mobile } : {}),
+        }
+      : {
+          first_name: input.firstName,
+          last_name: input.lastName,
+          address_1: input.address1,
+          city: input.city,
+          postal_code: input.postalCode,
+          country_code: "in",
+          ...(input.mobile ? { phone: input.mobile } : {}),
+        },
   });
   if (input.promoCode) {
     for (const code of appliedPromotionCodes(withOffer)) {
@@ -3345,7 +3524,9 @@ async function prepareCodCart(input: CodCartInput): Promise<{
       });
     }
   }
-  const delivered = await applyDeliveryForCart(cart.id);
+  const delivered = pickup
+    ? await applyPickupForCart(cart.id)
+    : await applyDeliveryForCart(cart.id);
   const totalMinor = medusaToMinor(delivered.total) ?? 0;
   if (totalMinor <= 0) {
     throw Object.assign(new Error("The order total could not be calculated."), {
@@ -3368,6 +3549,7 @@ async function prepareCodCart(input: CodCartInput): Promise<{
     buyerScope: input.buyerScope ?? input.email,
     totalMinor,
     items: delivered.items ?? [],
+    fulfilment: input.fulfilment,
   });
   const collection = await medusa.createPaymentCollection(cart.id);
   const withSession = await medusa.createPaymentSession(collection.id, COD_PAYMENT_PROVIDER_ID);
@@ -3377,8 +3559,9 @@ async function prepareCodCart(input: CodCartInput): Promise<{
   if (!session) throw new Error("COD payment session was not created.");
   await medusa.updateCartMetadata(cart.id, {
     ...(delivered.metadata ?? {}),
-    payment_method: "cod",
+    payment_method: paymentMethod,
     cod_status: "pending",
+    ...(pickup ? { pickup_status: "awaiting_pickup" } : {}),
     cod_amount_minor: totalMinor,
     cod_payment_session_id: session.id,
   });
@@ -3405,6 +3588,7 @@ type ParsedCheckoutFields = {
   address1: string;
   city: string;
   postalCode: string;
+  fulfilment: FulfilmentMode;
 };
 
 function parseCheckoutFields(
@@ -3413,6 +3597,15 @@ function parseCheckoutFields(
   | { ok: true; fields: ParsedCheckoutFields }
   | { ok: false; status: number; code: string; message: string } {
   const channel = body.channel === "b2b" ? "b2b" : "b2c";
+  const fulfilment: FulfilmentMode = body.fulfilment === "pickup" ? "pickup" : "delivery";
+  if (fulfilment === "pickup" && channel !== "b2c") {
+    return {
+      ok: false,
+      status: 400,
+      code: "pickup-shop-only",
+      message: "Pickup is available for Shop orders only.",
+    };
+  }
   const rawLines = Array.isArray(body.lines) ? body.lines : [];
   const lines = rawLines
     .map((line) => {
@@ -3464,6 +3657,30 @@ function parseCheckoutFields(
     typeof body.postalCode === "string"
       ? body.postalCode.replace(/\D/g, "").slice(0, 6)
       : "";
+  if (fulfilment === "pickup") {
+    if (!email || !firstName || !lastName) {
+      return {
+        ok: false,
+        status: 400,
+        code: "invalid-customer-details",
+        message: "Email and name are required for a pickup order.",
+      };
+    }
+    return {
+      ok: true,
+      fields: {
+        channel,
+        lines,
+        email,
+        firstName,
+        lastName,
+        address1: address1 || "Pickup from seller — address shared after order",
+        city: PICKUP_LOCATION.city,
+        postalCode: PICKUP_LOCATION.postal_code,
+        fulfilment,
+      },
+    };
+  }
   if (!email || !firstName || !lastName || !address1 || !city || !/^\d{6}$/.test(postalCode)) {
     return {
       ok: false,
@@ -3474,7 +3691,7 @@ function parseCheckoutFields(
   }
   return {
     ok: true,
-    fields: { channel, lines, email, firstName, lastName, address1, city, postalCode },
+    fields: { channel, lines, email, firstName, lastName, address1, city, postalCode, fulfilment },
   };
 }
 
@@ -9703,8 +9920,17 @@ ${input.body}
     }
     const parsed = parseCheckoutFields(body);
     if (!parsed.ok) return problem(parsed.status, parsed.code, parsed.message);
-    const { channel: requestedChannel, lines, email, firstName, lastName, address1, city, postalCode } =
-      parsed.fields;
+    const {
+      channel: requestedChannel,
+      lines,
+      email,
+      firstName,
+      lastName,
+      address1,
+      city,
+      postalCode,
+      fulfilment,
+    } = parsed.fields;
     const token = bearerToken(req);
     let authenticated: Exclude<AuthenticationResult, { response: Response }> | null = null;
     if (token) {
@@ -9761,6 +9987,7 @@ ${input.body}
           postalCode,
           promoCode: promoCode ?? null,
           channel: requestedChannel,
+          fulfilment,
         }),
       )
       .digest("hex");
@@ -9798,6 +10025,7 @@ ${input.body}
         customerEmail: authenticated?.user.email,
         businessAccountId: authenticated?.authorization.businessAccountId,
         buyerScope,
+        fulfilment,
       });
       if (authenticated) {
         await correlation.link(prepared.cart.id, { ownerUserId: authenticated.user.id });
@@ -9848,6 +10076,12 @@ ${input.body}
       }
       if ((error as { code?: string }).code === "cod-not-eligible") {
         return problem(400, "cod-not-eligible", (error as Error).message);
+      }
+      if (
+        (error as { code?: string }).code === "pickup-single-seller" ||
+        (error as { code?: string }).code === "pickup-unavailable"
+      ) {
+        return problem(400, "pickup-not-eligible", (error as Error).message);
       }
       console.error("[cod-checkout]", error);
       return problem(502, "cod-checkout-failed", (error as Error).message);
@@ -10111,6 +10345,7 @@ ${input.body}
         city: "Jaipur",
         postalCode: parsed.value.postalCode,
         promoCode: parsed.value.promoCode,
+        fulfilment: parsed.value.fulfilment,
       });
       return json({
         ...composeCartView(cart),
@@ -10122,6 +10357,12 @@ ${input.body}
     } catch (error) {
       if ((error as { code?: string }).code === "promotion-rejected") {
         return problem(400, "promotion-rejected", "That promo code is not eligible for this cart.");
+      }
+      if (
+        (error as { code?: string }).code === "pickup-single-seller" ||
+        (error as { code?: string }).code === "pickup-unavailable"
+      ) {
+        return problem(400, "pickup-not-eligible", (error as Error).message);
       }
       return problem(502, "upstream-error", (error as Error).message);
     }
@@ -10303,13 +10544,22 @@ ${input.body}
     const cartId = cartCustomerDetails[1];
     const authenticated = await authorizeCheckoutOwner(req, cartId);
     if ("response" in authenticated) return authenticated.response;
-    let body: { email?: string; shipping_address?: Partial<StoreAddress> };
+    let body: {
+      email?: string;
+      shipping_address?: Partial<StoreAddress>;
+      fulfilment?: string;
+    };
     try {
-      body = (await req.json()) as { email?: string; shipping_address?: Partial<StoreAddress> };
+      body = (await req.json()) as {
+        email?: string;
+        shipping_address?: Partial<StoreAddress>;
+        fulfilment?: string;
+      };
     } catch {
       return problem(400, "invalid-request-body", "Expected a JSON body.");
     }
     const address = body.shipping_address;
+    const fulfilment: FulfilmentMode = body.fulfilment === "pickup" ? "pickup" : "delivery";
     if (
       !body.email?.trim() ||
       !address?.first_name?.trim() ||
@@ -10350,7 +10600,10 @@ ${input.body}
       // R6: the fee resolves from the home-selected address now, not at
       // checkout. Applying here keeps the cart total honest before the
       // customer visits checkout.
-      const cart = await applyDeliveryForCart(cartId);
+      const cart =
+        fulfilment === "pickup"
+          ? await applyPickupForCart(cartId)
+          : await applyDeliveryForCart(cartId);
       return json({
         ...composeCartView(cart),
         environment: config.environment,
@@ -10358,6 +10611,12 @@ ${input.body}
         correlation_id: cid,
       });
     } catch (error) {
+      if (
+        (error as { code?: string }).code === "pickup-single-seller" ||
+        (error as { code?: string }).code === "pickup-unavailable"
+      ) {
+        return problem(400, "pickup-not-eligible", (error as Error).message);
+      }
       console.error("[cart-customer-details]", error);
       return problem(502, "upstream-error", (error as Error).message);
     }
@@ -10405,6 +10664,31 @@ ${input.body}
         correlation_id: cid,
       });
     } catch (error) {
+      return problem(502, "upstream-error", (error as Error).message);
+    }
+  }
+
+  // POST /v1/carts/{cartId}/pickup — apply the zero-fee seller-location pickup method.
+  const cartPickup = url.pathname.match(/^\/v1\/carts\/([^/]+)\/pickup$/);
+  if (cartPickup && req.method === "POST") {
+    const cartId = cartPickup[1];
+    const authenticated = await authorizeCheckoutOwner(req, cartId);
+    if ("response" in authenticated) return authenticated.response;
+    try {
+      const cart = await applyPickupForCart(cartId);
+      return json({
+        ...composeCartView(cart),
+        environment: config.environment,
+        test_data: true,
+        correlation_id: cid,
+      });
+    } catch (error) {
+      if (
+        (error as { code?: string }).code === "pickup-single-seller" ||
+        (error as { code?: string }).code === "pickup-unavailable"
+      ) {
+        return problem(400, "pickup-not-eligible", (error as Error).message);
+      }
       return problem(502, "upstream-error", (error as Error).message);
     }
   }
@@ -13145,6 +13429,13 @@ ${input.body}
         ...orderMoneySummary(ref),
         shipping_address:
           (ref.medusa_order_group as Record<string, unknown> | null)?.shipping_address ?? null,
+        fulfilment_mode:
+          (ref.medusa_order_group as Record<string, unknown> | null)?.fulfilment_mode ??
+          "delivery",
+        pickup:
+          (ref.medusa_order_group as Record<string, unknown> | null)?.pickup ?? null,
+        payment_method:
+          (ref.medusa_order_group as Record<string, unknown> | null)?.payment_method ?? null,
         lines: orderLineSnapshots(ref),
         payment_mode: config.paymentAdapterMode,
         test_data: true,
@@ -13178,6 +13469,13 @@ ${input.body}
       ...orderMoneySummary(ref),
       shipping_address:
         (ref.medusa_order_group as Record<string, unknown> | null)?.shipping_address ?? null,
+      fulfilment_mode:
+        (ref.medusa_order_group as Record<string, unknown> | null)?.fulfilment_mode ??
+        "delivery",
+      pickup:
+        (ref.medusa_order_group as Record<string, unknown> | null)?.pickup ?? null,
+      payment_method:
+        (ref.medusa_order_group as Record<string, unknown> | null)?.payment_method ?? null,
       payment_mode: config.paymentAdapterMode,
       environment: config.environment,
       test_data: true,
