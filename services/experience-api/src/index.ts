@@ -49,6 +49,12 @@ import {
 } from "./store/correlation-store.js";
 import { GuestCheckoutStore } from "./store/guest-checkout-store.js";
 import { CodStore, currentPeriod, type CodOrderDue } from "./store/cod-store.js";
+import { PickupStore } from "./store/pickup-store.js";
+import { buildPickupImport } from "./pickup/importer.js";
+import {
+  pickupCoverageCsvTemplate,
+  pickupPointsCsvTemplate,
+} from "./pickup/csv.js";
 import { CustomerIdentityStore } from "./auth/customer-identity.js";
 import { RealmSessionStore } from "./auth/realm-session.js";
 import { AuthRateLimiter } from "./auth/rate-limit.js";
@@ -221,6 +227,7 @@ if (trytonOutbox) {
 const correlation = new CorrelationStore(config.experienceDatabaseUrl);
 const guestCheckout = new GuestCheckoutStore(config.experienceDatabaseUrl);
 const codStore = new CodStore(config.experienceDatabaseUrl);
+const pickupStore = new PickupStore(config.experienceDatabaseUrl);
 const events = new EventStore(config.experienceDatabaseUrl);
 const reservations = new ReservationStore(config.experienceDatabaseUrl);
 const inventoryRequests = new InventoryRequestStore(config.experienceDatabaseUrl);
@@ -2601,11 +2608,314 @@ setInterval(load, 5000);
 }
 
 /**
- * Shared completion path for signed-in and guest checkouts.
+ * Superadmin pickup coverage console.
  *
- * The cart is already assembled and owned by the caller. A guest completion records no owner, but
- * stores the guest email/mobile on the order group so operations and delivery have a contact.
+ * The page is intentionally self-contained: it uses the existing ops session
+ * cookie, reads the two CSV files in the browser and posts their text to the
+ * superadmin-only JSON endpoints. No coverage row is written until Commit.
  */
+function pickupCoveragePage(): string {
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>BazarBee Ops — Pickup coverage</title>
+<style>
+  body { font-family: ui-sans-serif, system-ui, sans-serif; margin: 2rem; color: #111; max-width: 1100px; }
+  h1 { font-size: 1.25rem; }
+  .badge { font-size: .75rem; background: #dbeafe; color: #1e3a8a; padding: .15rem .5rem; border-radius: 999px; vertical-align: middle; }
+  h2 { font-size: 1rem; margin-top: 2rem; border-bottom: 1px solid #e5e7eb; padding-bottom: .25rem; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; }
+  label { display: block; font-size: .85rem; color: #374151; margin: .4rem 0 .2rem; }
+  input[type=file], select, textarea { width: 100%; box-sizing: border-box; }
+  button { margin-top: .75rem; margin-right: .5rem; padding: .5rem .9rem; border: 1px solid #111; background: #111; color: #fff; border-radius: .35rem; cursor: pointer; }
+  button.secondary { background: #fff; color: #111; }
+  button:disabled { opacity: .45; cursor: not-allowed; }
+  a { color: #1d4ed8; }
+  pre { background: #f9fafb; border: 1px solid #e5e7eb; border-radius: .35rem; padding: .75rem; overflow: auto; max-height: 420px; font-size: .78rem; }
+  table { border-collapse: collapse; width: 100%; font-size: .82rem; }
+  th, td { text-align: left; padding: .45rem .5rem; border-bottom: 1px solid #e5e7eb; vertical-align: top; }
+  th { color: #6b7280; font-weight: 600; }
+  .muted { color: #6b7280; font-size: .82rem; }
+  .ok { color: #15803d; }
+  .warn { color: #b45309; }
+  .err { color: #b91c1c; }
+</style>
+</head>
+<body>
+<h1>Pickup coverage <span class="badge">superadmin</span></h1>
+<p class="muted">
+  A row means: for a buyer in <code>customer_pincode</code>, this seller can hand over
+  <code>sku</code> at <code>point_code</code>. Use <code>*</code> for a seller+pincode
+  default (<code>sku=*</code>) or the seller global default
+  (<code>sku=*</code>, <code>customer_pincode=*</code>). Exact rows override defaults.
+</p>
+
+<section>
+  <h2>Upload</h2>
+  <div class="grid">
+    <div>
+      <label for="points">Pickup points CSV</label>
+      <input id="points" type="file" accept=".csv,text/csv" />
+    </div>
+    <div>
+      <label for="coverage">Coverage CSV</label>
+      <input id="coverage" type="file" accept=".csv,text/csv" />
+    </div>
+  </div>
+  <label for="mode">Commit mode</label>
+  <select id="mode">
+    <option value="replace">Replace coverage for sellers in the file</option>
+    <option value="merge">Merge / upsert only</option>
+  </select>
+  <div>
+    <button id="preview">Preview</button>
+    <button id="commit" class="secondary" disabled>Commit</button>
+    <a href="/v1/ops/pickup-coverage/template?type=points">Points template</a> ·
+    <a href="/v1/ops/pickup-coverage/template?type=coverage">Coverage template</a> ·
+    <a href="/v1/ops/pickup-coverage/export?type=points">Export points</a> ·
+    <a href="/v1/ops/pickup-coverage/export?type=coverage">Export coverage</a>
+  </div>
+  <pre id="output">Choose the CSV files and preview. Nothing is written until Commit.</pre>
+</section>
+
+<section>
+  <h2>Recent uploads</h2>
+  <div id="batches">Loading…</div>
+</section>
+
+<script>
+let previewOk = false;
+const output = document.getElementById('output');
+const commitButton = document.getElementById('commit');
+
+function esc(value) {
+  return String(value == null ? '' : value).replace(/[&<>"]/g, function (c) {
+    return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c];
+  });
+}
+async function readFile(input) {
+  const file = input.files && input.files[0];
+  return file ? await file.text() : '';
+}
+async function payload() {
+  return {
+    pointsCsv: await readFile(document.getElementById('points')),
+    coverageCsv: await readFile(document.getElementById('coverage')),
+    mode: document.getElementById('mode').value,
+  };
+}
+async function post(path, body) {
+  const response = await fetch(path, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  const text = await response.text();
+  let parsed = null;
+  try { parsed = JSON.parse(text); } catch (_) {}
+  return { response: response, body: parsed, text: text };
+}
+function show(value) {
+  output.textContent = typeof value === 'string' ? value : JSON.stringify(value, null, 2);
+}
+document.getElementById('preview').addEventListener('click', async function () {
+  previewOk = false;
+  commitButton.disabled = true;
+  show('Validating…');
+  try {
+    const result = await post('/v1/ops/pickup-coverage/preview', await payload());
+    if (!result.response.ok) {
+      show(result.body || result.text);
+      return;
+    }
+    previewOk = !(result.body.errors && result.body.errors.length);
+    commitButton.disabled = !previewOk;
+    show(result.body);
+  } catch (error) {
+    show(String(error));
+  }
+});
+commitButton.addEventListener('click', async function () {
+  if (!previewOk) return;
+  if (!confirm('Commit this coverage? Sellers in the file will be replaced when mode is replace.')) return;
+  commitButton.disabled = true;
+  show('Committing…');
+  try {
+    const result = await post('/v1/ops/pickup-coverage/commit', await payload());
+    show(result.body || result.text);
+    if (result.response.ok) {
+      previewOk = false;
+      loadBatches();
+    } else {
+      commitButton.disabled = false;
+    }
+  } catch (error) {
+    commitButton.disabled = false;
+    show(String(error));
+  }
+});
+async function loadBatches() {
+  const el = document.getElementById('batches');
+  try {
+    const response = await fetch('/v1/ops/pickup-coverage/batches');
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.detail || data.title || 'Could not load batches');
+    const rows = data.items || [];
+    if (!rows.length) { el.innerHTML = '<p class="muted">No uploads yet.</p>'; return; }
+    el.innerHTML = '<table><thead><tr><th>Batch</th><th>Status</th><th>Mode</th><th>Sellers</th><th>Rows</th><th>Coverage</th><th>Uploaded</th><th></th></tr></thead><tbody>' +
+      rows.map(function (batch) {
+        const rollback = batch.status === 'committed'
+          ? '<button class="secondary" style="margin:0;padding:.25rem .5rem" data-rollback="' + esc(batch.id) + '">Rollback</button>'
+          : '';
+        return '<tr><td><code>' + esc(batch.id) + '</code></td><td>' + esc(batch.status) + '</td><td>' + esc(batch.mode) + '</td><td>' + esc((batch.sellers || []).join(', ')) + '</td><td>' + esc(batch.rows_valid) + '</td><td>+' + esc(batch.coverage_upserted) + ' / -' + esc(batch.coverage_removed) + '</td><td>' + esc(batch.uploaded_at) + '<br><span class="muted">' + esc(batch.uploaded_by || '') + '</span></td><td>' + rollback + '</td></tr>';
+      }).join('') + '</tbody></table>';
+    el.querySelectorAll('[data-rollback]').forEach(function (button) {
+      button.addEventListener('click', async function () {
+        const id = button.getAttribute('data-rollback');
+        if (!confirm('Roll back batch ' + id + '? Current coverage for its sellers will be replaced by the previous snapshot.')) return;
+        const result = await post('/v1/ops/pickup-coverage/batches/' + encodeURIComponent(id) + '/rollback', {});
+        show(result.body || result.text);
+        loadBatches();
+      });
+    });
+  } catch (error) {
+    el.innerHTML = '<p class="err">' + esc(String(error)) + '</p>';
+  }
+}
+loadBatches();
+</script>
+</body>
+</html>`;
+}
+
+const MAX_PICKUP_CSV_BYTES = 5 * 1024 * 1024;
+
+type PickupCsvBody = {
+  pointsCsv: string;
+  coverageCsv: string;
+  mode: "replace" | "merge";
+  filename: string | null;
+};
+
+async function readPickupCsvBody(
+  req: Request,
+): Promise<{ ok: true; value: PickupCsvBody } | { ok: false; response: Response }> {
+  let body: Record<string, unknown>;
+  try {
+    body = (await req.json()) as Record<string, unknown>;
+  } catch {
+    return {
+      ok: false,
+      response: problem(400, "invalid-request-body", "Expected a JSON body."),
+    };
+  }
+  const pointsCsv = typeof body.pointsCsv === "string" ? body.pointsCsv : "";
+  const coverageCsv =
+    typeof body.coverageCsv === "string" ? body.coverageCsv : "";
+  if (!pointsCsv.trim() && !coverageCsv.trim()) {
+    return {
+      ok: false,
+      response: problem(
+        400,
+        "empty-upload",
+        "Upload a pickup points CSV, a coverage CSV, or both.",
+      ),
+    };
+  }
+  const bytes =
+    Buffer.byteLength(pointsCsv, "utf8") +
+    Buffer.byteLength(coverageCsv, "utf8");
+  if (bytes > MAX_PICKUP_CSV_BYTES) {
+    return {
+      ok: false,
+      response: problem(
+        413,
+        "upload-too-large",
+        "The combined CSV upload must be 5 MB or smaller.",
+      ),
+    };
+  }
+  return {
+    ok: true,
+    value: {
+      pointsCsv,
+      coverageCsv,
+      mode: body.mode === "merge" ? "merge" : "replace",
+      filename:
+        typeof body.filename === "string" && body.filename.trim()
+          ? body.filename.trim().slice(0, 240)
+          : null,
+    },
+  };
+}
+
+function pickupPointsExportCsv(
+  points: Awaited<ReturnType<PickupStore["listPoints"]>>,
+  sellerCodeById: Map<string, string>,
+): string {
+  const header = [
+    "seller_code",
+    "point_code",
+    "point_name",
+    "address_1",
+    "address_2",
+    "city",
+    "state",
+    "point_pincode",
+    "phone",
+    "hours",
+    "active",
+  ];
+  const lines = points.map((point) =>
+    [
+      sellerCodeById.get(point.seller_id) ?? point.seller_id,
+      point.code,
+      point.name,
+      point.address_1,
+      point.address_2 ?? "",
+      point.city,
+      point.state,
+      point.pincode,
+      point.phone ?? "",
+      point.hours,
+      point.active ? "true" : "false",
+    ]
+      .map(csvCell)
+      .join(","),
+  );
+  return [header.join(","), ...lines].join("\n") + "\n";
+}
+
+function pickupCoverageExportCsv(
+  coverage: Awaited<ReturnType<PickupStore["listCoverage"]>>,
+  points: Awaited<ReturnType<PickupStore["listPoints"]>>,
+  sellerCodeById: Map<string, string>,
+): string {
+  const pointById = new Map(points.map((point) => [point.id, point]));
+  const header = [
+    "seller_code",
+    "sku",
+    "customer_pincode",
+    "point_code",
+    "active",
+  ];
+  const lines = coverage.map((row) => {
+    const point = pointById.get(row.pickup_point_id);
+    return [
+      sellerCodeById.get(row.seller_id) ?? row.seller_id,
+      row.sku ?? "*",
+      row.customer_pincode ?? "*",
+      point?.code ?? "",
+      row.active ? "true" : "false",
+    ]
+      .map(csvCell)
+      .join(",");
+  });
+  return [header.join(","), ...lines].join("\n") + "\n";
+}
+
 async function completeCanonicalCart(input: {
   cartId: string;
   regionId: string;
@@ -5322,6 +5632,179 @@ async function handle(req: Request, url: URL, cid: string): Promise<Response> {
         "cache-control": "no-store",
       },
     });
+  }
+
+  // GET /v1/ops/pickup-coverage - superadmin CSV coverage console.
+  if (url.pathname === "/v1/ops/pickup-coverage" && req.method === "GET") {
+    const auth = await resolveOpsActor(req);
+    if ("error" in auth) return opsActorHtmlError(auth.error);
+    return opsHtml(pickupCoveragePage());
+  }
+
+  // GET /v1/ops/pickup-coverage/template?type=points|coverage
+  if (
+    url.pathname === "/v1/ops/pickup-coverage/template" &&
+    req.method === "GET"
+  ) {
+    const auth = await resolveOpsActor(req);
+    if ("error" in auth) return opsActorJsonError(auth.error);
+    const type = url.searchParams.get("type") === "coverage" ? "coverage" : "points";
+    return new Response(
+      type === "coverage" ? pickupCoverageCsvTemplate() : pickupPointsCsvTemplate(),
+      {
+        headers: {
+          "content-type": "text/csv; charset=utf-8",
+          "content-disposition": `attachment; filename="pickup-${type}-template.csv"`,
+          "cache-control": "no-store",
+        },
+      },
+    );
+  }
+
+  // GET /v1/ops/pickup-coverage/export?type=points|coverage
+  if (
+    url.pathname === "/v1/ops/pickup-coverage/export" &&
+    req.method === "GET"
+  ) {
+    const auth = await resolveOpsActor(req);
+    if ("error" in auth) return opsActorJsonError(auth.error);
+    const sellers = await medusa.listSellers();
+    const sellerCodeById = new Map(
+      sellers.map((seller) => [seller.id, seller.handle ?? seller.id]),
+    );
+    const type = url.searchParams.get("type") === "coverage" ? "coverage" : "points";
+    if (type === "coverage") {
+      const [coverage, points] = await Promise.all([
+        pickupStore.listCoverage(),
+        pickupStore.listPoints(),
+      ]);
+      return new Response(
+        pickupCoverageExportCsv(coverage, points, sellerCodeById),
+        {
+          headers: {
+            "content-type": "text/csv; charset=utf-8",
+            "content-disposition": 'attachment; filename="pickup-coverage.csv"',
+            "cache-control": "no-store",
+          },
+        },
+      );
+    }
+    const points = await pickupStore.listPoints();
+    return new Response(pickupPointsExportCsv(points, sellerCodeById), {
+      headers: {
+        "content-type": "text/csv; charset=utf-8",
+        "content-disposition": 'attachment; filename="pickup-points.csv"',
+        "cache-control": "no-store",
+      },
+    });
+  }
+
+  // GET /v1/ops/pickup-coverage/batches - upload history.
+  if (
+    url.pathname === "/v1/ops/pickup-coverage/batches" &&
+    req.method === "GET"
+  ) {
+    const auth = await resolveOpsActor(req);
+    if ("error" in auth) return opsActorJsonError(auth.error);
+    return json({ items: await pickupStore.listBatches(50) });
+  }
+
+  // POST /v1/ops/pickup-coverage/preview - validate without writing.
+  if (
+    url.pathname === "/v1/ops/pickup-coverage/preview" &&
+    req.method === "POST"
+  ) {
+    const auth = await resolveOpsActor(req);
+    if ("error" in auth) return opsActorJsonError(auth.error);
+    if (!sameOriginPost(req)) {
+      return problem(403, "cross-origin", "Cross-origin request.");
+    }
+    const parsed = await readPickupCsvBody(req);
+    if (!parsed.ok) return parsed.response;
+    const existingPoints = await pickupStore.listPoints();
+    const built = await buildPickupImport({
+      pointsCsv: parsed.value.pointsCsv,
+      coverageCsv: parsed.value.coverageCsv,
+      medusa,
+      existingPoints,
+    });
+    const preview = await pickupStore.preview(built.plan, parsed.value.mode);
+    return json({
+      ...preview,
+      mode: parsed.value.mode,
+      rows_total: built.rowsTotal,
+      rows_error: built.errors.length,
+      errors: built.errors,
+      warnings: [...new Set([...preview.warnings, ...built.warnings])],
+      ok: built.errors.length === 0,
+    });
+  }
+
+  // POST /v1/ops/pickup-coverage/commit - validate again, then write.
+  if (
+    url.pathname === "/v1/ops/pickup-coverage/commit" &&
+    req.method === "POST"
+  ) {
+    const auth = await resolveOpsActor(req);
+    if ("error" in auth) return opsActorJsonError(auth.error);
+    if (!sameOriginPost(req)) {
+      return problem(403, "cross-origin", "Cross-origin request.");
+    }
+    const parsed = await readPickupCsvBody(req);
+    if (!parsed.ok) return parsed.response;
+    const existingPoints = await pickupStore.listPoints();
+    const built = await buildPickupImport({
+      pointsCsv: parsed.value.pointsCsv,
+      coverageCsv: parsed.value.coverageCsv,
+      medusa,
+      existingPoints,
+    });
+    if (built.errors.length > 0) {
+      return json(
+        {
+          ok: false,
+          errors: built.errors,
+          warnings: built.warnings,
+          rows_total: built.rowsTotal,
+          rows_error: built.errors.length,
+        },
+        422,
+      );
+    }
+    const sha256 = createHash("sha256")
+      .update(`${parsed.value.pointsCsv}\n---\n${parsed.value.coverageCsv}`)
+      .digest("hex");
+    const batch = await pickupStore.commit({
+      plan: built.plan,
+      mode: parsed.value.mode,
+      filename: parsed.value.filename,
+      sha256,
+      uploadedBy: auth.actor.email,
+      rowsTotal: built.rowsTotal,
+      rowsError: 0,
+    });
+    return json({ ok: true, batch, warnings: built.warnings }, 201);
+  }
+
+  // POST /v1/ops/pickup-coverage/batches/{id}/rollback
+  const pickupRollback = url.pathname.match(
+    /^\/v1\/ops\/pickup-coverage\/batches\/([^/]+)\/rollback$/,
+  );
+  if (pickupRollback && req.method === "POST") {
+    const auth = await resolveOpsActor(req);
+    if ("error" in auth) return opsActorJsonError(auth.error);
+    if (!sameOriginPost(req)) {
+      return problem(403, "cross-origin", "Cross-origin request.");
+    }
+    try {
+      const batch = await pickupStore.rollback({
+        batchId: decodeURIComponent(pickupRollback[1]),
+        actor: auth.actor.email,
+      });
+      return json({ ok: true, batch });
+    } catch (error) {
+      return problem(409, "pickup-rollback-failed", (error as Error).message);
+    }
   }
 
   /**

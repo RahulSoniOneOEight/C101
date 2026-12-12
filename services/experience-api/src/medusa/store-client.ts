@@ -411,18 +411,67 @@ export class MedusaStoreClient {
 
   /** Seller id → display name, for delivery lines and seller grouping. */
   async listSellerNames(): Promise<Record<string, string>> {
+    const sellers = await this.listSellers();
+    const names: Record<string, string> = {};
+    for (const seller of sellers) names[seller.id] = seller.name;
+    return names;
+  }
+
+  /** Sellers with their public handle, used by coverage CSV uploads. */
+  async listSellers(): Promise<
+    Array<{ id: string; name: string; handle: string | null }>
+  > {
     try {
       const data = await this.getJson<{
-        sellers?: Array<{ id?: string; name?: string }>;
+        sellers?: Array<{ id?: string; name?: string; handle?: string | null }>;
       }>("/store/sellers?limit=100");
-      const names: Record<string, string> = {};
-      for (const seller of data.sellers ?? []) {
-        if (seller?.id && seller.name) names[seller.id] = seller.name;
-      }
-      return names;
+      return (data.sellers ?? [])
+        .filter(
+          (seller): seller is { id: string; name: string; handle?: string | null } =>
+            typeof seller?.id === "string" &&
+            seller.id.length > 0 &&
+            typeof seller.name === "string" &&
+            seller.name.length > 0,
+        )
+        .map((seller) => ({
+          id: seller.id,
+          name: seller.name,
+          handle: typeof seller.handle === "string" ? seller.handle : null,
+        }));
     } catch {
-      return {};
+      return [];
     }
+  }
+
+  /** Resolve many SKUs in one or more store-offer queries for CSV validation. */
+  async listOffersBySkus(
+    skus: string[],
+    sellerId?: string,
+  ): Promise<StoreOffer[]> {
+    const normalized = [
+      ...new Set(skus.map((sku) => sku.trim().toUpperCase()).filter(Boolean)),
+    ];
+    if (normalized.length === 0) return [];
+    const chunks: string[][] = [];
+    for (let index = 0; index < normalized.length; index += 50) {
+      chunks.push(normalized.slice(index, index + 50));
+    }
+    const pages = await Promise.all(
+      chunks.map(async (chunk) => {
+        const params = new URLSearchParams({
+          region_id: this.config.medusaRegionId,
+          country_code: this.config.medusaCountryCode,
+          limit: String(Math.max(50, chunk.length * 5)),
+        });
+        for (const sku of chunk) params.append("sku[]", sku);
+        if (sellerId) params.set("seller_id", sellerId);
+        const data = await this.getJson<{ offers: StoreOffer[] }>(
+          `/store/offers?${params.toString()}`,
+        );
+        return data.offers;
+      }),
+    );
+    return pages.flat();
   }
 
   async addShippingMethod(cartId: string, optionId: string): Promise<StoreCart> {
