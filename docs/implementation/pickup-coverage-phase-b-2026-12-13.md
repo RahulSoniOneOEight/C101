@@ -38,6 +38,11 @@ The decision is a pure function in `services/experience-api/src/pickup/coverage-
   `legacy`), `batch_id` and `coverage_mode`. The street address stays hidden
   until the seller shares it, as in v1.
 - The cart view also returns `pickup_coverage_mode`.
+- Two parsers used to force `327001` for pickup: the guest quote parser
+  (`src/guest/guest-checkout.ts`) and `parseCheckoutFields()` for COD placement.
+  Both now keep the buyer's six-digit pincode and fall back to the legacy
+  location only when none is supplied — without this, every guest/COD pickup
+  would resolve coverage against Banswara.
 - The pickup location is the order's shipping address (existing v1 semantics,
   and what Tryton and tax read), so a resolved point now replaces the hardcoded
   Banswara row for city, state and postcode. The street line stays the
@@ -90,9 +95,19 @@ is true for every pincode and would mislead buyers outside the pilot area.
 
 ## Flutter
 
-See the app-side summary in the run report for this change; the same contract is
-used (`point_name`, `city`, `state`, `postal_code`, `hours`, plus the
-availability endpoint on the product detail screen).
+- `lib/domain/pickup_models.dart` (new): one `PickupDetails` parser for cart and
+  order payloads with every Phase B field, plus the availability parser. Payloads
+  without the new fields keep the previous Banswara defaults.
+- `lib/data/experience_api.dart`: `applyPickup(cartId, {postalCode})` now sends
+  the buyer pincode; `checkPickupAvailability()` wraps the new endpoint.
+- `lib/widgets/pickup_availability_line.dart` (new) renders
+  "Pickup available at <point>, <city> · <hours>" on the product detail screen,
+  and nothing while loading, unavailable, failed, or missing SKU/pincode.
+- Checkout pickup card, pickup confirmation and order detail use the resolved
+  point name, city, state, postcode and hours; the COD request sends the buyer
+  pincode and the confirmation screen receives the point through the router.
+- The hardcoded "Banswara · 10:00–19:00" fixture copy is gone from
+  `fulfilment_promise_card.dart`.
 
 ## Verification
 
@@ -102,8 +117,13 @@ availability endpoint on the product detail screen).
 | `bun test` (Experience API) | 78 pass, 0 fail, 289 assertions |
 | `decidePickup` unit tests | 7 pass across all mode × reason pairs |
 | `bunx tsc --noEmit` (web) | pass |
+| `flutter analyze` (prototype app) | pass, no issues |
+| `flutter test` (prototype app) | 331 pass, 0 fail (321 before; 10 new) |
 | Sample CSVs parse | 3 points + 8 coverage rows, 0 errors |
 | Production behaviour | unchanged while `PICKUP_COVERAGE_MODE` is unset (`legacy`) |
+
+Not verified: no device/emulator or staging run of the Flutter app, and no
+browser run of the web changes. Both were validated by typecheck/tests only.
 
 ## Rollout
 

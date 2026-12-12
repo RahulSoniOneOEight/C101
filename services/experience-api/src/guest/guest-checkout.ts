@@ -71,12 +71,17 @@ export function parseGuestQuoteBody(body: unknown): GuestQuoteParse {
   const parsedLines = parseLines(candidate.lines);
   if (!parsedLines.ok) return parsedLines;
   const fulfilment = candidate.fulfilment === "pickup" ? "pickup" : "delivery";
-  const postalCode =
-    fulfilment === "pickup"
+  const submittedPostalCode =
+    typeof candidate.postalCode === "string"
+      ? candidate.postalCode.replace(/\D/g, "").slice(0, 6)
+      : "";
+  // Pickup needs the buyer's pincode: it is the coverage key. Only a missing
+  // pincode falls back to the legacy pickup location, never a valid one.
+  const postalCode = /^\d{6}$/.test(submittedPostalCode)
+    ? submittedPostalCode
+    : fulfilment === "pickup"
       ? "327001"
-      : typeof candidate.postalCode === "string"
-        ? candidate.postalCode.replace(/\D/g, "").slice(0, 6)
-        : "";
+      : "";
   if (!/^\d{6}$/.test(postalCode)) {
     return { ok: false, error: "A six-digit postal code is required." };
   }

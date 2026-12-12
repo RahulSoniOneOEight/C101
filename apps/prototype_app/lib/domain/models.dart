@@ -6,6 +6,7 @@
 library;
 
 import 'image_quality_scores.generated.dart';
+import 'pickup_models.dart';
 
 /// A monetary amount expressed in a currency's minor unit (e.g. paise for INR,
 /// cents for USD).
@@ -866,6 +867,9 @@ class CartAdjustment {
       };
 }
 
+String _coverageMode(Object? value) =>
+    value == 'pilot' || value == 'enforced' ? value as String : 'legacy';
+
 /// A Medusa shopping cart with its line items and totals.
 class Cart {
   const Cart(
@@ -879,7 +883,8 @@ class Cart {
       this.promotions = const <AppliedPromotion>[],
       this.adjustments = const <CartAdjustment>[],
       this.delivery,
-      this.pickupSellerName});
+      this.pickup,
+      this.pickupCoverageMode = 'legacy'});
 
   factory Cart.fromJson(Map<String, dynamic> json) {
     final items = (json['items'] as List<dynamic>? ?? const <dynamic>[])
@@ -917,9 +922,10 @@ class Cart {
               currency: currency,
             )
           : null,
-      pickupSellerName: json['pickup'] is Map<String, dynamic>
-          ? ((json['pickup'] as Map<String, dynamic>)['seller_name'] as String?)
+      pickup: json['pickup'] is Map<String, dynamic>
+          ? PickupDetails.fromJson(json['pickup'] as Map<String, dynamic>)
           : null,
+      pickupCoverageMode: _coverageMode(json['pickup_coverage_mode']),
     );
   }
 
@@ -944,8 +950,16 @@ class Cart {
   /// Per-seller delivery fees resolved from the bound pincode (U-009).
   final CartDelivery? delivery;
 
+  /// Applied seller-location pickup, when pickup is selected. Carries the
+  /// coverage point resolved for the buyer's pincode (Phase B).
+  final PickupDetails? pickup;
+
   /// Seller name carried by the applied pickup method, when pickup is selected.
-  final String? pickupSellerName;
+  String? get pickupSellerName => pickup?.sellerName;
+
+  /// Store-wide pickup coverage mode reported with the cart: `legacy`, `pilot`
+  /// or `enforced`.
+  final String pickupCoverageMode;
 
   int get itemCount => items.fold(0, (sum, item) => sum + item.quantity);
 
@@ -963,8 +977,8 @@ class Cart {
         'adjustments': adjustments.map((e) => e.toJson()).toList(),
         'currency_code': total?.currencyCode,
         if (delivery != null) 'delivery': delivery!.toJson(),
-        if (pickupSellerName != null)
-          'pickup': <String, dynamic>{'seller_name': pickupSellerName},
+        if (pickup != null) 'pickup': pickup!.toJson(),
+        'pickup_coverage_mode': pickupCoverageMode,
       };
 }
 

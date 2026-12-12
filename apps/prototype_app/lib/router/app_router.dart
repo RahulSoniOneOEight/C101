@@ -194,6 +194,9 @@ final appRouterProvider = Provider<GoRouter>((ref) {
           totalMinor: int.tryParse(state.uri.queryParameters['total'] ?? ''),
           currencyCode: state.uri.queryParameters['currency'] ?? 'INR',
           paymentMethod: state.uri.queryParameters['payment'],
+          pickupPointName: state.uri.queryParameters['pickup_point'],
+          pickupLocation: state.uri.queryParameters['pickup_location'],
+          pickupHours: state.uri.queryParameters['pickup_hours'],
         ),
       ),
       GoRoute(

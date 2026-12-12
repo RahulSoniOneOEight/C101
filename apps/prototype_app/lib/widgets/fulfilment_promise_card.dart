@@ -202,16 +202,16 @@ class FulfilmentPromiseCard extends ConsumerWidget {
                         fontWeight: FontWeight.w600,
                         color: colors.contentPrimary)),
                 Text(
-                    '${sellerPickupPoint.location} · ${sellerPickupPoint.hours}',
+                    'The collection point and hours are confirmed at checkout.',
                     style: TextStyle(
                         fontSize: 11, color: colors.contentSecondary)),
                 const SizedBox(height: 2),
                 Text(
-                  'Fixture location only. Pickup ordering is gated until a canonical shipping option exists.',
+                  'The exact pickup address is shared after order confirmation.',
                   style: TextStyle(
                       fontSize: 10,
                       height: 1.3,
-                      color: colors.actionDestructive),
+                      color: colors.contentSecondary),
                 ),
               ],
             ),

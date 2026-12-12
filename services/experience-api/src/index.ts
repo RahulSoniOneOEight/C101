@@ -4220,9 +4220,11 @@ function parseCheckoutFields(
         email,
         firstName,
         lastName,
-        address1: address1 || "Pickup from seller — address shared after order",
-        city: PICKUP_LOCATION.city,
-        postalCode: PICKUP_LOCATION.postal_code,
+        address1: address1 || PICKUP_ADDRESS_PLACEHOLDER,
+        city: city || PICKUP_LOCATION.city,
+        // The buyer's pincode is the coverage key. Only an absent/invalid
+        // pincode falls back to the legacy pickup location.
+        postalCode: /^\d{6}$/.test(postalCode) ? postalCode : PICKUP_LOCATION.postal_code,
         fulfilment,
       },
     };

@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../data/experience_api.dart';
+import '../domain/pickup_models.dart';
 import '../notifications/push_notification_coordinator.dart';
 import 'account_providers.dart';
 import 'notifications_providers.dart';
@@ -27,6 +28,27 @@ final pilotServiceabilityProvider =
     FutureProvider.family<Map<String, dynamic>, String>(
   (ref, postcode) async {
     return ref.watch(experienceApiProvider).checkServiceability(postcode);
+  },
+);
+
+/// Public pickup availability for one SKU and buyer pincode.
+///
+/// The product page treats this as best-effort: the endpoint is unauthenticated
+/// and read-only, and every failure resolves to null so a product page never
+/// blocks or shows an error for it.
+typedef PickupAvailabilityKey = ({String sku, String pincode});
+
+final pickupAvailabilityProvider =
+    FutureProvider.family<PickupAvailability?, PickupAvailabilityKey>(
+  (ref, key) async {
+    try {
+      return await ref.read(experienceApiProvider).checkPickupAvailability(
+            sku: key.sku,
+            pincode: key.pincode,
+          );
+    } catch (_) {
+      return null;
+    }
   },
 );
 

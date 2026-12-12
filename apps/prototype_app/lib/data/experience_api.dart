@@ -9,6 +9,7 @@ import '../domain/models.dart';
 import '../domain/bought_together.dart';
 import '../domain/app_notification.dart';
 import '../domain/presentation.dart';
+import '../domain/pickup_models.dart';
 import '../domain/storefront_collection.dart';
 import '../domain/related_deals.dart';
 import '../domain/workspace_models.dart';
@@ -697,9 +698,15 @@ class ExperienceApi {
   /// Applies the zero-fee seller-location pickup method. The server accepts it
   /// only when every cart line belongs to one seller and returns the cart with
   /// its `pickup` block.
-  Future<Cart> applyPickup(String cartId) async {
+  ///
+  /// [postalCode] is the buyer pincode the coverage point is resolved against;
+  /// omit it and the server falls back to the cart's own details.
+  Future<Cart> applyPickup(String cartId, {String? postalCode}) async {
     final res = await _dio.post<Map<String, dynamic>>(
       '/v1/carts/$cartId/pickup',
+      data: postalCode == null
+          ? null
+          : <String, dynamic>{'postalCode': postalCode},
     );
     return Cart.fromJson(res.data!);
   }
@@ -758,6 +765,29 @@ class ExperienceApi {
       queryParameters: {'postcode': postcode},
     );
     return res.data!;
+  }
+
+  /// Public pickup availability for a product page (Phase B).
+  ///
+  /// The endpoint is read-only and unauthenticated; callers must treat it as
+  /// best-effort so product rendering never waits on it.
+  Future<PickupAvailability> checkPickupAvailability({
+    required String sku,
+    required String pincode,
+    String? sellerId,
+  }) async {
+    final seller = sellerId?.trim() ?? '';
+    final res = await _dio.get<Map<String, dynamic>>(
+      '/v1/pickup/availability',
+      queryParameters: <String, String>{
+        'sku': sku.trim(),
+        'pincode': pincode,
+        if (seller.isNotEmpty) 'seller': seller,
+      },
+    );
+    return PickupAvailability.fromJson(
+      res.data ?? const <String, dynamic>{},
+    );
   }
 
   Future<List<AppNotification>> getNotifications() async {

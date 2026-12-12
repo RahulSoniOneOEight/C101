@@ -13,7 +13,9 @@ import '../providers/account_providers.dart';
 import '../providers/cart_actions.dart';
 import '../providers/catalog_providers.dart';
 import '../providers/conversation_dock_provider.dart';
+import '../providers/storefront_ux_providers.dart';
 import '../widgets/conversation_bell.dart';
+import '../widgets/pickup_availability_line.dart';
 import '../widgets/status_views.dart';
 
 /// Product detail with an add-to-cart action against the default variant.
@@ -153,6 +155,12 @@ class _ProductDetailState extends ConsumerState<_ProductDetail> {
     final effectiveVariantId =
         selectedVariant?.id ?? product.variantId ?? product.id;
 
+    // Pickup availability is keyed on the SKU the page is showing. It is a
+    // public, best-effort check: no pincode known means no request, and the
+    // line renders nothing unless a point actually covers the buyer.
+    final pickupSku = selectedVariant?.sku?.trim() ?? '';
+    final buyerPincode = ref.watch(buyerPincodeProvider);
+
     return Stack(
       children: <Widget>[
         ListView(
@@ -165,6 +173,8 @@ class _ProductDetailState extends ConsumerState<_ProductDetail> {
             const SizedBox(height: AgencySpacing.sm),
             _priceRow(context, selectedVariant, selected),
             _availability(context, selectedVariant),
+            if (pickupSku.isNotEmpty && buyerPincode != null)
+              PickupAvailabilityLine(sku: pickupSku, pincode: buyerPincode),
             const SizedBox(height: AgencySpacing.md),
             if (variants.isNotEmpty) ...<Widget>[
               _variantSection(context, variants, selectedVariant),

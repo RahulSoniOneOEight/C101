@@ -8,6 +8,7 @@ import '../core/app_config.dart';
 import '../data/experience_api.dart';
 import '../domain/account_models.dart';
 import '../domain/models.dart';
+import '../domain/pickup_models.dart';
 import '../domain/storefront_ux.dart';
 import '../providers/account_providers.dart';
 import '../providers/cart_providers.dart';
@@ -400,6 +401,15 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
               'Pickup needs the catalogue offer for every cart line.');
         }
         final contact = _pickupContact(address);
+        final pickupDetails = cart.pickup;
+        // A pickup order still sends a valid city and six-digit pincode for the
+        // COD request. Prefer the buyer's address / the resolved point and keep
+        // the legacy values only as a last-resort fallback.
+        final pickupPincode = normalisePincode(address?.pincode) ??
+            normalisePincode(pickupDetails?.customerPincode) ??
+            normalisePincode(pickupDetails?.postalCode) ??
+            '327001';
+        final pickupCity = (pickupDetails?.city ?? address?.city ?? '').trim();
         final cod = await client.placeCodOrder(
           lines: cart.items
               .map((line) => <String, dynamic>{
@@ -412,8 +422,8 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
           firstName: contact.$1,
           lastName: contact.$2,
           address1: 'Pickup from seller — address shared after order',
-          city: 'Banswara',
-          postalCode: '327001',
+          city: pickupCity.isEmpty ? 'Banswara' : pickupCity,
+          postalCode: pickupPincode,
           mobile: contact.$3,
           fulfilment: 'pickup',
           channel: 'b2c',
@@ -429,6 +439,7 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
         if (!mounted) return;
         final number = (cod['order_number'] as String?)?.trim();
         final total = (cod['total_minor'] as num?)?.toInt();
+        final pickupPointName = (pickupDetails?.pointName ?? '').trim();
         context.go(
           Uri(
             path: '/order-confirmed',
@@ -437,6 +448,14 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
               if (total != null) 'total': '$total',
               'currency': 'INR',
               'payment': 'pickup',
+              // Carry the resolved point so the confirmation screen shows the
+              // API values instead of a hardcoded location.
+              if (pickupDetails != null) ...<String, String>{
+                if (pickupPointName.isNotEmpty) 'pickup_point': pickupPointName,
+                'pickup_location': pickupDetails.location,
+                if (pickupDetails.hours.trim().isNotEmpty)
+                  'pickup_hours': pickupDetails.hours,
+              },
             },
           ).toString(),
         );
@@ -558,9 +577,16 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
     final cart = ref.read(cartProvider).value;
     if (cart != null) {
       setState(() => _inlineError = null);
+      // The coverage point is resolved against the buyer's pincode, so send the
+      // address the buyer already has instead of letting the server fall back
+      // to a stale cart address.
+      final address = _resolveAddress(ref.read(addressesProvider)) ??
+          ref.read(checkoutStartAddressProvider);
       try {
-        final updated =
-            await ref.read(experienceApiProvider).applyPickup(cart.id);
+        final updated = await ref.read(experienceApiProvider).applyPickup(
+              cart.id,
+              postalCode: normalisePincode(address?.pincode),
+            );
         await ref.read(cartProvider.notifier).replaceFromServer(updated);
       } catch (error) {
         if (!mounted) return;
@@ -844,10 +870,19 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
   Widget _pickupGate() {
     final colors =
         Theme.of(context).extension<AgencyColors>() ?? AgencyColors.light;
-    final seller = ref.watch(cartProvider).value?.pickupSellerName?.trim();
-    final title = (seller != null && seller.isNotEmpty)
-        ? 'Pickup from $seller'
-        : sellerPickupPoint.name;
+    final pickup = ref.watch(cartProvider).value?.pickup;
+    final seller = pickup?.sellerName?.trim();
+    final pointName = (pickup?.pointName ?? '').trim();
+    final title = pointName.isNotEmpty
+        ? pointName
+        : (seller != null && seller.isNotEmpty)
+            ? 'Pickup from $seller'
+            : sellerPickupPoint.name;
+    final subtitle = pickup == null
+        ? '${sellerPickupPoint.location} · ${sellerPickupPoint.hours}'
+        : '${pickup.location} · ${pickup.hours}';
+    final note = pickup?.addressNote ??
+        'The exact pickup address is shared after order confirmation.';
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.all(AgencySpacing.md),
@@ -874,11 +909,11 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
             ],
           ),
           const SizedBox(height: 2),
-          Text('${sellerPickupPoint.location} · ${sellerPickupPoint.hours}',
+          Text(subtitle,
               style: TextStyle(fontSize: 12, color: colors.contentSecondary)),
           const SizedBox(height: AgencySpacing.sm),
           Text(
-            'The exact pickup address is shared after order confirmation. Pay the seller by cash or UPI when you collect the order. No online payment is taken.',
+            '$note Pay the seller by cash or UPI when you collect the order. No online payment is taken.',
             style: TextStyle(
                 fontSize: 12, height: 1.4, color: colors.contentSecondary),
           ),

@@ -1521,7 +1521,7 @@ class OrderDetailScreen extends ConsumerWidget {
             const SizedBox(height: AgencySpacing.md),
             _section(context, 'Pickup'),
             Text(
-              '${order.pickup!.sellerName ?? 'Seller'} · ${order.pickup!.location}',
+              order.pickup!.headline,
               style: TextStyle(
                   fontSize: 12, height: 1.4, color: colors.contentSecondary),
             ),
@@ -1956,6 +1956,9 @@ class OrderConfirmedScreen extends StatelessWidget {
     this.totalMinor,
     this.currencyCode = 'INR',
     this.paymentMethod,
+    this.pickupPointName,
+    this.pickupLocation,
+    this.pickupHours,
     super.key,
   });
 
@@ -1968,6 +1971,32 @@ class OrderConfirmedScreen extends StatelessWidget {
 
   /// `cod` for seller-collected cash, otherwise the simulated prepaid path.
   final String? paymentMethod;
+
+  /// Pickup point resolved by the API for a pickup order, when it carried one.
+  final String? pickupPointName;
+  final String? pickupLocation;
+  final String? pickupHours;
+
+  /// Pickup confirmation copy built from the API values.
+  ///
+  /// The location is omitted entirely when the payload carried none, so this
+  /// screen never prints a hardcoded city or collection window.
+  String get _pickupCopy {
+    final point = (pickupPointName ?? '').trim();
+    final location = (pickupLocation ?? '').trim();
+    final hours = (pickupHours ?? '').trim();
+    final details = <String>[
+      if (location.isNotEmpty) location,
+      if (hours.isNotEmpty) hours,
+    ].join(' · ');
+    final place = <String>[
+      if (point.isNotEmpty) point,
+      if (details.isNotEmpty) details,
+    ].join(', ');
+    return place.isEmpty
+        ? 'Pickup confirmed. Pay cash or UPI at the seller. The exact address is shared after confirmation.'
+        : 'Pickup confirmed · $place. Pay cash or UPI at the seller. The exact address is shared after confirmation.';
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -2023,7 +2052,7 @@ class OrderConfirmedScreen extends StatelessWidget {
               const SizedBox(height: AgencySpacing.xs),
               Text(
                   paymentMethod == 'pickup'
-                      ? 'Pickup confirmed · Banswara, Rajasthan · 10:00–19:00. Pay cash or UPI at the seller. The exact address is shared after confirmation.'
+                      ? _pickupCopy
                       : paymentMethod == 'cod'
                           ? 'Cash on delivery · pay the seller when the order arrives'
                           : 'Simulated payment authorized · no real charge',

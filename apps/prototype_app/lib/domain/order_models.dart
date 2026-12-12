@@ -1,4 +1,7 @@
 ﻿import 'models.dart';
+import 'pickup_models.dart';
+
+export 'pickup_models.dart';
 
 /// Consumer order models for the B2C account ("My Orders").
 ///
@@ -217,37 +220,6 @@ String _addressLabel(Map<String, dynamic>? address) {
   return parts.isEmpty
       ? 'Delivery address captured at checkout'
       : parts.join(', ');
-}
-
-/// Seller-location pickup details stored on a confirmed order.
-class PickupDetails {
-  const PickupDetails({
-    required this.city,
-    required this.state,
-    required this.postalCode,
-    required this.hours,
-    required this.addressNote,
-    this.sellerName,
-  });
-
-  factory PickupDetails.fromJson(Map<String, dynamic> json) => PickupDetails(
-        city: json['city'] as String? ?? 'Banswara',
-        state: json['state'] as String? ?? 'Rajasthan',
-        postalCode: json['postal_code'] as String? ?? '327001',
-        hours: json['hours'] as String? ?? '10:00–19:00',
-        addressNote: json['address_note'] as String? ??
-            'The seller will share the exact pickup address after order confirmation.',
-        sellerName: json['seller_name'] as String?,
-      );
-
-  final String city;
-  final String state;
-  final String postalCode;
-  final String hours;
-  final String addressNote;
-  final String? sellerName;
-
-  String get location => '$city, $state $postalCode';
 }
 
 /// A consumer order.
