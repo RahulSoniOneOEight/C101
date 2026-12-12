@@ -1,8 +1,10 @@
 # BazarBee session handoff — 2026-12-13
 
 Status: checkout pickup v1 is **live**; pickup coverage CSV (Phase A) is
-**implemented but not deployed**; Phase B and the pickup lifecycle are pending.
-This file is the starting point for the next session.
+**live since 2026-12-13** (release `4a660620`, see
+`docs/implementation/pickup-phase-a-deploy-2026-12-13.md`); Phase B and the
+pickup lifecycle are pending. This file is the starting point for the next
+session.
 
 ## 1. Repo and branch
 
@@ -39,7 +41,7 @@ git push origin feat/product-media-upload
 
 | Surface | Current production |
 |---|---|
-| Experience API | `bazarbee-prod-experience-api:1e95150b-pickup` |
+| Experience API | `bazarbee-prod-experience-api:4a660620-pickup` (Phase A, 2026-12-13) |
 | Event workers | same image as Experience API |
 | Web | `bazarbee-prod-web:1e95150b-pickup` |
 | Flutter | `b3a5e0e4-pickup`, `/opt/bazarbee-production/artifacts/flutter-b3a5e0e4-20261212T045435Z` |
@@ -57,8 +59,10 @@ Containers are on the production host:
 `bazarbee-production-experience-api-1`, `event-workers-1`, `web-1`, `flutter-1`,
 `proxy-1`, `medusa-api-1`, `postgres-1`, `cloudflared-1`.
 
-Phase A is **not deployed**: the current API image predates `757446fe`. The new
-tables and `/v1/ops/pickup-coverage` page only exist in the branch.
+Phase A **is deployed** since 2026-12-13 (`bazarbee-prod-experience-api:4a660620-pickup`).
+The five `pickup_*` tables exist in the `public` schema and
+`/v1/ops/pickup-coverage` answers on `ops.gobazarbee.com` behind the ops gate.
+Live checkout is still legacy pickup; the resolver is not wired in yet.
 
 ## 3. What shipped vs what is pending
 
@@ -72,7 +76,7 @@ tables and `/v1/ops/pickup-coverage` page only exist in the branch.
 - Order metadata: `fulfilment_mode=pickup`, `payment_method=pay_at_pickup`,
   `pickup` object, `pickup_status=awaiting_pickup`.
 
-### Implemented but not deployed (Phase A)
+### Deployed 2026-12-13 (Phase A)
 - Tables `pickup_point`, `pickup_coverage`, `pickup_upload_batch`,
   `pickup_upload_error`, `pickup_coverage_history`.
 - CSV parser/importer for `pickup-points.csv` and `pickup-coverage.csv`.
@@ -85,8 +89,8 @@ tables and `/v1/ops/pickup-coverage` page only exist in the branch.
 - Phase A QC passed on a temporary `pickup_qc` database; no production data written.
 
 ### Pending
-1. **Deploy Phase A** (API image from `cb0cfddb` or later) so the tables and ops
-   page exist. This is a new-image deploy, not a schema migration tool.
+1. **~~Deploy Phase A~~ — done 2026-12-13** (`4a660620`). The tables and the ops
+   console are live. Next is the pilot upload, not another deploy.
 2. **Upload pilot CSV**: at least one seller, one pickup point, a few SKUs, two
    customer pincodes, and a default row. Confirm exact address visibility.
 3. **Phase B** — wire the coverage resolver into live checkout:
@@ -281,11 +285,12 @@ curl https://app.gobazarbee.com/version.json
 
 ## 9. First steps in the next session
 
-1. Read this file and
-   `docs/implementation/pickup-coverage-csv-2026-12-12.md`.
-2. Confirm whether Phase A should be deployed now.
+1. Read this file,
+   `docs/implementation/pickup-coverage-csv-2026-12-12.md` and
+   `docs/implementation/pickup-phase-a-deploy-2026-12-13.md`.
+2. ~~Confirm whether Phase A should be deployed now.~~ Deployed 2026-12-13.
 3. Get the pilot pickup points + coverage CSV from the user.
-4. Deploy Phase A API, open `/v1/ops/pickup-coverage`, preview the CSV, commit a
-   pilot seller.
+4. Open `/v1/ops/pickup-coverage` (via `ops.gobazarbee.com`), preview the CSV,
+   commit a pilot seller.
 5. Implement Phase B behind `PICKUP_COVERAGE_MODE=pilot`; do not switch to
    `enforced` until the lifecycle/notification work is ready.
