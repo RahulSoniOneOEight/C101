@@ -306,7 +306,7 @@ function ProductView({
                   currency={offer.currency_code}
                 />
               </div>
-              <ProductFulfilment />
+              <ProductFulfilment sku={variant?.sku ?? null} sellerId={offer?.seller_id ?? null} />
             </>
           ) : (
             <div className="notice err">

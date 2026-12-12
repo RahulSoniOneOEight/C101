@@ -100,7 +100,13 @@ Live checkout is still legacy pickup; the resolver is not wired in yet.
    - `GET /v1/pickup/availability` for product pages
    - web/Flutter product + checkout show the real point, not hardcoded Banswara
    - seed Banswara as a seller global default before enabling enforcement
-4. **Product page pickup availability** (web + Flutter).
+
+   **Status 2026-12-13: implemented on the branch, not deployed.** Default mode is
+   `legacy`, so production is unchanged. Contract, mode semantics, rollout and
+   rollback: `docs/implementation/pickup-coverage-phase-b-2026-12-13.md`. Pilot
+   CSVs: `docs/implementation/samples/pickup/`.
+4. **Product page pickup availability** (web + Flutter) — part of Phase B above;
+   both call `GET /v1/pickup/availability`.
 5. **Phase 3 pickup lifecycle**: ready for pickup, OTP/collection, seller queue,
    buyer notifications, status transitions.
 6. **GST place of supply** for pickup: confirm with accountant (Rajasthan pickup

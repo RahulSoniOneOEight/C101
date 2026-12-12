@@ -21,6 +21,13 @@ type State =
       totalMinor: number | null;
       paymentKind: "prepaid" | "cod" | "pickup";
       pickupSeller: string | null;
+      pickupPoint: {
+        name: string | null;
+        city: string;
+        state: string;
+        postalCode: string;
+        hours: string;
+      } | null;
     };
 
 type QuoteState =
@@ -267,6 +274,16 @@ export function CheckoutForm({
       totalMinor: data.total_minor ?? quoted?.total ?? null,
       paymentKind: pickup ? "pickup" : cod ? "cod" : "prepaid",
       pickupSeller: pickup ? pickupSeller : null,
+      pickupPoint:
+        pickup && quoted?.pickup
+          ? {
+              name: quoted.pickup.pointName,
+              city: quoted.pickup.city,
+              state: quoted.pickup.state,
+              postalCode: quoted.pickup.postalCode,
+              hours: quoted.pickup.hours,
+            }
+          : null,
     });
   }
 
@@ -578,6 +595,14 @@ export function CheckoutForm({
   if (state.status === "done") {
     const pickupOrder = state.paymentKind === "pickup";
     const codOrder = state.paymentKind === "cod";
+    const pickupPoint = state.pickupPoint;
+    const pickupAddress = pickupPoint
+      ? `${pickupPoint.city}, ${pickupPoint.state} ${pickupPoint.postalCode}`
+      : "the seller's pickup point";
+    const pickupPlace = pickupPoint?.name
+      ? `${pickupPoint.name} · ${pickupAddress}`
+      : pickupAddress;
+    const pickupHours = pickupPoint?.hours ?? "10:00-19:00";
     return (
       <>
         <CheckoutSteps current={3} />
@@ -593,7 +618,7 @@ export function CheckoutForm({
         </h1>
         <p className="muted">
           {pickupOrder
-            ? `Your order is confirmed for pickup from ${state.pickupSeller ?? "the seller"} in Banswara, Rajasthan. The exact pickup address will be shared after order confirmation. Collect between 10:00 and 19:00 and pay by cash or UPI at pickup — no online payment was taken.`
+            ? `Your order is confirmed for pickup from ${state.pickupSeller ?? "the seller"} at ${pickupPlace}. The exact pickup address will be shared after order confirmation. Collect between ${pickupHours} and pay by cash or UPI at pickup — no online payment was taken.`
             : codOrder
               ? `Your order is confirmed with cash on delivery. No online payment was taken; pay the seller when the order arrives.`
               : signedIn
@@ -630,7 +655,7 @@ export function CheckoutForm({
             <dt>{pickupOrder ? "Pickup" : "Delivery"}</dt>
             <dd>
               {pickupOrder
-                ? `Pickup from ${state.pickupSeller ?? "the seller"} · Banswara, Rajasthan · 10:00–19:00`
+                ? `Pickup from ${state.pickupSeller ?? "the seller"} · ${pickupPlace} · ${pickupHours}`
                 : "Standard · 3–5 business days"}
             </dd>
           </div>
@@ -747,7 +772,7 @@ export function CheckoutForm({
                 <strong>Pickup from the seller</strong>
                 <p>
                   {singleSeller
-                    ? `Collect from ${pickupSeller} in Banswara. Pay by cash or UPI at pickup.`
+                    ? `Collect from ${pickupSeller}. Pay by cash or UPI at pickup.`
                     : "Available when every item is from one seller."}
                 </p>
               </div>
@@ -767,11 +792,11 @@ export function CheckoutForm({
           ) : null}
           {fulfilment === "pickup" ? (
             <div className="notice">
-              <strong>Pickup from {pickupSeller}</strong>
+              <strong>Pickup from {quoted?.pickup?.pointName ?? pickupSeller}</strong>
               <p>
                 {quoted?.pickup
-                  ? `${quoted.pickup.city}, ${quoted.pickup.state} ${quoted.pickup.postalCode} · ${quoted.pickup.hours}. ${quoted.pickup.addressNote}`
-                  : "Banswara, Rajasthan 327001 · 10:00–19:00. The seller will share the exact pickup address after order confirmation."}{" "}
+                  ? `${quoted.pickup.pointName ? `${quoted.pickup.pointName} · ` : ""}${quoted.pickup.city}, ${quoted.pickup.state} ${quoted.pickup.postalCode} · ${quoted.pickup.hours}. ${quoted.pickup.addressNote}`
+                  : "The seller will share the exact pickup address after order confirmation."}{" "}
                 Pay by cash or UPI when you collect.
               </p>
             </div>

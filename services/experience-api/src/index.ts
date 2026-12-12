@@ -49,8 +49,9 @@ import {
 } from "./store/correlation-store.js";
 import { GuestCheckoutStore } from "./store/guest-checkout-store.js";
 import { CodStore, currentPeriod, type CodOrderDue } from "./store/cod-store.js";
-import { PickupStore } from "./store/pickup-store.js";
+import { PickupStore, type PickupResolution } from "./store/pickup-store.js";
 import { buildPickupImport } from "./pickup/importer.js";
+import { decidePickup, type PickupDecision } from "./pickup/coverage-mode.js";
 import {
   pickupCoverageCsvTemplate,
   pickupPointsCsvTemplate,
@@ -2162,6 +2163,8 @@ const CART_DELIVERY_LINES_KEY = "delivery_lines";
 const CART_DELIVERY_PINCODE_KEY = "delivery_pincode";
 const CART_FULFILMENT_MODE_KEY = "fulfilment_mode";
 const CART_PICKUP_KEY = "pickup";
+/** Buyer pincode the pickup decision was resolved against (Phase B). */
+const CART_PICKUP_PINCODE_KEY = "pickup_customer_pincode";
 
 /**
  * Seller-location pickup for v1. The seller's street address is deliberately not exposed at
@@ -2176,10 +2179,21 @@ export const PICKUP_LOCATION = {
   country_code: "in",
 } as const;
 
+/** Placeholder street line for pickup carts; never the real seller address. */
+export const PICKUP_ADDRESS_PLACEHOLDER =
+  "Pickup from seller — address shared after order";
+
 export const PICKUP_ADDRESS_NOTE =
   "The seller will share the exact pickup address after order confirmation.";
 
 export type FulfilmentMode = "delivery" | "pickup";
+
+/** Where the pickup point came from: coverage (`exact`, `pincode_default`, `seller_default`) or the v1 location. */
+export type PickupSource =
+  | "exact"
+  | "pincode_default"
+  | "seller_default"
+  | "legacy";
 
 export type CartPickup = {
   city: string;
@@ -2189,6 +2203,16 @@ export type CartPickup = {
   address_note: string;
   seller_id: string | null;
   seller_name: string | null;
+  /** Phase B: the resolved coverage point. Street address stays hidden until handoff. */
+  point_id: string | null;
+  point_code: string | null;
+  point_name: string | null;
+  /** Buyer pincode this pickup decision was resolved against. */
+  customer_pincode: string | null;
+  source: PickupSource;
+  /** Coverage upload batch that supplied the point, when there is one. */
+  batch_id: string | null;
+  coverage_mode: "legacy" | "pilot" | "enforced";
   address_shared_after_order: true;
 };
 
@@ -2295,6 +2319,8 @@ function pickupFromMetadata(cart: StoreCart): CartPickup | null {
   const raw = cart.metadata?.[CART_PICKUP_KEY];
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
   const value = raw as Record<string, unknown>;
+  const source = value.source;
+  const coverageMode = value.coverage_mode;
   return {
     city: typeof value.city === "string" ? value.city : PICKUP_LOCATION.city,
     state: typeof value.state === "string" ? value.state : PICKUP_LOCATION.province,
@@ -2307,6 +2333,20 @@ function pickupFromMetadata(cart: StoreCart): CartPickup | null {
       typeof value.address_note === "string" ? value.address_note : PICKUP_ADDRESS_NOTE,
     seller_id: typeof value.seller_id === "string" ? value.seller_id : null,
     seller_name: typeof value.seller_name === "string" ? value.seller_name : null,
+    point_id: typeof value.point_id === "string" ? value.point_id : null,
+    point_code: typeof value.point_code === "string" ? value.point_code : null,
+    point_name: typeof value.point_name === "string" ? value.point_name : null,
+    customer_pincode:
+      typeof value.customer_pincode === "string" ? value.customer_pincode : null,
+    source:
+      source === "exact" || source === "pincode_default" || source === "seller_default"
+        ? source
+        : "legacy",
+    batch_id: typeof value.batch_id === "string" ? value.batch_id : null,
+    coverage_mode:
+      coverageMode === "pilot" || coverageMode === "enforced"
+        ? coverageMode
+        : "legacy",
     address_shared_after_order: true,
   };
 }
@@ -2349,6 +2389,7 @@ function composeCartView(cart: StoreCart) {
     delivery: deliveryFromMetadata(cart),
     fulfilment_mode: fulfilmentModeOf(cart),
     pickup: pickupFromMetadata(cart),
+    pickup_coverage_mode: config.pickupCoverageMode,
     pickup_eligible: pickupFromMetadata(cart) !== null || sellerCountFromMetadata(cart) === 1,
     seller_count: sellerCountFromMetadata(cart),
     total: medusaToMinorOr(cart.total),
@@ -3307,7 +3348,7 @@ async function prepareGuestCart(input: {
       ? {
           first_name: input.firstName,
           last_name: input.lastName,
-          address_1: "Pickup from seller — address shared after order",
+          address_1: PICKUP_ADDRESS_PLACEHOLDER,
           city: PICKUP_LOCATION.city,
           province: PICKUP_LOCATION.province,
           postal_code: PICKUP_LOCATION.postal_code,
@@ -3339,7 +3380,9 @@ async function prepareGuestCart(input: {
       });
     }
   }
-  return pickup ? applyPickupForCart(cart.id) : applyDeliveryForCart(cart.id);
+  return pickup
+    ? applyPickupForCart(cart.id, input.postalCode)
+    : applyDeliveryForCart(cart.id);
 }
 
 async function applyDeliveryForCart(cartId: string): Promise<StoreCart> {
@@ -3431,13 +3474,140 @@ async function applyDeliveryForCart(cartId: string): Promise<StoreCart> {
 }
 
 /**
+ * Buyer pincode the pickup decision is resolved against.
+ *
+ * A pickup cart's Medusa shipping address is the pickup placeholder, so it is
+ * only a last resort: the pincode the buyer just entered wins, then the pincode
+ * stored when pickup was first applied.
+ */
+function pickupPincodeForCart(
+  cart: StoreCart,
+  explicit?: string | null,
+): string | null {
+  const stored = cart.metadata?.[CART_PICKUP_PINCODE_KEY];
+  const addressPincode = cart.shipping_address?.postal_code;
+  for (const candidate of [explicit, stored, addressPincode]) {
+    if (typeof candidate !== "string") continue;
+    const digits = candidate.replace(/\D/g, "");
+    if (/^\d{6}$/.test(digits)) return digits;
+  }
+  return null;
+}
+
+/** Cart line SKUs, falling back to the offer attached to each line. */
+async function cartPickupSkus(cart: StoreCart): Promise<Array<string | null>> {
+  const items = cart.items ?? [];
+  const direct = items.map((item) => item.sku ?? null);
+  if (direct.every((sku) => typeof sku === "string" && sku.length > 0)) {
+    return direct;
+  }
+  const productIds = [
+    ...new Set(
+      items
+        .map((item) => item.product_id)
+        .filter((id): id is string => typeof id === "string" && id.length > 0),
+    ),
+  ];
+  if (productIds.length === 0) return direct;
+  const offers = await medusa.listOffersByProducts(productIds, config.medusaRegionId);
+  const skuByOffer = new Map(offers.map((offer) => [offer.id, offer.sku ?? null]));
+  return items.map(
+    (item, index) =>
+      direct[index] ?? skuByOffer.get(item.metadata?.offer_id ?? "") ?? null,
+  );
+}
+
+/** Compose the cart/order `pickup` object from the coverage decision. */
+function pickupFromDecision(input: {
+  decision: Extract<PickupDecision, { action: "point" } | { action: "legacy" }>;
+  sellerId: string;
+  sellerName: string | null;
+  customerPincode: string | null;
+}): CartPickup {
+  const base: CartPickup = {
+    city: PICKUP_LOCATION.city,
+    state: PICKUP_LOCATION.province,
+    postal_code: PICKUP_LOCATION.postal_code,
+    hours: PICKUP_LOCATION.hours,
+    address_note: PICKUP_ADDRESS_NOTE,
+    seller_id: input.sellerId,
+    seller_name: input.sellerName,
+    point_id: null,
+    point_code: null,
+    point_name: null,
+    customer_pincode: input.customerPincode,
+    source: "legacy",
+    batch_id: null,
+    coverage_mode: config.pickupCoverageMode,
+    address_shared_after_order: true,
+  };
+  if (input.decision.action !== "point") return base;
+  const point = input.decision.point;
+  return {
+    ...base,
+    city: point.city || base.city,
+    state: point.state || base.state,
+    postal_code: point.pincode || base.postal_code,
+    hours: point.hours || base.hours,
+    point_id: point.id,
+    point_code: point.code,
+    point_name: point.name,
+    source: input.decision.source,
+    batch_id: input.decision.batchId,
+  };
+}
+
+/**
+ * Align the pickup cart's placeholder shipping address with the resolved point.
+ *
+ * v1 already treats the pickup location as the order's shipping address (that is
+ * what Tryton and the tax engine read), so a resolved point must replace the
+ * hardcoded Banswara line. The street line stays a placeholder.
+ */
+async function syncPickupShippingAddress(
+  cartId: string,
+  cart: StoreCart,
+  point: { city: string; state: string; pincode: string },
+): Promise<void> {
+  const address = cart.shipping_address;
+  if (!address || !cart.email) return;
+  if (
+    address.postal_code === point.pincode &&
+    address.city === point.city &&
+    (address.province ?? "") === point.state
+  ) {
+    return;
+  }
+  await medusa.updateCartCustomerDetails(cartId, {
+    email: cart.email,
+    shipping_address: {
+      first_name: address.first_name,
+      last_name: address.last_name,
+      address_1: PICKUP_ADDRESS_PLACEHOLDER,
+      ...(address.address_2 ? { address_2: address.address_2 } : {}),
+      city: point.city,
+      province: point.state,
+      postal_code: point.pincode,
+      country_code: "in",
+      ...(address.phone ? { phone: address.phone } : {}),
+    },
+  });
+}
+
+/**
  * Apply the zero-fee seller-location pickup option.
  *
  * v1 accepts pickup only when every line belongs to one seller. The buyer sees the pickup city,
  * state and collection window; the exact street address travels with the confirmed order. The
  * applied pickup method is authoritative, so delivery fees cannot leak into a pickup cart.
+ *
+ * Phase B: when `PICKUP_COVERAGE_MODE` is `pilot` or `enforced` the point comes from the coverage
+ * register for the buyer's pincode; `legacy` keeps the v1 hardcoded location.
  */
-async function applyPickupForCart(cartId: string): Promise<StoreCart> {
+async function applyPickupForCart(
+  cartId: string,
+  customerPincode?: string | null,
+): Promise<StoreCart> {
   const current = await medusa.getCart(cartId);
   const sellerIds = await resolveCartSellerIds(current);
   if (sellerIds.length !== 1) {
@@ -3459,25 +3629,50 @@ async function applyPickupForCart(cartId: string): Promise<StoreCart> {
       code: "pickup-unavailable",
     });
   }
+
+  const pincode = pickupPincodeForCart(current, customerPincode);
+  let resolution: PickupResolution | null = null;
+  if (config.pickupCoverageMode !== "legacy" && pincode) {
+    const skus = await cartPickupSkus(current);
+    resolution = await pickupStore.resolveForCart({
+      sellerId,
+      customerPincode: pincode,
+      lines: skus.map((sku) => ({ sku })),
+    });
+  }
+  const decision = decidePickup({
+    mode: config.pickupCoverageMode,
+    resolution,
+  });
+  if (decision.action === "refuse") {
+    throw Object.assign(new Error(decision.message), {
+      code: "pickup-unavailable",
+    });
+  }
+
   const alreadyApplied = (current.shipping_methods ?? []).some(
     (method) => method.shipping_option_id === option.id,
   );
   const cart = alreadyApplied ? current : await medusa.addShippingMethod(cartId, option.id);
   const sellerNames = await medusa.listSellerNames();
-  const pickup: CartPickup = {
-    city: PICKUP_LOCATION.city,
-    state: PICKUP_LOCATION.province,
-    postal_code: PICKUP_LOCATION.postal_code,
-    hours: PICKUP_LOCATION.hours,
-    address_note: PICKUP_ADDRESS_NOTE,
-    seller_id: sellerId,
-    seller_name: sellerNames[sellerId] ?? null,
-    address_shared_after_order: true,
-  };
+  const pickup = pickupFromDecision({
+    decision,
+    sellerId,
+    sellerName: sellerNames[sellerId] ?? null,
+    customerPincode: pincode,
+  });
+  // The pickup location is the order's shipping address (v1 semantics), so the
+  // placeholder row is replaced for every pickup cart, covered or legacy.
+  await syncPickupShippingAddress(cartId, cart, {
+    city: pickup.city,
+    state: pickup.state,
+    pincode: pickup.postal_code,
+  });
   return medusa.updateCartMetadata(cartId, {
     ...(cart.metadata ?? {}),
     [CART_FULFILMENT_MODE_KEY]: "pickup",
     [CART_PICKUP_KEY]: pickup,
+    [CART_PICKUP_PINCODE_KEY]: pincode,
     // A pickup cart has no delivery fee lines; keeping these empty makes every
     // existing "delivery total" reader render zero without special cases.
     [CART_DELIVERY_LINES_KEY]: [],
@@ -3843,7 +4038,7 @@ async function prepareCodCart(input: CodCartInput): Promise<{
       ? {
           first_name: input.firstName,
           last_name: input.lastName,
-          address_1: "Pickup from seller — address shared after order",
+          address_1: PICKUP_ADDRESS_PLACEHOLDER,
           city: PICKUP_LOCATION.city,
           province: PICKUP_LOCATION.province,
           postal_code: PICKUP_LOCATION.postal_code,
@@ -3876,7 +4071,7 @@ async function prepareCodCart(input: CodCartInput): Promise<{
     }
   }
   const delivered = pickup
-    ? await applyPickupForCart(cart.id)
+    ? await applyPickupForCart(cart.id, input.postalCode)
     : await applyDeliveryForCart(cart.id);
   const totalMinor = medusaToMinor(delivered.total) ?? 0;
   if (totalMinor <= 0) {
@@ -11126,7 +11321,7 @@ ${input.body}
       // customer visits checkout.
       const cart =
         fulfilment === "pickup"
-          ? await applyPickupForCart(cartId)
+          ? await applyPickupForCart(cartId, address.postal_code)
           : await applyDeliveryForCart(cartId);
       return json({
         ...composeCartView(cart),
@@ -11192,14 +11387,118 @@ ${input.body}
     }
   }
 
+  // GET /v1/pickup/availability?sku=..&pincode=..[&seller=..]
+  // Public and read-only: the product page asks before a cart exists. Only the
+  // coverage point is reported — the legacy Banswara fallback is true for every
+  // pincode and would mislead buyers outside the pilot area.
+  if (url.pathname === "/v1/pickup/availability" && req.method === "GET") {
+    const pincode = (url.searchParams.get("pincode") ?? "").replace(/\D/g, "").slice(0, 6);
+    const sku = (url.searchParams.get("sku") ?? "").trim().toUpperCase();
+    const sellerParam = (url.searchParams.get("seller") ?? "").trim();
+    const mode = config.pickupCoverageMode;
+    const request = { sku: sku || null, customer_pincode: pincode, mode };
+    if (!/^\d{6}$/.test(pincode)) {
+      return problem(400, "invalid-pincode", "A six-digit pincode is required.");
+    }
+    if (!sku && !sellerParam) {
+      return problem(400, "invalid-request", "Pass sku (and optionally seller) to check pickup.");
+    }
+    if (mode === "legacy") {
+      return json({
+        ...request,
+        available: false,
+        reason: "coverage_disabled",
+        message: "Pickup coverage is not enabled for this store.",
+      });
+    }
+    try {
+      let sellerId = sellerParam || null;
+      if (!sellerId && sku) {
+        const offers = await medusa.listOffersBySkus([sku]);
+        const sellers = [
+          ...new Set(
+            offers
+              .map((offer) => offer.seller_id)
+              .filter((id): id is string => typeof id === "string" && id.length > 0),
+          ),
+        ];
+        if (sellers.length !== 1) {
+          return json({
+            ...request,
+            available: false,
+            reason: "seller_ambiguous",
+            message:
+              sellers.length === 0
+                ? "No seller currently offers this SKU."
+                : "More than one seller offers this SKU; pass seller to check pickup.",
+            sellers,
+          });
+        }
+        sellerId = sellers[0];
+      }
+      if (!sellerId) {
+        return json({
+          ...request,
+          available: false,
+          reason: "seller_missing",
+          message: "A seller is required to check pickup.",
+        });
+      }
+      const resolution = await pickupStore.resolveForCart({
+        sellerId,
+        customerPincode: pincode,
+        lines: [{ sku: sku || null }],
+      });
+      if (!resolution.eligible) {
+        return json({
+          ...request,
+          available: false,
+          seller_id: sellerId,
+          reason: resolution.reason,
+          message: resolution.message,
+        });
+      }
+      const point = resolution.point;
+      return json({
+        ...request,
+        available: true,
+        seller_id: sellerId,
+        source: resolution.source,
+        batch_id: resolution.batch_id,
+        point: {
+          id: point.id,
+          code: point.code,
+          name: point.name,
+          city: point.city,
+          state: point.state,
+          pincode: point.pincode,
+          hours: point.hours,
+          phone: point.phone,
+        },
+      });
+    } catch (error) {
+      return problem(502, "upstream-error", (error as Error).message);
+    }
+  }
+
   // POST /v1/carts/{cartId}/pickup — apply the zero-fee seller-location pickup method.
   const cartPickup = url.pathname.match(/^\/v1\/carts\/([^/]+)\/pickup$/);
   if (cartPickup && req.method === "POST") {
     const cartId = cartPickup[1];
     const authenticated = await authorizeCheckoutOwner(req, cartId);
     if ("response" in authenticated) return authenticated.response;
+    // The buyer pincode is the coverage key, so accept it with the request and
+    // fall back to the cart's own details.
+    let pickupBody: { postalCode?: string } = {};
     try {
-      const cart = await applyPickupForCart(cartId);
+      pickupBody = (await req.clone().json()) as { postalCode?: string };
+    } catch {
+      pickupBody = {};
+    }
+    const pickupPincode =
+      pickupBody.postalCode ?? url.searchParams.get("postalCode") ?? null;
+    try {
+      const cart = await applyPickupForCart(cartId, pickupPincode);
       return json({
         ...composeCartView(cart),
         environment: config.environment,

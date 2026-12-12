@@ -102,6 +102,8 @@ export type PickupResolution =
       eligible: true;
       point: PickupPoint;
       source: "exact" | "pincode_default" | "seller_default";
+      /** Upload batch that created the winning coverage row, when it has one. */
+      batch_id: string | null;
     }
   | {
       eligible: false;
@@ -747,6 +749,7 @@ export class PickupStore {
     const resolved: Array<{
       point: PickupPoint;
       source: "exact" | "pincode_default" | "seller_default";
+      batchId: string | null;
     }> = [];
     for (const line of input.lines) {
       const sku = line.sku?.trim().toUpperCase() ?? "";
@@ -779,6 +782,7 @@ export class PickupStore {
       }
       resolved.push({
         source,
+        batchId: nullableText(row.batch_id),
         point: {
           id: text(row.pickup_point_id),
           seller_id: input.sellerId,
@@ -818,6 +822,7 @@ export class PickupStore {
       eligible: true,
       point: first.point,
       source: first.source,
+      batch_id: first.batchId,
     };
   }
 

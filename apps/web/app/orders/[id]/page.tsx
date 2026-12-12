@@ -83,8 +83,11 @@ export default async function OrderDetailPage({
           <article className="detail-card">
             <h2>Pickup</h2>
             <p>
-              <strong>{order.pickup.seller_name ?? "Seller pickup"}</strong>
+              <strong>{order.pickup.point_name ?? order.pickup.seller_name ?? "Seller pickup"}</strong>
             </p>
+            {order.pickup.point_name && order.pickup.seller_name ? (
+              <p className="muted">Sold by {order.pickup.seller_name}</p>
+            ) : null}
             <p className="muted">
               {[order.pickup.city, order.pickup.state, order.pickup.postal_code]
                 .filter(Boolean)

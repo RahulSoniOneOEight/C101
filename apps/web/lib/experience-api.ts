@@ -133,6 +133,50 @@ export interface Serviceability {
   reason: string | null;
 }
 
+/** Pickup availability for one SKU at the buyer's pincode (Phase B coverage). */
+export interface PickupAvailability {
+  available: boolean;
+  mode: "legacy" | "pilot" | "enforced";
+  sku: string | null;
+  customer_pincode: string | null;
+  seller_id?: string | null;
+  source?: "exact" | "pincode_default" | "seller_default";
+  reason?: string | null;
+  message?: string | null;
+  point?: {
+    id: string;
+    code: string;
+    name: string;
+    city: string;
+    state: string;
+    pincode: string;
+    hours: string;
+    phone: string | null;
+  } | null;
+}
+
+/**
+ * Pickup point availability for a product page. Public and non-blocking: the
+ * caller renders nothing when this fails or reports `available: false`.
+ */
+export async function checkPickupAvailability(input: {
+  sku?: string | null;
+  pincode: string;
+  sellerId?: string | null;
+}): Promise<PickupAvailability | null> {
+  const pincode = (input.pincode ?? "").replace(/\D/g, "");
+  if (!/^\d{6}$/.test(pincode)) return null;
+  if (!input.sku && !input.sellerId) return null;
+  const params = new URLSearchParams({ pincode });
+  if (input.sku) params.set("sku", input.sku);
+  if (input.sellerId) params.set("seller", input.sellerId);
+  try {
+    return await call<PickupAvailability>(`/v1/pickup/availability?${params.toString()}`);
+  } catch {
+    return null;
+  }
+}
+
 /** Staging logistics promise for a postal code (same endpoint as the Flutter fulfilment card). */
 export async function checkServiceability(postcode: string): Promise<Serviceability> {
   return call<Serviceability>(
@@ -484,6 +528,8 @@ export interface CustomerOrderSummary {
     hours?: string;
     address_note?: string;
     seller_name?: string | null;
+    point_name?: string | null;
+    point_code?: string | null;
   } | null;
   test_data: true;
   lines: CustomerOrderLine[];
@@ -1329,8 +1375,12 @@ export interface CartQuote {
     addressNote: string;
     sellerId: string | null;
     sellerName: string | null;
+    pointName: string | null;
+    pointCode: string | null;
+    source: "exact" | "pincode_default" | "seller_default" | "legacy";
     addressSharedAfterOrder: boolean;
   } | null;
+  pickupCoverageMode?: "legacy" | "pilot" | "enforced";
 }
 
 interface CartView {
@@ -1343,6 +1393,7 @@ interface CartView {
   currency_code?: string;
   fulfilment_mode?: "delivery" | "pickup";
   pickup_eligible?: boolean;
+  pickup_coverage_mode?: "legacy" | "pilot" | "enforced";
   seller_count?: number;
   pickup?: {
     city?: unknown;
@@ -1352,6 +1403,13 @@ interface CartView {
     address_note?: unknown;
     seller_id?: unknown;
     seller_name?: unknown;
+    point_id?: unknown;
+    point_code?: unknown;
+    point_name?: unknown;
+    customer_pincode?: unknown;
+    source?: unknown;
+    batch_id?: unknown;
+    coverage_mode?: unknown;
   } | null;
   promotions?: { code?: unknown; label?: unknown; is_automatic?: unknown }[];
   auto_offer?: { code?: unknown; label?: unknown } | null;
@@ -1417,9 +1475,11 @@ export async function quoteCart(
               first_name: "Pickup",
               last_name: "Buyer",
               address_1: "Pickup from seller - address shared after order",
-              city: "Banswara",
+              // The buyer's pincode is the coverage key. The API replaces this
+              // placeholder row with the resolved pickup point address.
+              city: "Pickup",
               province: "Rajasthan",
-              postal_code: "327001",
+              postal_code: /^\d{6}$/.test(input.postalCode) ? input.postalCode : "327001",
               country_code: "IN",
             }
           : {
@@ -1517,9 +1577,23 @@ function cartQuoteFromView(view: CartView, fallbackItemCount = 0): CartQuote {
               typeof view.pickup.seller_id === "string" ? view.pickup.seller_id : null,
             sellerName:
               typeof view.pickup.seller_name === "string" ? view.pickup.seller_name : null,
+            pointName:
+              typeof view.pickup.point_name === "string" ? view.pickup.point_name : null,
+            pointCode:
+              typeof view.pickup.point_code === "string" ? view.pickup.point_code : null,
+            source:
+              view.pickup.source === "exact" ||
+              view.pickup.source === "pincode_default" ||
+              view.pickup.source === "seller_default"
+                ? view.pickup.source
+                : "legacy",
             addressSharedAfterOrder: true,
           }
         : null,
+    pickupCoverageMode:
+      view.pickup_coverage_mode === "pilot" || view.pickup_coverage_mode === "enforced"
+        ? view.pickup_coverage_mode
+        : "legacy",
   };
 }
 

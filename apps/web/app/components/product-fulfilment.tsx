@@ -14,10 +14,30 @@ type PromiseState =
   | { status: "ready"; serviceable: boolean; etaDays: number }
   | { status: "error" };
 
-export function ProductFulfilment() {
+type PickupPointView = {
+  name: string;
+  city: string;
+  state: string;
+  pincode: string;
+  hours: string;
+};
+
+type PickupState =
+  | { status: "loading" }
+  | { status: "ready"; available: boolean; point: PickupPointView | null }
+  | { status: "error" };
+
+export function ProductFulfilment({
+  sku,
+  sellerId,
+}: {
+  sku?: string | null;
+  sellerId?: string | null;
+} = {}) {
   const [address, setAddress] = useState<DeliveryAddress>(DEFAULT_DELIVERY);
   const [mode, setMode] = useState<Mode>("delivery");
   const [promise, setPromise] = useState<PromiseState>({ status: "loading" });
+  const [pickup, setPickup] = useState<PickupState>({ status: "loading" });
 
   useEffect(() => {
     const sync = () => setAddress(readDeliveryAddress());
@@ -58,6 +78,62 @@ export function ProductFulfilment() {
       });
     return () => controller.abort();
   }, [address.pincode, mode]);
+
+  // Pickup coverage is resolved against the buyer's pincode, so it only runs
+  // when the pickup tab is open. A failure never blocks the product page.
+  useEffect(() => {
+    if (mode !== "pickup") return;
+    if (!sku && !sellerId) {
+      setPickup({ status: "ready", available: false, point: null });
+      return;
+    }
+    if (!/^\d{6}$/.test(address.pincode)) {
+      setPickup({ status: "ready", available: false, point: null });
+      return;
+    }
+    const controller = new AbortController();
+    setPickup({ status: "loading" });
+    const params = new URLSearchParams({ pincode: address.pincode });
+    if (sku) params.set("sku", sku);
+    if (sellerId) params.set("seller", sellerId);
+    fetch(`/api/pickup/availability?${params.toString()}`, {
+      signal: controller.signal,
+      cache: "no-store",
+    })
+      .then(async (response) => {
+        const data = (await response.json()) as {
+          available?: boolean;
+          point?: {
+            name?: string;
+            city?: string;
+            state?: string;
+            pincode?: string;
+            hours?: string;
+          } | null;
+          error?: string;
+        };
+        if (!response.ok) throw new Error(data.error ?? "Pickup could not be checked.");
+        const point = data.available && data.point ? data.point : null;
+        setPickup({
+          status: "ready",
+          available: Boolean(point),
+          point: point
+            ? {
+                name: typeof point.name === "string" ? point.name : "",
+                city: typeof point.city === "string" ? point.city : "",
+                state: typeof point.state === "string" ? point.state : "",
+                pincode: typeof point.pincode === "string" ? point.pincode : "",
+                hours: typeof point.hours === "string" ? point.hours : "",
+              }
+            : null,
+        });
+      })
+      .catch((error) => {
+        if ((error as Error).name === "AbortError") return;
+        setPickup({ status: "error" });
+      });
+    return () => controller.abort();
+  }, [address.pincode, mode, sku, sellerId]);
 
   return (
     <div className="fulfilment-card">
@@ -112,11 +188,31 @@ export function ProductFulfilment() {
         <div className="fulfilment-body">
           <div>
             <span className="eyebrow">Pickup point</span>
-            <strong>BazarBee staging collection desk</strong>
-            <p className="fulfilment-note">
-              Bhiwadi, Rajasthan 301019 · Mon–Sat, 9:00–18:00. Pickup ordering is gated in staging.
-            </p>
+            {pickup.status === "loading" ? (
+              <p className="fulfilment-note">Checking pickup for {address.pincode}…</p>
+            ) : pickup.status === "ready" && pickup.available && pickup.point ? (
+              <>
+                <strong>{pickup.point.name || address.city}</strong>
+                <p className="fulfilment-note">
+                  {pickup.point.city}, {pickup.point.state} {pickup.point.pincode} ·{" "}
+                  {pickup.point.hours}. The seller shares the exact street address after
+                  order confirmation.
+                </p>
+              </>
+            ) : (
+              <p className="fulfilment-note">
+                Pickup is not available for {address.pincode || "this pincode"}. Choose delivery
+                or change your pincode.
+              </p>
+            )}
           </div>
+          <button
+            type="button"
+            className="text-button"
+            onClick={() => window.dispatchEvent(new Event("bazarbee:open-address"))}
+          >
+            Change
+          </button>
         </div>
       )}
     </div>

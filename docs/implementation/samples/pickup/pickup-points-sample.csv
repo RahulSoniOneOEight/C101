@@ -1,0 +1,4 @@
+seller_code,point_code,point_name,address_1,address_2,city,state,point_pincode,phone,hours,active
+buildmaster-supplies,banswara-main,BuildMaster Banswara pickup counter,12 Industrial Area,Behind the bus depot,Banswara,Rajasthan,327001,9876500001,10:00-19:00,true
+buildmaster-supplies,udaipur-hub,BuildMaster Udaipur hub,Plot 44 Transport Nagar,,Udaipur,Rajasthan,313001,9876500002,09:30-18:30,true
+aquaflow-supplies,kota-store,AquaFlow Kota store,7 Rampura Road,Opposite the water tank,Kota,Rajasthan,324001,9876500003,10:00-20:00,true

@@ -82,6 +82,8 @@ export interface Config {
   pilotExpectedUserCount?: number;
   /** `pilot` keeps the staging allowlist; `directory` uses the customer identity table. */
   identityMode: "pilot" | "directory";
+  /** Pickup coverage rollout: legacy (hardcoded location), pilot, enforced. */
+  pickupCoverageMode: "legacy" | "pilot" | "enforced";
   /** Lifetime of a customer-realm session. */
   customerSessionTtlSeconds: number;
   /** Ops TOTP gate: off (not wired), shadow (evaluate and log only), enforce. */
@@ -259,6 +261,15 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     }
   }
 
+  const pickupCoverageMode = (env.PICKUP_COVERAGE_MODE ?? "legacy").trim().toLowerCase();
+  if (
+    pickupCoverageMode !== "legacy" &&
+    pickupCoverageMode !== "pilot" &&
+    pickupCoverageMode !== "enforced"
+  ) {
+    throw new Error("PICKUP_COVERAGE_MODE must be legacy, pilot or enforced.");
+  }
+
   const opsTotpGate = (env.OPS_TOTP_GATE ?? "off").trim();
   if (opsTotpGate !== "off" && opsTotpGate !== "shadow" && opsTotpGate !== "enforce") {
     throw new Error("OPS_TOTP_GATE must be off, shadow or enforce.");
@@ -434,6 +445,7 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     pilotRoleAssignmentsJson: env.PILOT_ROLE_ASSIGNMENTS_JSON,
     pilotExpectedUserCount: expectedPilotUsers,
     identityMode,
+    pickupCoverageMode,
     customerSessionTtlSeconds: positiveInteger(
       env.CUSTOMER_SESSION_TTL_SECONDS,
       2_592_000,

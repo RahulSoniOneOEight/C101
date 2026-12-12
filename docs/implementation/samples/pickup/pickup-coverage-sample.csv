@@ -1,0 +1,9 @@
+seller_code,sku,customer_pincode,point_code,active
+buildmaster-supplies,2MY47-HR,327001,banswara-main,true
+buildmaster-supplies,2QZCF,327001,banswara-main,true
+buildmaster-supplies,*,327001,banswara-main,true
+buildmaster-supplies,2SPMZ-BM,313001,udaipur-hub,true
+buildmaster-supplies,*,313001,udaipur-hub,true
+buildmaster-supplies,*,*,banswara-main,true
+aquaflow-supplies,2MY47-HR-AF,324001,kota-store,true
+aquaflow-supplies,*,324001,kota-store,true
