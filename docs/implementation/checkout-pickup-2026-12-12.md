@@ -129,7 +129,7 @@ Mercur's storefront contract needs the option linked to its seller in
 | Live web proxy quote | 200; `fulfilmentMode=pickup`, `shipping=0`, pickup metadata returned |
 | Live web checkout bundle | `/_next/static/chunks/app/checkout/page-71c9092c1f2db063.js` contains `Place pickup order` |
 | Live delivery regression | 200; shipping 9900, `fulfilment_mode=delivery`, `pickup_eligible=true` |
-| Flutter production artifact | `1e95150b-pickup`; `main.dart.js` SHA-256 `9ecd0419007e8cd1d5a5037816699401cbd601e108884ae363393ff38a11ca70` |
+| Flutter production artifact | `b3a5e0e4-pickup`; `main.dart.js` SHA-256 `5bebb2382fca19b7b5f6ef61748db1334a9cc6a3382d68ffa260463f9caa9941` |
 | Event workers | ready on :9030 |
 | Containers | experience-api, web, flutter healthy; event workers running |
 
@@ -147,9 +147,14 @@ not depend on a seller street address.
 - Web: `bazarbee-prod-web:1e95150b-pickup`
   (`sha256:6d9448ddb16846f83f5ef254b54623ea85e4eb07038abb88469e2f4ba640dd17`).
 - Flutter artifact:
-  `/opt/bazarbee-production/artifacts/flutter-1e95150b-20261212T044249Z`,
-  bundle `main.dart.js` SHA-256
-  `9ecd0419007e8cd1d5a5037816699401cbd601e108884ae363393ff38a11ca70`.
+  `/opt/bazarbee-production/artifacts/flutter-b3a5e0e4-20261212T045435Z`,
+  build `b3a5e0e4-pickup`, bundle `main.dart.js` SHA-256
+  `5bebb2382fca19b7b5f6ef61748db1334a9cc6a3382d68ffa260463f9caa9941`.
+  The Flutter-only follow-up commit `b3a5e0e4` reads the applied pickup
+  seller name from the cart response, so checkout shows “Pickup from
+  [seller]” instead of the generic fallback.
+- Flutter-only env backup:
+  `/opt/bazarbee-production/.env.bak-pickup-flutter-20261212T045441Z`.
 - `production-pin-guard.sh` accepted both tags on
   `feat/product-media-upload`.
 - Pickup options already existed in Medusa (created and verified before the API
