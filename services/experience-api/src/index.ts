@@ -2239,6 +2239,47 @@ function cartSellerIds(cart: StoreCart): string[] {
   ];
 }
 
+/**
+ * Resolve the sellers represented by a cart.
+ *
+ * Store cart lines often omit `seller_id`; the offer behind each line is
+ * authoritative. The direct field is preferred when present so a cart with
+ * seller metadata avoids an upstream lookup.
+ */
+async function resolveCartSellerIds(cart: StoreCart): Promise<string[]> {
+  const direct = cartSellerIds(cart);
+  if (direct.length > 0) return direct;
+  const productIds = [
+    ...new Set(
+      (cart.items ?? [])
+        .map((item) => item.product_id)
+        .filter((productId): productId is string => typeof productId === "string" && productId.length > 0),
+    ),
+  ];
+  if (productIds.length === 0) return [];
+  const offers = await medusa.listOffersByProducts(productIds, config.medusaRegionId);
+  const offerById = new Map(offers.map((offer) => [offer.id, offer]));
+  return [
+    ...new Set(
+      (cart.items ?? [])
+        .map((item) => {
+          const offerId = item.metadata?.offer_id;
+          return typeof offerId === "string" ? offerById.get(offerId)?.seller_id : null;
+        })
+        .filter((sellerId): sellerId is string => typeof sellerId === "string" && sellerId.length > 0),
+    ),
+  ];
+}
+
+function sellerCountFromMetadata(cart: StoreCart): number {
+  if (pickupFromMetadata(cart)) return 1;
+  return new Set(
+    deliveryFromMetadata(cart)
+      .lines.map((line) => line.seller_id)
+      .filter((sellerId): sellerId is string => typeof sellerId === "string" && sellerId.length > 0),
+  ).size;
+}
+
 function fulfilmentModeOf(cart: StoreCart): FulfilmentMode {
   return cart.metadata?.[CART_FULFILMENT_MODE_KEY] === "pickup" ? "pickup" : "delivery";
 }
@@ -2301,8 +2342,8 @@ function composeCartView(cart: StoreCart) {
     delivery: deliveryFromMetadata(cart),
     fulfilment_mode: fulfilmentModeOf(cart),
     pickup: pickupFromMetadata(cart),
-    pickup_eligible: cartSellerIds(cart).length === 1,
-    seller_count: cartSellerIds(cart).length,
+    pickup_eligible: pickupFromMetadata(cart) !== null || sellerCountFromMetadata(cart) === 1,
+    seller_count: sellerCountFromMetadata(cart),
     total: medusaToMinorOr(cart.total),
     shipping_total: medusaToMinorOr(cart.shipping_total),
     // Stable storefront semantics: "subtotal" is products only. Preserve the
@@ -3088,7 +3129,7 @@ async function applyDeliveryForCart(cartId: string): Promise<StoreCart> {
  */
 async function applyPickupForCart(cartId: string): Promise<StoreCart> {
   const current = await medusa.getCart(cartId);
-  const sellerIds = cartSellerIds(current);
+  const sellerIds = await resolveCartSellerIds(current);
   if (sellerIds.length !== 1) {
     throw Object.assign(
       new Error("Pickup is available only when every item in the cart is from one seller."),
