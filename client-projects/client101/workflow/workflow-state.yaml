@@ -949,3 +949,55 @@ active_changes:
     - real-authenticated-seller-login-logout
     - seller-list-pagination
   production_release: not-deployed
+
+- change_id: CHG-110
+  status: implemented-local-qc-awaiting-release-approval
+  approval_required: true
+  implementation_authorized: true
+  production_release_authorized: false
+  scope: product-image-bulk-cleanup-fix
+  extends: CHG-100
+  lane: A
+  proposal: client-projects/client101/changes/CHG-110.yaml
+  evidence: client-projects/client101/evidence/CHG-110/bulk-upload-cleanup-fix-qc.md
+  qc:
+    unit_tests: 11-pass
+    admin_build: pass
+    changed_file_lint: pass
+    update_images_shared_file: pass-no-discard
+    update_images_orphan: pass-discarded
+    import_csv_regression: pass-8-of-8
+    page_errors: 0
+  files_changed:
+    - services/backend/apps/admin/src/lib/product-image-cleanup.ts
+    - services/backend/apps/admin/src/routes/products/images/page.tsx
+    - services/backend/apps/admin/src/routes/products/import/page.tsx
+    - services/backend/apps/admin/tests/product-image-upload-cleanup.test.ts
+  production_release: not-deployed
+
+- change_id: CHG-111
+  status: implemented-local-qc-awaiting-release-approval
+  approval_required: true
+  implementation_authorized: true
+  production_release_authorized: false
+  scope: ops-staff-invite-reissue
+  lane: B
+  proposal: client-projects/client101/changes/CHG-111.yaml
+  evidence: client-projects/client101/evidence/CHG-111/staff-invite-reissue-qc.md
+  qc:
+    typecheck: pass
+    medusa_invites_test: pass-7-checks
+    staff_pages_test: pass-5-checks
+    staff_page_test: pass
+    staff_policy_test: pass
+    offboard_guard_test: pass
+    ops_pages_test: pass
+    visual_qc: pass
+  files_changed:
+    - services/experience-api/src/auth/medusa-invites.ts
+    - services/experience-api/src/auth/ops-offboard.ts
+    - services/experience-api/src/auth/ops-pages.ts
+    - services/experience-api/src/index.ts
+    - services/experience-api/src/scripts/medusa-invites-test.ts
+    - services/experience-api/src/scripts/ops-staff-pages-test.ts
+  production_release: not-deployed

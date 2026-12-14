@@ -39,6 +39,23 @@ const staff: OpsStaff[] = [
     disabledAt: null,
     disabledBy: null,
   },
+  {
+    id: "ops_3",
+    email: "former@example.com",
+    name: "Former Operator",
+    roles: ["support_operator"],
+    status: "disabled",
+    totpEnrolled: false,
+    totpConfirmedAt: null,
+    recoveryCodesRemaining: 0,
+    failedAttempts: 0,
+    lockedUntil: null,
+    createdBy: "owner@example.com",
+    createdAt: now,
+    lastLoginAt: null,
+    disabledAt: now,
+    disabledBy: "owner@example.com",
+  },
 ];
 
 const requests: OpsStaffRequest[] = [
@@ -96,14 +113,48 @@ assert.ok(page.includes("&lt;script&gt;"));
 assert.ok(page.includes("enrolled"));
 assert.ok(page.includes("not enrolled"));
 assert.ok(page.includes("Invited finance@example.com"));
-assert.ok(page.includes("Pending second approval"));
+assert.ok(page.includes("Approvals"));
+assert.equal(page.includes("Pending second approval"), false, "stale two-person policy copy is gone");
+assert.equal(
+  page.includes("do not add a second superadmin"),
+  false,
+  "old footer warning is gone",
+);
+assert.ok(page.includes("Changes apply immediately"));
+assert.ok(page.includes("last active superadmin cannot be disabled"));
 assert.ok(page.includes("newlead@example.com"));
 assert.ok(page.includes("Awaiting another active superadmin."));
 assert.ok(page.includes('action="/ops/staff/approvals"'));
 assert.ok(page.includes('value="approved"'));
 assert.ok(page.includes('value="rejected"'));
 assert.ok(page.includes("add ERP access"));
+assert.equal(
+  (page.match(/value="reissue-invite"/g) ?? []).length,
+  2,
+  "Reissue invite is offered on active and invited rows, not disabled ones",
+);
+assert.ok(page.includes("Reissue invite"));
 console.log("PASS staff page renders people, roles, approval requests, forms and escapes names");
+
+const reissuedPage = opsStaffPage({
+  actorEmail: "owner@example.com",
+  staff,
+  requests: [],
+  csrf: "csrf-token",
+  message: "Reissued the Mercur invite for finance@example.com.",
+  reportTitle: "Invite steps",
+  report: [
+    { label: "mercur invite", ok: true, detail: "inv_new (replaced 1 old invite)" },
+    { label: "invite email", ok: true, detail: "sent" },
+  ],
+  inviteEmail: "finance@example.com",
+  inviteUrl: "https://ops.example/dashboard/invite?token=xyz",
+});
+assert.ok(reissuedPage.includes("Invite steps"));
+assert.equal(reissuedPage.includes("Access removal"), false);
+assert.ok(reissuedPage.includes("replaced 1 old invite"));
+assert.ok(reissuedPage.includes("Copy link"));
+console.log("PASS staff page renders the reissue report under its own title");
 
 const invitedPage = opsStaffPage({
   actorEmail: "owner@example.com",

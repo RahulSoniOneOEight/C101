@@ -952,19 +952,33 @@ async function syncOpsStaff(person: OpsStaff): Promise<string | null> {
 }
 
 type MercurInviteResult =
-  | { status: "created"; id: string; url: string }
+  | { status: "created"; id: string; url: string; replacedInviteIds: string[] }
   | { status: "unavailable" }
   | { status: "failed"; error: string };
 
 async function createMercurInvite(email: string): Promise<MercurInviteResult> {
   if (!opsContext?.medusaInvites) return { status: "unavailable" };
   try {
-    const invite = await opsContext.medusaInvites.createInvite(email);
-    return { status: "created", id: invite.id, url: invite.url };
+    // Mercur rejects a second invite while one exists (even an expired one), so a fresh invite
+    // replaces any pending invite the address still has instead of failing the whole step.
+    const invite = await opsContext.medusaInvites.reissueInvite(email);
+    return {
+      status: "created",
+      id: invite.id,
+      url: invite.url,
+      replacedInviteIds: invite.replacedInviteIds ?? [],
+    };
   } catch (error) {
     console.error("[ops-invite] Mercur invite failed:", email, (error as Error).message);
     return { status: "failed", error: (error as Error).message };
   }
+}
+
+function inviteCreatedDetail(id: string, replacedInviteIds: readonly string[]): string {
+  const replaced = replacedInviteIds.length;
+  return replaced > 0
+    ? `${id} (replaced ${replaced} old invite${replaced === 1 ? "" : "s"})`
+    : id;
 }
 
 /**
@@ -1009,6 +1023,7 @@ async function renderStaffPage(
     inviteEmail?: string;
     inviteWarning?: string;
     report?: { label: string; ok: boolean; detail: string }[];
+    reportTitle?: string;
     undo?: { email: string; status: "active" | "disabled" };
     inviteAnother?: boolean;
     auditEmail?: string;
@@ -5217,7 +5232,7 @@ async function handle(req: Request, url: URL, cid: string): Promise<Response> {
           ok: mercur.status === "created",
           detail:
             mercur.status === "created"
-              ? mercur.id
+              ? inviteCreatedDetail(mercur.id, mercur.replacedInviteIds)
               : mercur.status === "failed"
                 ? mercur.error
                 : "invite automation is not configured",
@@ -5233,9 +5248,60 @@ async function handle(req: Request, url: URL, cid: string): Promise<Response> {
         return renderStaffPage(auth.actor, {
           message: `Invited ${created.email}.`,
           report: steps,
+          reportTitle: "Invite steps",
           inviteAnother: true,
           inviteEmail: created.email,
           inviteUrl: mercur.status === "created" ? mercur.url : undefined,
+        });
+      }
+      if (action === "reissue-invite") {
+        const target = await opsContext.staff.get(email);
+        if (!target) return back("error", "Staff user not found.");
+        if (target.status === "disabled") {
+          return back("error", "Restore access before reissuing an invite for a disabled account.");
+        }
+        const mercur = await createMercurInvite(target.email);
+        if (mercur.status !== "created") {
+          return renderStaffPage(auth.actor, {
+            error: `Could not reissue the invite for ${target.email}.`,
+            reportTitle: "Invite steps",
+            report: [
+              {
+                label: "mercur invite",
+                ok: false,
+                detail:
+                  mercur.status === "failed"
+                    ? mercur.error
+                    : "invite automation is not configured",
+              },
+            ],
+          });
+        }
+        const emailWarning = await sendStaffInviteEmail({
+          email: target.email,
+          name: target.name,
+          inviteUrl: mercur.url,
+        });
+        await opsContext.staff.recordEvent(
+          target.email,
+          auth.actor.email,
+          "staff.invite_reissued",
+          reason,
+          { invite_id: mercur.id, replaced_invite_ids: mercur.replacedInviteIds, email_sent: !emailWarning },
+        );
+        return renderStaffPage(auth.actor, {
+          message: `Reissued the Mercur invite for ${target.email}.`,
+          reportTitle: "Invite steps",
+          report: [
+            {
+              label: "mercur invite",
+              ok: true,
+              detail: inviteCreatedDetail(mercur.id, mercur.replacedInviteIds),
+            },
+            { label: "invite email", ok: !emailWarning, detail: emailWarning ?? "sent" },
+          ],
+          inviteEmail: target.email,
+          inviteUrl: mercur.url,
         });
       }
       if (action === "offboard") {

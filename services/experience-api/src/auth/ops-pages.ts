@@ -272,6 +272,17 @@ function staffRow(person: OpsStaff, csrf: string): string {
           <input type="hidden" name="csrf" value="${escapeHtml(csrf)}" />
           <button type="submit">${statusLabel}</button>
         </form>
+        ${
+          person.status !== "disabled"
+            ? `<form method="post" action="/ops/staff"
+              onsubmit="return confirm('Reissue the Mercur invite for this person? Their previous set-password link stops working.')">
+          <input type="hidden" name="action" value="reissue-invite" />
+          <input type="hidden" name="email" value="${escapeHtml(person.email)}" />
+          <input type="hidden" name="csrf" value="${escapeHtml(csrf)}" />
+          <button type="submit">Reissue invite</button>
+        </form>`
+            : ""
+        }
         <form method="post" action="/ops/staff"
               onsubmit="return confirm('Reset the authenticator for ${escapeHtml(person.email)}? They will have to enrol again.')">
           <input type="hidden" name="action" value="reset-totp" />
@@ -345,6 +356,7 @@ export function opsStaffPage(options: {
   inviteEmail?: string;
   inviteWarning?: string;
   report?: { label: string; ok: boolean; detail: string }[];
+  reportTitle?: string;
   /** One-click reversal shown after an account status change. */
   undo?: { email: string; status: "active" | "disabled"; csrf: string };
   /** Shown after a successful invite so the operator can add the next person. */
@@ -396,7 +408,7 @@ export function opsStaffPage(options: {
      ${
        options.report && options.report.length > 0
          ? `<div class="banner ${options.report.every((step) => step.ok) ? "ok" : "err"}">
-              <strong>Access removal</strong>
+              <strong>${escapeHtml(options.reportTitle ?? "Access removal")}</strong>
               <ul style="margin:.4rem 0 0;padding-left:1.1rem">
                 ${options.report
                   .map(
@@ -432,10 +444,10 @@ export function opsStaffPage(options: {
          : ""
      }
      <div class="invite">
-       <strong>Pending second approval</strong>
-       <p class="muted">Superadmin create, role, disable and TOTP reset requests need a different
-          active superadmin. If only one superadmin exists, seed a second with
-          <code>ops:staff:bootstrap</code> before relying on this workflow.</p>
+       <strong>Approvals</strong>
+       <p class="muted">Changes apply immediately: invites, role changes, enable/disable and TOTP
+          resets do not wait for a second superadmin. Requests left pending from the earlier
+          two-person policy can still be decided here; none are created under the current policy.</p>
        ${approvals || '<p class="muted">No pending requests.</p>'}
      </div>
      <div class="invite" id="invite">
@@ -457,9 +469,8 @@ export function opsStaffPage(options: {
        <tbody>${rows || '<tr><td colspan="6" class="muted">No staff yet.</td></tr>'}</tbody>
      </table>
      <p style="margin-top:1rem"><a href="/v1/ops/staff/export.csv">Export access review CSV</a></p>
-     <div class="footer">Every action is audited with the actor and reason. A second-approver
-       workflow for superadmin changes is still pending; do not add a second superadmin until it is
-       in place.</div>`,
+     <div class="footer">Every action is audited with the actor and reason. Nobody can disable or
+       demote themselves, and the last active superadmin cannot be disabled or demoted.</div>`,
     { wide: true },
   );
 }

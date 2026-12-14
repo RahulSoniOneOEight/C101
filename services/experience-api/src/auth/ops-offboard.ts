@@ -290,23 +290,13 @@ export class OpsOffboard {
       steps.push({ label: "mercur account", ok: true, detail: `restored (${authIds.length} identity)` });
     } else if (this.options.invites) {
       try {
-        const invite = await this.options.invites.createInvite(target);
+        // A stale pending invite for the address would make Mercur reject a plain create; reissue
+        // replaces it, so the restored person always gets a fresh link that can be emailed.
+        const invite = await this.options.invites.reissueInvite(target);
         inviteUrl = invite.url;
         steps.push({ label: "mercur account", ok: true, detail: `invite created (${invite.id})` });
       } catch (error) {
-        const message = (error as Error).message;
-        // Restoring is a button a person can press twice, and Mercur refuses a second pending invite
-        // for the same address. An invite that already exists is the desired end state, not a
-        // failure — reporting it as one would send the operator hunting for a duplicate account.
-        if (/already exists/i.test(message)) {
-          steps.push({
-            label: "mercur account",
-            ok: true,
-            detail: "invite already pending",
-          });
-        } else {
-          steps.push({ label: "mercur account", ok: false, detail: message });
-        }
+        steps.push({ label: "mercur account", ok: false, detail: (error as Error).message });
       }
     } else {
       steps.push({ label: "mercur account", ok: false, detail: "invite automation is not configured" });

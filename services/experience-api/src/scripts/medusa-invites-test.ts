@@ -76,4 +76,110 @@ const failing = new MedusaAdminInvites({
 await assert.rejects(() => failing.createInvite("x@example.com"), /login failed/);
 console.log("PASS login failure is reported");
 
+// --- reissue: replaces stale pending invites, never revokes an accepted one ---
+{
+  const calls: Array<{ method: string; url: string }> = [];
+  let invitesDb: Array<{ id: string; email: string; accepted: boolean }> = [];
+  let nextInvite = 100;
+  const fake = (async (input: string | URL | Request, init?: RequestInit) => {
+    const url = String(input);
+    const method = init?.method ?? "GET";
+    if (url.endsWith("/auth/user/emailpass")) {
+      return new Response(JSON.stringify({ token: jwt(3600) }), { status: 200 });
+    }
+    const parsed = new URL(url);
+    if (parsed.pathname === "/admin/invites" && method === "GET") {
+      calls.push({ method, url });
+      const limit = Number(parsed.searchParams.get("limit") ?? "100");
+      const offset = Number(parsed.searchParams.get("offset") ?? "0");
+      return new Response(
+        JSON.stringify({ invites: invitesDb.slice(offset, offset + limit), count: invitesDb.length }),
+        { status: 200 },
+      );
+    }
+    if (parsed.pathname === "/admin/invites" && method === "POST") {
+      const body = JSON.parse(String(init?.body)) as { email: string };
+      calls.push({ method, url });
+      if (invitesDb.some((i) => i.email.toLowerCase() === body.email.toLowerCase())) {
+        return new Response(
+          JSON.stringify({
+            type: "invalid_data",
+            message: `Invite with email: ${body.email}, already exists.`,
+          }),
+          { status: 400 },
+        );
+      }
+      nextInvite += 1;
+      const id = `inv_new_${nextInvite}`;
+      invitesDb.push({ id, email: body.email, accepted: false });
+      return new Response(
+        JSON.stringify({ invite: { id, email: body.email, token: `token_new_${nextInvite}` } }),
+        { status: 200 },
+      );
+    }
+    const del = parsed.pathname.match(/^\/admin\/invites\/(.+)$/);
+    if (del && method === "DELETE") {
+      calls.push({ method, url });
+      invitesDb = invitesDb.filter((i) => i.id !== decodeURIComponent(del[1]));
+      return new Response(JSON.stringify({ id: del[1], object: "invite", deleted: true }), { status: 200 });
+    }
+    return new Response("not found", { status: 404 });
+  }) as unknown as typeof fetch;
+
+  const client = new MedusaAdminInvites({
+    baseUrl: "http://medusa-api:9010",
+    email: "admin@buildkart.test",
+    password: "secret",
+    adminBaseUrl: "https://ops.gazarbee.com",
+    fetchImpl: fake,
+  });
+
+  invitesDb = [
+    { id: "inv_old", email: "stale@example.com", accepted: false },
+    { id: "inv_other", email: "other@example.com", accepted: false },
+  ];
+  const fresh = await client.reissueInvite("Stale@Example.com");
+  assert.deepEqual(fresh.replacedInviteIds, ["inv_old"]);
+  assert.ok(fresh.url.startsWith("https://ops.gazarbee.com/dashboard/invite?token="));
+  assert.equal(invitesDb.some((i) => i.id === "inv_old"), false, "stale invite is revoked");
+  assert.equal(invitesDb.some((i) => i.id === "inv_other"), true, "other addresses are untouched");
+  console.log("PASS reissue replaces a stale pending invite and leaves other addresses alone");
+
+  invitesDb = [{ id: "inv_acc", email: "accepted@example.com", accepted: true }];
+  const beforeAccepted = calls.length;
+  await assert.rejects(
+    () => client.reissueInvite("accepted@example.com"),
+    /accepted invite/i,
+  );
+  assert.equal(
+    calls.slice(beforeAccepted).some((c) => c.method === "DELETE"),
+    false,
+    "accepted invites are never revoked",
+  );
+  assert.equal(invitesDb.some((i) => i.id === "inv_acc"), true);
+  console.log("PASS reissue refuses to revoke an accepted invite and explains why");
+
+  invitesDb = [];
+  const beforeNew = calls.length;
+  const brandNew = await client.reissueInvite("brand-new@example.com");
+  assert.ok(brandNew.id.startsWith("inv_new_"));
+  assert.equal(brandNew.replacedInviteIds, undefined);
+  assert.deepEqual(
+    calls.slice(beforeNew).map((c) => `${c.method} ${c.url.includes("?") ? "list" : "create"}`),
+    ["POST create"],
+    "a new address is created directly without listing or deleting",
+  );
+  console.log("PASS reissue creates directly for a new address without listing or deleting");
+
+  invitesDb = [];
+  for (let i = 0; i < 100; i += 1) {
+    invitesDb.push({ id: `inv_p1_${i}`, email: `p${i}@example.com`, accepted: false });
+  }
+  invitesDb.push({ id: "inv_p2_target", email: "page2@example.com", accepted: false });
+  const paged = await client.reissueInvite("page2@example.com");
+  assert.deepEqual(paged.replacedInviteIds, ["inv_p2_target"]);
+  assert.equal(invitesDb.some((i) => i.id === "inv_p2_target"), false);
+  console.log("PASS reissue finds an invite on a later list page");
+}
+
 console.log("ALL MEDUSA INVITE CHECKS PASSED");
