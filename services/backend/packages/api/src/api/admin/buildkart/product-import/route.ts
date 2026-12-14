@@ -245,9 +245,14 @@ export async function POST(
         continue;
       }
 
-      const effectiveTitle = clean(row.product_title) || snapshot.title;
+      const providedTitle = clean(row.product_title);
+      const titleChanged = Boolean(providedTitle && providedTitle !== snapshot.title);
+      const effectiveTitle = providedTitle || snapshot.title;
       const previewHandle = effectiveTitle ? productHandlePreview(effectiveTitle) : "";
-      if (previewHandle) {
+      // Only a changed title can create a new handle collision. Two live products may already
+      // share a preview handle while carrying distinct real handles ("2.5 µF" vs "25 µF");
+      // re-importing their unchanged titles must not be blocked as a collision.
+      if (previewHandle && titleChanged) {
         const owner = handleOwners.get(previewHandle);
         if (owner && owner.id !== productId) {
           errors.push(
