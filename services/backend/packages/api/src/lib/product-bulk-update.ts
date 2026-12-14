@@ -2,7 +2,6 @@ import type { MedusaContainer } from "@medusajs/framework";
 import { ContainerRegistrationKeys, Modules } from "@medusajs/framework/utils";
 import {
   createInventoryLevelsWorkflow,
-  deleteInventoryLevelsWorkflow,
   updateInventoryLevelsWorkflow,
 } from "@medusajs/core-flows";
 import { MercurModules, ProductChangeActionType } from "@mercurjs/types";
@@ -863,9 +862,14 @@ export async function transferOfferToSeller(
   }
 
   if (oldLevel && fromLocationId !== toLocationId) {
-    await deleteInventoryLevelsWorkflow(scope).run({
-      input: { id: [oldLevel.id], force: true },
-    });
+    // The stock level has been copied to the new seller's location; remove the old seller's
+    // level so no stale stock stays attached to them. Call the inventory module directly: the
+    // core deleteInventoryLevelsWorkflow's remote-query filter matched no rows in this Medusa
+    // version, which left the old level behind.
+    const inventoryService = scope.resolve(Modules.INVENTORY) as {
+      softDeleteInventoryLevels: (ids: string[]) => Promise<unknown>;
+    };
+    await inventoryService.softDeleteInventoryLevels([oldLevel.id]);
   }
 }
 
