@@ -1,6 +1,6 @@
 change_id: CHG-109
 revision: 1
-status: implemented-local-qc-awaiting-release-approval
+status: production-deployed-verified
 request: >-
   QC the seller portal for the admin-console class of login/boot issues and apply
   the human-readable list standards to seller pages.
@@ -8,7 +8,10 @@ type: seller-portal-boot-and-list-standards
 requested_by: human-requester
 approval_required: true
 implementation_authorized: true
-production_release_authorized: false
+production_release_authorized: true
+approved_by: human-requester
+approved_at_utc: '2026-12-14'
+approval_source: chat-production-authorized
 lane: B
 environment: local-preview
 scope_lock:
@@ -82,13 +85,22 @@ other_seller_pages_audit:
     - product-studio
     - onboarding-register-login
 production_release:
-  status: not-deployed
-  reason: Awaiting a separate production release authorization and seller-login rehearsal.
+  status: deployed-verified
+  deployed_at_utc: '2026-12-14T17:35:00Z'
+  release_commit: cffbf866
+  medusa_image: bazarbee-prod-medusa:cffbf866-cleanup-invite
+  nginx_template: services/hosted/nginx.conf.template at cffbf866
+  nginx_backup: /opt/bazarbee-production/nginx.conf.template.bak-cffbf866-20261214T172808Z
+  previous_image: bazarbee-prod-medusa:19fecfc9-admin-qc
+  checks:
+    - New image serves /seller/login 200 with the boot shell ("Opening seller hub", 4350 bytes) and /seller/assets/index-7QuW284L.js 200 application/javascript.
+    - nginx -t ok on the restarted proxy with the new template; proxy restarted so it also resolves the recreated medusa-api address.
+    - Seller login page and asset cache/nosniff headers are staged in the live template; direct internal unauthenticated checks are blocked by the Cloudflare Access gate (403) as expected.
+  rollback: restore .env.bak-chg110-111-20261214T172808Z and nginx.conf.template.bak-cffbf866-20261214T172808Z, compose up -d medusa-api medusa-worker, restart proxy.
 residual_limitations:
   - A real authenticated seller login/logout journey still needs seller credentials.
   - Seller shipment/return lists have no pagination yet.
   - Short references are derived from UUID suffixes; the canonical ID remains copyable.
   - A missing seller asset still returns 200 text/html; nosniff plus the boot fallback recovers it.
-  - The seller HTML/asset cache policy change is proxy-only and has not been deployed.
 code_commit: 014efdff
 evidence: client-projects/client101/evidence/CHG-109/seller-portal-qc.md

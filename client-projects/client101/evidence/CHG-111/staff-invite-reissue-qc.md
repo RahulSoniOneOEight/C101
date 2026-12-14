@@ -88,9 +88,35 @@ invited superadmins):
 - `staff-reissue-03-failure.png` — failure: red error banner + red Invite steps report with ✗
   and the accepted-invite explanation.
 
+## Production deployment (2026-12-14)
+
+Approved by human-requester in chat. Release commit `cffbf866` (fix commit `cffbf866`).
+
+| Item | Value |
+|---|---|
+| Image | `bazarbee-prod-experience-api:cffbf866-invite` |
+| Image id | `sha256:2b4fd43834cc7e9bf20bc1473304688734ddc2ef68a5b46bdf3e859ebd3fdddd` |
+| Previous | `bazarbee-prod-experience-api:4a660620-pickup` |
+| Containers | experience-api (healthy), event-workers; restarts 0 |
+| Backup | `.env.bak-chg110-111-20261214T172808Z` |
+
+Post-deploy checks:
+
+- `medusa-invites-test.ts` inside the running container: all checks pass (7 total incl. the 4
+  reissue checks).
+- `ops-staff-pages-test.ts` inside the running container: all checks pass (Approvals copy,
+  Reissue invite action on active/invited rows only, Invite steps report).
+- `medusa-invites-test.ts` and `ops-staff-pages-test.ts` passed pre-flight in the built image.
+- `/health` returns `status: ok`, `identity_store: connected`; restarts 0.
+
 ## Residual
 
-- Production release details are recorded after the approved deploy.
-- No live Medusa call was made during local QC (the fake admin API covers list/revoke/create;
-  the production "already exists" behaviour was observed earlier when the expired pending
-  invite occupied the address until revoked).
+- A live authenticated `/ops/staff` click-through was not run (the QA browser's Cloudflare
+  Access session had expired); the server-rendered page assertions ran inside the deployed
+  container instead.
+- No live Medusa invite call was made during QC (the fake admin API covers list/revoke/create;
+  production "already exists" behaviour was observed earlier when the expired pending invite
+  occupied the address until revoked). Reissuing Vagad's or Nihar's invite is one click in
+  /ops/staff now.
+- Rollback: restore `.env.bak-chg110-111-20261214T172808Z`, `compose up -d experience-api
+  event-workers`.

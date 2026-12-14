@@ -1,6 +1,6 @@
 # CHG-109 — seller portal login and page QC
 
-**State:** Implemented and locally QC'd; not deployed.
+**State:** Deployed to production on 2026-12-14 in release `cffbf866` (see "Production deployment" below).
 **Code commit:** `014efdff`.
 **Environment:** live seller login page for normal render; local production-configured vendor bundle for page QC.
 
@@ -121,6 +121,30 @@ A temporary container on the production private network validated:
 
 Staged nginx syntax passed.
 
+## Production deployment (2026-12-14)
+
+Approved by human-requester in chat. The release that carried CHG-110/CHG-111 also shipped
+CHG-109 because the medusa image is built from branch HEAD.
+
+| Item | Value |
+|---|---|
+| Release commit | `cffbf866` |
+| Medusa image | `bazarbee-prod-medusa:cffbf866-cleanup-invite` (contains vendor bundle from `014efdff`) |
+| Nginx template | `services/hosted/nginx.conf.template` at `cffbf866` |
+| Nginx backup | `/opt/bazarbee-production/nginx.conf.template.bak-cffbf866-20261214T172808Z` |
+| Env backup | `/opt/bazarbee-production/.env.bak-chg110-111-20261214T172808Z` |
+
+Checks after deploy:
+
+- New medusa image serves `/seller/login` 200 (4350 bytes) with the boot shell text
+  "Opening seller hub" and references `/seller/assets/index-7QuW284L.js`; that asset returns
+  200 `application/javascript` (7.2 MB).
+- `nginx -t` ok on the restarted proxy; proxy restarted so it loads the new template and
+  resolves the recreated medusa-api container address (the CHG-100 post-deploy incident).
+- Container restarts 0 across medusa-api, medusa-worker, experience-api, event-workers, proxy.
+- Internal unauthenticated requests through the proxy receive 403 from the Cloudflare Access
+  gate as expected; wrong-host requests return 404.
+
 ## Residual limitations
 
 - The live seller **login page** was rendered successfully, but a real authenticated
@@ -131,4 +155,4 @@ Staged nginx syntax passed.
 - Short references are derived from UUID suffixes; the canonical ID remains copyable.
 - A missing seller asset still returns `200 text/html`; `nosniff` and the boot fallback
   keep it from executing and make the failure recoverable.
-- No production deployment or data change was made by this QC.
+- No production data change was made by this QC; production deployment is recorded above.

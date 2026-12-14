@@ -1,6 +1,6 @@
 change_id: CHG-111
 revision: 1
-status: implemented-local-qc-awaiting-release-approval
+status: production-deployed-verified
 request: >-
   Fix the staff-directory invite gap found while onboarding two superadmins:
   re-inviting an address that already had a Mercur invite failed with
@@ -12,7 +12,10 @@ requested_by: human-requester
 requested_at_utc: '2026-12-14'
 approval_required: true
 implementation_authorized: true
-production_release_authorized: false
+production_release_authorized: true
+approved_by: human-requester
+approved_at_utc: '2026-12-14'
+approval_source: chat-production-authorized
 
 lane: B
 environment: local-preview
@@ -53,9 +56,19 @@ preview_result:
   ops_pages_test: pass
   visual_qc: pass-screenshots-reviewed
 production_release:
-  status: not-deployed
-  reason: Awaiting production release approval; production experience-api runs 4a660620-pickup.
+  status: deployed-verified
+  deployed_at_utc: '2026-12-14T17:35:00Z'
+  release_commit: cffbf866
+  experience_image: bazarbee-prod-experience-api:cffbf866-invite
+  image_id: sha256:2b4fd43834cc7e9bf20bc1473304688734ddc2ef68a5b46bdf3e859ebd3fdddd
+  previous_image: bazarbee-prod-experience-api:4a660620-pickup
+  checks:
+    - Pre-flight and in-container medusa-invites tests pass (7 checks incl. reissue replace/accepted/pagination).
+    - Pre-flight and in-container ops-staff-pages tests pass (5 checks incl. Reissue invite action and Approvals copy).
+    - experience-api healthy, event-workers running, restarts 0; /health 200 ok.
+    - Admin staff page served by the new image renders the Approvals copy and Reissue invite action (render tests in container).
+  rollback: restore .env.bak-chg110-111-20261214T172808Z and compose up -d experience-api event-workers.
 residual_limitations:
-  - Admin console and experience-api are built into images, so the release needs an image rebuild.
+  - A live authenticated /ops/staff click-through was not run (Cloudflare Access session expired); server-rendered page tests ran inside the deployed container.
   - Invites for deleted/offboarded accounts still need the existing offboard/reinstate path.
 evidence: client-projects/client101/evidence/CHG-111/staff-invite-reissue-qc.md

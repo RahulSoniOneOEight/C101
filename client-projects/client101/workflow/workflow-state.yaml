@@ -921,10 +921,10 @@ active_changes:
   production_release: deployed-verified
 
 - change_id: CHG-109
-  status: implemented-local-qc-awaiting-release-approval
+  status: production-deployed-verified
   approval_required: true
   implementation_authorized: true
-  production_release_authorized: false
+  production_release_authorized: true
   scope: seller-portal-boot-and-human-readable-lists
   lane: B
   proposal: client-projects/client101/changes/CHG-109.yaml
@@ -948,13 +948,19 @@ active_changes:
   follow_up:
     - real-authenticated-seller-login-logout
     - seller-list-pagination
-  production_release: not-deployed
+  production_release:
+    status: deployed-verified
+    deployed_at_utc: '2026-12-14T17:35:00Z'
+    release_commit: cffbf866
+    medusa_image: bazarbee-prod-medusa:cffbf866-cleanup-invite
+    nginx_template_backup: nginx.conf.template.bak-cffbf866-20261214T172808Z
+    checks: seller-html-200-boot-shell; seller-asset-200-js; nginx-config-ok; proxy-restarted; restarts-0
 
 - change_id: CHG-110
-  status: implemented-local-qc-awaiting-release-approval
+  status: production-deployed-verified
   approval_required: true
   implementation_authorized: true
-  production_release_authorized: false
+  production_release_authorized: true
   scope: product-image-bulk-cleanup-fix
   extends: CHG-100
   lane: A
@@ -973,13 +979,20 @@ active_changes:
     - services/backend/apps/admin/src/routes/products/images/page.tsx
     - services/backend/apps/admin/src/routes/products/import/page.tsx
     - services/backend/apps/admin/tests/product-image-upload-cleanup.test.ts
-  production_release: not-deployed
+  production_release:
+    status: deployed-verified
+    deployed_at_utc: '2026-12-14T17:35:00Z'
+    release_commit: cffbf866
+    medusa_image: bazarbee-prod-medusa:cffbf866-cleanup-invite
+    image_id: sha256:a1303cf57af8034b6d7b9eb7070d2e09f3c4c19b4800d8b06ae3c2fe86bb5530
+    env_backup: .env.bak-chg110-111-20261214T172808Z
+    checks: container-admin-test-7-pass; prod-built-bundle-bulk-4-of-4; prod-built-bundle-import-8-of-8; live-validate-200-no-writes; medusa-api-healthy; restarts-0
 
 - change_id: CHG-111
-  status: implemented-local-qc-awaiting-release-approval
+  status: production-deployed-verified
   approval_required: true
   implementation_authorized: true
-  production_release_authorized: false
+  production_release_authorized: true
   scope: ops-staff-invite-reissue
   lane: B
   proposal: client-projects/client101/changes/CHG-111.yaml
@@ -1000,4 +1013,12 @@ active_changes:
     - services/experience-api/src/index.ts
     - services/experience-api/src/scripts/medusa-invites-test.ts
     - services/experience-api/src/scripts/ops-staff-pages-test.ts
-  production_release: not-deployed
+  production_release:
+    status: deployed-verified
+    deployed_at_utc: '2026-12-14T17:35:00Z'
+    release_commit: cffbf866
+    experience_image: bazarbee-prod-experience-api:cffbf866-invite
+    image_id: sha256:2b4fd43834cc7e9bf20bc1473304688734ddc2ef68a5b46bdf3e859ebd3fdddd
+    env_backup: .env.bak-chg110-111-20261214T172808Z
+    checks: container-invite-tests-7-pass; container-staff-pages-tests-5-pass; health-200; experience-api-healthy; event-workers-running; restarts-0
+    note: live authenticated /ops/staff click-through not run; render tests ran inside the deployed container
