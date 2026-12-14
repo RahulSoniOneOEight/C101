@@ -88,15 +88,48 @@ Screenshots:
 - `import-upsert-validate.png` — Import products page with Download master, mixed update/create results.
 - `import-upsert-applied.png` — applied state with `1 created · 1 updated`.
 
-## Residual / not yet verified live
+## Production deployment (2026-12-15)
 
-- Nothing was deployed. Production still runs the old import route (existing SKUs rejected) and has
-  no export endpoint.
-- The seller-move execution path against the real database (offer seller update, remote link
-  dismiss/create, inventory level move, product seller links) has not been run yet; the pure
-  planner is unit-tested. First live run should be one controlled SKU row and then verified in
-  Product Studio + storefront + seller portal.
+Approved by human-requester in chat. Rollout commits: `409d966e` (feature), `961aeb5c` (handle
+collision only when title changes), `9c9d2c55` (old seller stock level cleanup via inventory
+module soft-delete; comment-only tidy commit followed without behaviour change).
+
+| Item | Value |
+|---|---|
+| Medusa image | `bazarbee-prod-medusa:9c9d2c55-bulk-upsert` |
+| Previous | `bazarbee-prod-medusa:cffbf866-cleanup-invite` |
+| Experience API | unchanged `cffbf866-invite` |
+| Env backup | `.env.bak-chg112-20261214T190215Z` |
+| Containers | medusa-api healthy, medusa-worker running, proxy restarted, restarts 0 |
+
+### Live checks (new image, production)
+
+- `GET /admin/buildkart/product-export`: `200`, **9251 ms**, 105,384 bytes, **35 columns**,
+  **102 rows**, every row 35 cells, status columns + `b2c_gst_inclusive` present; all 102 live
+  and published.
+- Whole exported master `validate`: **102 rows → 102 ready, action `update`, 0 failed**
+  (after `961aeb5c`; before it 2 EPCOS rows failed because "2.5 µF" and "25 µF" share a preview
+  handle even though both products legitimately exist).
+- Partial price validate (`ANKUR-CEMENT-SHEET-2-0MTR`, list/selling/GST only): ready `update`.
+- Seller-move validate (`ANKUR-CEMENT-SHEET-2-0MTR`, PowerMax Depot → AquaFlow Supplies): ready
+  `update`.
+- **Round-trip apply** on `EPCOS-8MFD`: `200`, 1 updated, product id correct; DB snapshot before
+  and after identical (offer id/seller, list 18000, price 15000, GST true, B2B list 16500,
+  stock 25 at BuildMaster location, inventory-item seller link, product_seller, variant/product).
+- **Seller move apply** on `EPCOS-8MFD` BuildMaster Supplies → AquaFlow Supplies: `200`,
+  updated; same offer id; offer seller, inventory-item seller link and product_seller moved to
+  AquaFlow; B2C price/list and B2B list preserved; AquaFlow level qty 25 live; old BuildMaster
+  level soft-deleted.
+- **Revert** AquaFlow Supplies → BuildMaster Supplies: `200`, updated; offer, links and
+  product_seller back to BuildMaster; AquaFlow level soft-deleted; live BuildMaster level qty 25.
+- Production-built admin bundle extracted from the running container: master/upsert harness
+  **6/6**, existing CSV import harness **8/8**, page errors 0.
+- Final state: `EPCOS-8MFD` is functionally identical to before the tests; soft-deleted level
+  rows and audit entries remain as history.
+
+## Residual
+
 - Blank cells keep the current value and cannot clear fields; clearing stays in Product Studio.
 - Seller move requires a single-offer SKU; multi-offer SKUs fail with a clear message.
-- Download master runs the Product Studio loader per product (~102 SKUs now); check duration on
-  production after deploy.
+- Download master runs the Product Studio loader per product (~9.3 s for 102 SKUs now); large
+  catalogues may need a direct SQL export.

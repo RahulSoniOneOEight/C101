@@ -1,6 +1,6 @@
 change_id: CHG-112
 revision: 1
-status: implemented-local-qc-awaiting-release-approval
+status: production-deployed-verified
 request: >-
   Add a "Download master" CSV export of every live SKU with its status, and make the bulk
   import update existing SKUs instead of rejecting them: a matching SKU updates the product
@@ -14,7 +14,10 @@ requested_by: human-requester
 requested_at_utc: '2026-12-15'
 approval_required: true
 implementation_authorized: true
-production_release_authorized: false
+production_release_authorized: true
+approved_by: human-requester
+approved_at_utc: '2026-12-15'
+approval_source: chat-production-authorized
 decisions:
   seller_change_rule: move-existing-offer-to-new-seller
   seller_change_choice_at_utc: '2026-12-15'
@@ -86,11 +89,30 @@ preview_result:
   page_errors: 0
   screenshots_reviewed: true
 production_release:
-  status: not-deployed
-  reason: Awaiting production release approval; production runs medusa 19fecfc9/cffbf866 admin bundle without the export route or upsert path.
+  status: deployed-verified
+  deployed_at_utc: '2026-12-14T19:26:00Z'
+  release_commit: 9c9d2c55
+  rollout_commits:
+  - 409d966e (initial CHG-112 feature)
+  - 961aeb5c (handle collision check only for changed titles)
+  - 9c9d2c55 (old seller stock level cleanup via inventory module direct soft-delete)
+  medusa_image: bazarbee-prod-medusa:9c9d2c55-bulk-upsert
+  previous_image: bazarbee-prod-medusa:cffbf866-cleanup-invite
+  experience_image_unchanged: bazarbee-prod-experience-api:cffbf866-invite
+  env_backup: .env.bak-chg112-20261214T190215Z
+  live_checks:
+  - GET /admin/buildkart/product-export 200, 9251 ms, 105384 bytes, 35 columns, 102 rows, all rows 35 cells, status + GST columns present.
+  - Whole exported master validate: 102 rows, 102 ready action=update, 0 failed (after 961aeb5c handle fix).
+  - Partial price validate ready=update; seller-move validate (PowerMax Depot -> AquaFlow Supplies) ready=update.
+  - Round-trip apply EPCOS-8MFD: 200, status updated, product_id prod_01M98KMXKQJX44EFKTE90WN6ES; DB before/after identical (offer, price 15000, list 18000, B2B list 16500, stock 25, links, product_seller).
+  - Seller move apply EPCOS-8MFD BuildMaster Supplies -> AquaFlow Supplies: 200, status updated; same offer id; seller, inventory seller link and product_seller link moved; price/list/B2B preserved; old stock level soft-deleted; new AquaFlow level qty 25 live.
+  - Revert AquaFlow Supplies -> BuildMaster Supplies: 200, status updated; seller, links, product_seller restored; AquaFlow level soft-deleted; live BuildMaster level qty 25.
+  - Production-built admin bundle extracted from running container: upsert/master harness 6/6, existing import harness 8/8, page errors 0.
+  - medusa-api healthy, medusa-worker running, proxy restarted, restarts 0.
+  rollback: restore .env.bak-chg112-20261214T190215Z, compose up -d medusa-api medusa-worker, restart proxy.
 residual_limitations:
-  - The seller-move execution path (offer service update, remote-link changes, inventory-level move) compiled and is unit-planned but has not run against the live database yet; first live run should use a single controlled row.
   - Blank cells cannot clear a field; they keep the current value. Clearing needs Product Studio.
   - Seller change is only supported when the SKU has exactly one live offer; multi-offer SKUs fail that row with a clear message.
-  - Download master builds rows via the Product Studio loader per product (fine for the current ~102 SKU catalogue); large catalogues may need a direct SQL export.
+  - Download master takes ~9.3 s for 102 SKUs (Product Studio loader per product); large catalogues may need a direct SQL export.
+  - Soft-deleted inventory levels and audit rows from the live move/revert remain in the database as history (live state is restored).
 evidence: client-projects/client101/evidence/CHG-112/bulk-upsert-and-master-export-qc.md

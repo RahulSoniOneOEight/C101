@@ -862,10 +862,9 @@ export async function transferOfferToSeller(
   }
 
   if (oldLevel && fromLocationId !== toLocationId) {
-    // The stock level has been copied to the new seller's location; remove the old seller's
-    // level so no stale stock stays attached to them. Call the inventory module directly: the
-    // core deleteInventoryLevelsWorkflow's remote-query filter matched no rows in this Medusa
-    // version, which left the old level behind.
+    // The stock level has been copied to the new seller's location; soft-delete the old
+    // seller's level so no stale stock stays attached to them. Call the inventory module
+    // directly with the exact level id instead of the generic delete workflow.
     const inventoryService = scope.resolve(Modules.INVENTORY) as {
       softDeleteInventoryLevels: (ids: string[]) => Promise<unknown>;
     };

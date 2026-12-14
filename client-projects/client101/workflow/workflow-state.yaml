@@ -1025,10 +1025,10 @@ active_changes:
     live_reissue: nihar1008.nj@gmail.com replaced expired invite_01M9JF8GNKFKMW7HHJ9FCJTW3G with invite_01M9TV1PQK1XHV292WDYHWN2CN (open until 2026-12-15T17:54Z), email sent, audit recorded
 
 - change_id: CHG-112
-  status: implemented-local-qc-awaiting-release-approval
+  status: production-deployed-verified
   approval_required: true
   implementation_authorized: true
-  production_release_authorized: false
+  production_release_authorized: true
   scope: product-bulk-upsert-and-master-export
   lane: B
   proposal: client-projects/client101/changes/CHG-112.yaml
@@ -1054,6 +1054,12 @@ active_changes:
     - services/backend/packages/api/src/lib/product-master-export.ts
     - services/backend/packages/api/src/lib/__tests__/product-bulk-update.unit.spec.ts
     - services/backend/packages/api/src/lib/__tests__/product-master-export.unit.spec.ts
-  follow_up:
-    - controlled live test of one seller-move row after deploy
-  production_release: not-deployed
+  production_release:
+    status: deployed-verified
+    deployed_at_utc: '2026-12-14T19:26:00Z'
+    release_commit: 9c9d2c55
+    rollout_commits: [409d966e, 961aeb5c, 9c9d2c55]
+    medusa_image: bazarbee-prod-medusa:9c9d2c55-bulk-upsert
+    env_backup: .env.bak-chg112-20261214T190215Z
+    live_checks: export-200-9251ms-35cols-102rows; validate-master-102-ready-update-0-failed; partial-price-validate-ready; seller-move-validate-ready; roundtrip-apply-EPCOS-8MFD-updated-db-identical; seller-move-EPCOS-8MFD-BuildMaster-to-AquaFlow-updated-links-and-level-moved; revert-restored-BuildMaster-live-level-25; prod-built-admin-bundle-upsert-6-of-6-and-import-8-of-8; medusa-api-healthy; restarts-0
+    note: safe state restored; soft-deleted inventory levels and audit rows remain as history
