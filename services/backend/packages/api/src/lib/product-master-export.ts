@@ -1,8 +1,6 @@
 import type { MedusaContainer } from "@medusajs/framework";
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils";
-import { loadB2bPricing } from "./b2b-pricing";
-import { loadOfferPricing } from "./offer-pricing";
-import { loadStudioProduct } from "./product-studio";
+import { experienceAdminFetch } from "./experience-admin";
 
 /**
  * "Download master" CSV: one row per live SKU (per seller offer) in the same column shape the
@@ -54,6 +52,11 @@ export const MASTER_STATUS_COLUMNS = [
 
 export const MASTER_COLUMNS = [...MASTER_DATA_COLUMNS, ...MASTER_STATUS_COLUMNS] as const;
 
+const VARIANT_DETAILS_KEY = "buildkart_variant_details";
+const VARIANT_IMAGE_KEY = "buildkart_variant_image_url";
+const B2B_TITLE_PREFIX = "BuildKart B2B Studio ";
+const READINESS_BATCH_SIZE = 50;
+
 export function csvEscape(value: string): string {
   return /[",\r\n]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value;
 }
@@ -63,6 +66,14 @@ export function majorString(minor: number | null | undefined): string {
   if (minor === null || minor === undefined || !Number.isFinite(Number(minor))) return "";
   const major = Number(minor) / 100;
   return Number.isInteger(major) ? String(major) : String(Number(major.toFixed(2)));
+}
+
+/** Format a major-unit number stored in a price-list row. */
+function majorValue(value: unknown): string {
+  if (value === null || value === undefined || value === "") return "";
+  const n = Number(value);
+  if (!Number.isFinite(n)) return "";
+  return Number.isInteger(n) ? String(n) : String(Number(n.toFixed(2)));
 }
 
 export function specificationsCell(
@@ -95,58 +106,176 @@ export function masterRowsToCsv(rows: Array<Record<string, string>>): string {
   return `${[header, ...body].join("\n")}\n`;
 }
 
-interface StockMaps {
+// ---------------------------------------------------------------------------
+// Bulk data loading (few set-based queries + batched readiness instead of the
+// per-product Product Studio loader, which made the export take ~9 seconds).
+// ---------------------------------------------------------------------------
+
+type GraphReader = {
+  graph: (input: Record<string, unknown>) => Promise<{ data: any[] }>;
+};
+
+type ProductRow = {
+  id: string;
+  title?: string | null;
+  subtitle?: string | null;
+  description?: string | null;
+  status?: string | null;
+  thumbnail?: string | null;
+  hs_code?: string | null;
+  metadata?: Record<string, any> | null;
+  categories?: Array<{ id?: string; name?: string }>;
+  tags?: Array<{ value?: string }>;
+  sales_channels?: Array<{ id?: string; name?: string }>;
+  product_attribute_values?: Array<{
+    name?: string;
+    attribute?: { id?: string };
+  }>;
+};
+
+type AttributeRow = {
+  id: string;
+  product_id?: string;
+  name?: string;
+  metadata?: Record<string, any> | null;
+  rank?: number;
+};
+
+type VariantRow = {
+  id: string;
+  product_id?: string;
+  title?: string | null;
+  sku?: string | null;
+  metadata?: Record<string, any> | null;
+};
+
+type OfferRow = {
+  id: string;
+  seller_id: string;
+  variant_id: string;
+  product_id?: string | null;
+  sku?: string | null;
+  metadata?: Record<string, any> | null;
+  prices?: Array<{
+    amount?: number | string | null;
+    currency_code?: string | null;
+    min_quantity?: number | null;
+  }>;
+};
+
+type PriceListRow = {
+  id: string;
+  title?: string | null;
+  metadata?: Record<string, any> | null;
+  prices?: Array<{
+    amount?: number | string | null;
+    currency_code?: string | null;
+    min_quantity?: number | null;
+  }>;
+};
+
+export interface StockMaps {
   locationBySeller: Map<string, string>;
   itemBySku: Map<string, string>;
   levelByItemLocation: Map<string, number>;
 }
 
-async function loadStockMaps(scope: MedusaContainer): Promise<StockMaps> {
-  const q = scope.resolve(ContainerRegistrationKeys.QUERY) as unknown as {
-    graph: (input: Record<string, unknown>) => Promise<{ data: any[] }>;
-  };
-  const { data: sellers } = await q.graph({
-    entity: "seller",
-    fields: ["id", "stock_locations.id"],
-    pagination: { take: 500, skip: 0 },
-  });
+export interface ReadinessChannels {
+  b2c?: { evaluated?: boolean; visible?: boolean; enabled?: boolean; blocker?: { message?: string } | null };
+  b2b?: { evaluated?: boolean; visible?: boolean; enabled?: boolean; blocker?: { message?: string } | null };
+}
+
+export interface MasterBulkData {
+  products: ProductRow[];
+  attributes: AttributeRow[];
+  variants: VariantRow[];
+  offers: OfferRow[];
+  sellerNames: Map<string, string>;
+  b2bLists: Map<string, PriceListRow>;
+  stock: StockMaps;
+  readiness: Map<string, ReadinessChannels>;
+}
+
+async function graphAll(
+  q: GraphReader,
+  entity: string,
+  fields: string[],
+  pageSize = 500,
+  maxPages = 20,
+): Promise<any[]> {
+  const rows: any[] = [];
+  for (let page = 0; page < maxPages; page += 1) {
+    const { data } = await q.graph({
+      entity,
+      fields,
+      pagination: { take: pageSize, skip: page * pageSize },
+    });
+    rows.push(...(data ?? []));
+    if ((data ?? []).length < pageSize) break;
+  }
+  return rows;
+}
+
+export async function loadStockMaps(q: GraphReader): Promise<StockMaps> {
+  const sellers = await graphAll(q, "seller", ["id", "stock_locations.id"], 500, 2);
   const locationBySeller = new Map<string, string>();
-  for (const seller of sellers ?? []) {
+  for (const seller of sellers) {
     const locationId = seller?.stock_locations?.[0]?.id;
     if (seller?.id && locationId) locationBySeller.set(seller.id, locationId);
   }
 
   const itemBySku = new Map<string, string>();
-  for (let offset = 0; offset < 10_000; offset += 500) {
-    const { data: items } = await q.graph({
-      entity: "inventory_item",
-      fields: ["id", "sku"],
-      pagination: { take: 500, skip: offset },
-    });
-    for (const item of items ?? []) {
-      if (item?.id && item?.sku) itemBySku.set(String(item.sku), item.id);
-    }
-    if ((items ?? []).length < 500) break;
+  for (const item of await graphAll(q, "inventory_item", ["id", "sku"], 500, 20)) {
+    if (item?.id && item?.sku) itemBySku.set(String(item.sku), item.id);
   }
 
   const levelByItemLocation = new Map<string, number>();
-  for (let offset = 0; offset < 20_000; offset += 500) {
-    const { data: levels } = await q.graph({
-      entity: "inventory_level",
-      fields: ["inventory_item_id", "location_id", "stocked_quantity"],
-      pagination: { take: 500, skip: offset },
-    });
-    for (const level of levels ?? []) {
-      if (!level?.inventory_item_id || !level?.location_id) continue;
-      levelByItemLocation.set(
-        `${level.inventory_item_id}:${level.location_id}`,
-        Number(level.stocked_quantity ?? 0),
-      );
-    }
-    if ((levels ?? []).length < 500) break;
+  for (const level of await graphAll(
+    q,
+    "inventory_level",
+    ["inventory_item_id", "location_id", "stocked_quantity"],
+    500,
+    40,
+  )) {
+    if (!level?.inventory_item_id || !level?.location_id) continue;
+    levelByItemLocation.set(
+      `${level.inventory_item_id}:${level.location_id}`,
+      Number(level.stocked_quantity ?? 0),
+    );
   }
-
   return { locationBySeller, itemBySku, levelByItemLocation };
+}
+
+/** One readiness call per 50 products instead of one HTTP request per product. */
+export async function loadReadinessByProduct(
+  productIds: string[],
+): Promise<Map<string, ReadinessChannels>> {
+  const result = new Map<string, ReadinessChannels>();
+  const batches: string[][] = [];
+  for (let i = 0; i < productIds.length; i += READINESS_BATCH_SIZE) {
+    batches.push(productIds.slice(i, i + READINESS_BATCH_SIZE));
+  }
+  const responses = await Promise.all(
+    batches.map(async (ids) => {
+      try {
+        const response = await experienceAdminFetch("/v1/internal/catalogue/readiness", {
+          method: "POST",
+          body: { product_ids: ids },
+        });
+        if (response.status !== 200) return [];
+        return Array.isArray(response.body.items) ? (response.body.items as any[]) : [];
+      } catch {
+        return [];
+      }
+    }),
+  );
+  for (const items of responses) {
+    for (const item of items) {
+      if (!item?.product_id) continue;
+      result.set(String(item.product_id), (item.channels ?? {}) as ReadinessChannels);
+    }
+  }
+  return result;
 }
 
 function channelCell(channelNames: string[]): string {
@@ -157,129 +286,290 @@ function channelCell(channelNames: string[]): string {
   return hasOther ? "both" : "b2b";
 }
 
-/** Builds the complete master CSV for every live SKU in the catalogue. */
-export async function buildProductMasterCsv(scope: MedusaContainer): Promise<string> {
-  const q = scope.resolve(ContainerRegistrationKeys.QUERY) as unknown as {
-    graph: (input: Record<string, unknown>) => Promise<{ data: any[] }>;
+function specificationsForProduct(
+  product: ProductRow,
+  attributes: AttributeRow[],
+): Array<{ name: string; value: string; unit: string }> {
+  const valueMap = new Map<string, string[]>();
+  for (const value of product.product_attribute_values ?? []) {
+    const attributeId = value?.attribute?.id;
+    if (!attributeId || !value?.name) continue;
+    const list = valueMap.get(attributeId) ?? [];
+    list.push(String(value.name));
+    valueMap.set(attributeId, list);
+  }
+  return attributes
+    .filter((attribute) => attribute?.metadata?.buildkart_studio === true)
+    .map((attribute) => ({
+      name: String(attribute.name ?? ""),
+      value: (valueMap.get(attribute.id) ?? []).join(", "),
+      unit: String(attribute.metadata?.unit ?? ""),
+      rank: Number(attribute.rank ?? 0),
+      studio_order: Number(attribute.metadata?.studio_order ?? 0),
+    }))
+    .sort((a, b) => a.studio_order - b.studio_order || a.rank - b.rank)
+    .map((spec) => ({ name: spec.name, value: spec.value, unit: spec.unit }));
+}
+
+/**
+ * Pure row builder used by the export route and unit tests. Mirrors the previous Product Studio
+ * loader output (same columns, order, formats and readiness blockers).
+ */
+export function buildMasterRows(data: MasterBulkData): Array<Record<string, string>> {
+  const storesMajorUnits =
+    (process.env.MEDUSA_MONEY_UNITS ?? "minor").trim().toLowerCase() === "major";
+  const b2cBaseMinor = (price: { amount?: number | string | null }): number => {
+    const amount = Number(price.amount ?? 0);
+    return storesMajorUnits ? Math.round(amount * 100) : amount;
   };
-  const productIds: string[] = [];
-  for (let offset = 0; offset < 10_000; offset += 200) {
-    const { data } = await q.graph({
-      entity: "product",
-      fields: ["id"],
-      pagination: { take: 200, skip: offset },
-    });
-    for (const row of data ?? []) if (row?.id) productIds.push(String(row.id));
-    if ((data ?? []).length < 200) break;
+
+  const variantsByProduct = new Map<string, VariantRow[]>();
+  for (const variant of data.variants) {
+    if (!variant?.product_id) continue;
+    const list = variantsByProduct.get(variant.product_id) ?? [];
+    list.push(variant);
+    variantsByProduct.set(variant.product_id, list);
+  }
+  const offersByProduct = new Map<string, OfferRow[]>();
+  for (const offer of data.offers) {
+    if (!offer?.product_id) continue;
+    const list = offersByProduct.get(offer.product_id) ?? [];
+    list.push(offer);
+    offersByProduct.set(offer.product_id, list);
+  }
+  const attributesByProduct = new Map<string, AttributeRow[]>();
+  for (const attribute of data.attributes) {
+    if (!attribute?.product_id) continue;
+    const list = attributesByProduct.get(attribute.product_id) ?? [];
+    list.push(attribute);
+    attributesByProduct.set(attribute.product_id, list);
   }
 
-  const stock = await loadStockMaps(scope);
   const rows: Array<Record<string, string>> = [];
+  for (const product of data.products) {
+    if (!product?.id) continue;
+    const meta = (product.metadata ?? {}) as Record<string, any>;
+    const channels = data.readiness.get(product.id) ?? {};
+    const variants = variantsByProduct.get(product.id) ?? [];
 
-  const buildForProduct = async (productId: string) => {
-    const loaded = await loadStudioProduct(scope, "admin", null, productId);
-    const product = loaded.product;
-    const readiness = product.readiness ?? {
-      blocker_count: 0,
-      issues: [],
-      channels: { b2c: {}, b2b: {} },
-    };
-    const blockers = (readiness.issues ?? []).filter(
-      (issue: { severity?: string }) => issue.severity === "blocker",
-    );
-    const statusNote = blockers
-      .map((issue: { message?: string }) => String(issue.message ?? ""))
-      .filter(Boolean)
-      .join("; ")
-      .slice(0, 400);
-    const channel = channelCell(
-      (product.sales_channels ?? []).map((entry: { name?: string }) => entry.name ?? ""),
-    );
+    // Blockers mirror the Product Studio readiness issues that count as blockers.
+    const blockers: string[] = [];
+    if (!String(product.title ?? "").trim()) blockers.push("Product title is required.");
+    if (!product.categories?.[0]?.id) blockers.push("Category is required.");
+    for (const variant of variants) {
+      const label = `${variant.title || "Unnamed variant"}${variant.sku ? ` / ${variant.sku}` : ""}`;
+      const vmeta = (variant.metadata ?? {}) as Record<string, any>;
+      if (!String(variant.title ?? "").trim()) {
+        blockers.push(`${label} needs a customer-facing name.`);
+      }
+      if (!String(vmeta[VARIANT_DETAILS_KEY] ?? "").trim()) {
+        blockers.push(`${label} is missing customer-facing details.`);
+      }
+      if (!String(variant.sku ?? "").trim()) blockers.push(`${label} needs a SKU.`);
+    }
+    if (channels.b2c?.evaluated && !channels.b2c?.visible) {
+      blockers.push(
+        channels.b2c?.blocker?.message ?? "Product is not commercially ready for B2C.",
+      );
+    }
+    const statusNote = blockers.join("; ").slice(0, 400);
+
     const baseCells: Record<string, string> = {
       product_title: product.title ?? "",
       card_subtitle: product.subtitle ?? "",
       description: product.description ?? "",
-      category: product.category_name ?? "",
-      brand: product.brand ?? "",
-      manufacturer: product.manufacturer ?? "",
-      model_number: product.model_number ?? "",
-      product_type: product.product_type ?? "",
-      hsn_code: product.hsn_code ?? "",
-      unit_of_measure: product.unit_of_measure ?? "",
+      category: product.categories?.[0]?.name ?? "",
+      brand: meta.brand ?? "",
+      manufacturer: meta.manufacturer ?? "",
+      model_number: meta.model_number ?? "",
+      product_type: meta.product_type ?? "",
+      hsn_code: meta.hsn_code ?? product.hs_code ?? "",
+      unit_of_measure: meta.unit_of_measure ?? "",
       image_url: product.thumbnail ?? "",
-      tags: (product.tags ?? []).join(";"),
-      specifications: specificationsCell(product.specifications ?? []),
-      channel,
+      tags: (product.tags ?? [])
+        .map((tag) => tag?.value)
+        .filter((value: unknown): value is string => Boolean(value))
+        .join(";"),
+      specifications: specificationsCell(
+        specificationsForProduct(product, attributesByProduct.get(product.id) ?? []),
+      ),
+      channel: channelCell(
+        (product.sales_channels ?? []).map((entry) => entry?.name ?? ""),
+      ),
       image_file: "",
       variant_image_file: "",
-      product_status: product.status ?? "",
-      lifecycle_state: product.lifecycle_state ?? "",
-      b2c_live: readiness.channels?.b2c?.visible ? "yes" : "no",
-      b2b_live: readiness.channels?.b2b?.visible ? "yes" : "no",
-      readiness_blockers: String(readiness.blocker_count ?? blockers.length),
+      product_status: product.status ?? "draft",
+      lifecycle_state: typeof meta.lifecycle_state === "string" ? meta.lifecycle_state : "",
+      b2c_live: channels.b2c?.visible ? "yes" : "no",
+      b2b_live: channels.b2b?.visible ? "yes" : "no",
+      readiness_blockers: String(blockers.length),
       status_note: statusNote,
     };
 
-    for (const variant of product.variants ?? []) {
+    const productOffers = offersByProduct.get(product.id) ?? [];
+    for (const variant of variants) {
+      const vmeta = (variant.metadata ?? {}) as Record<string, any>;
       const variantCells: Record<string, string> = {
         variant_name: variant.title ?? "",
         variant_sku: variant.sku ?? "",
-        variant_description: variant.details ?? "",
-        variant_image_url: variant.image_url ?? "",
+        variant_description: String(vmeta[VARIANT_DETAILS_KEY] ?? ""),
+        variant_image_url: String(vmeta[VARIANT_IMAGE_KEY] ?? ""),
       };
-      const offers = (product.offers ?? []).filter(
-        (offer: { variant_id?: string }) => offer.variant_id === variant.id,
-      );
+      const offers = productOffers.filter((offer) => offer.variant_id === variant.id);
       if (offers.length === 0) {
         rows.push({ ...baseCells, ...variantCells });
         continue;
       }
       for (const offer of offers) {
-        const pricing = await loadOfferPricing(scope, offer.id);
-        const b2b = await loadB2bPricing(scope, offer.id);
-        const basePrice = pricing.prices.find(
-          (price) =>
-            price.currency_code === "inr" &&
-            (price.min_quantity === null || price.min_quantity === undefined),
+        const ometa = (offer.metadata ?? {}) as Record<string, any>;
+        const listCandidate = Number(ometa.list_price_minor);
+        const listMinor =
+          Number.isInteger(listCandidate) && listCandidate > 0 ? listCandidate : null;
+        const inrPrices = (offer.prices ?? []).filter((price) => price && price.currency_code === "inr");
+        const basePrice = inrPrices.find(
+          (price) => price.min_quantity === null || price.min_quantity === undefined,
         );
-        const sellerLocation = stock.locationBySeller.get(offer.seller_id) ?? "";
-        const inventoryItemId = stock.itemBySku.get(variant.sku ?? offer.sku ?? "") ?? "";
+        const baseMinor = basePrice ? b2cBaseMinor(basePrice) : null;
+
+        const b2bList = data.b2bLists.get(offer.id);
+        let b2bListPrice = "";
+        let b2bSelling = "";
+        let b2bMoq = "";
+        let b2bTiers = "";
+        if (b2bList) {
+          const bmeta = (b2bList.metadata ?? {}) as Record<string, any>;
+          const b2bPrices = (b2bList.prices ?? []).filter(
+            (price) => price && (price.currency_code ?? "inr") === "inr",
+          );
+          const b2bBase = b2bPrices.find(
+            (price) => price.min_quantity === null || price.min_quantity === undefined,
+          );
+          const b2bTierRows = b2bPrices
+            .filter((price) => price.min_quantity !== null && price.min_quantity !== undefined)
+            .map((price) => ({
+              min: Number(price.min_quantity),
+              amount: majorValue(price.amount),
+            }))
+            .sort((a, b) => a.min - b.min);
+          const listMinorCandidate = Number(bmeta.list_price_minor);
+          b2bListPrice =
+            Number.isInteger(listMinorCandidate) && listMinorCandidate > 0
+              ? majorString(listMinorCandidate)
+              : "";
+          b2bSelling = b2bBase ? majorValue(b2bBase.amount) : "";
+          const moqCandidate = Number(bmeta.moq);
+          const moq =
+            Number.isInteger(moqCandidate) && moqCandidate > 0 ? moqCandidate : null;
+          b2bMoq = String(moq ?? 1);
+          b2bTiers = b2bTierRows.map((tier) => `${tier.min}:${tier.amount}`).join("|");
+        }
+
+        const sellerLocation = data.stock.locationBySeller.get(offer.seller_id) ?? "";
+        const inventoryItemId =
+          data.stock.itemBySku.get(variant.sku ?? offer.sku ?? "") ?? "";
         const level =
           sellerLocation && inventoryItemId
-            ? stock.levelByItemLocation.get(`${inventoryItemId}:${sellerLocation}`)
+            ? data.stock.levelByItemLocation.get(`${inventoryItemId}:${sellerLocation}`)
             : undefined;
+
         rows.push({
           ...baseCells,
           ...variantCells,
-          seller: offer.seller_name ?? "",
-          b2c_list_price: majorString(pricing.list_price_minor),
-          b2c_selling_price: basePrice ? majorString(basePrice.amount) : "",
-          b2c_gst_inclusive: pricing.gst_inclusive ? "yes" : "no",
-          b2b_list_price: b2b.configured ? majorString(b2b.list_price_minor) : "",
-          b2b_selling_price: b2b.configured ? majorString(b2b.amount) : "",
-          b2b_moq: b2b.configured ? String(b2b.moq ?? 1) : "",
-          b2b_tiers: b2b.configured ? tiersCell(b2b.tiers) : "",
+          seller: data.sellerNames.get(offer.seller_id) ?? offer.seller_id,
+          b2c_list_price: majorString(listMinor),
+          b2c_selling_price: baseMinor === null ? "" : majorString(baseMinor),
+          b2c_gst_inclusive: ometa.gst_inclusive !== false ? "yes" : "no",
+          b2b_list_price: b2bListPrice,
+          b2b_selling_price: b2bSelling,
+          b2b_moq: b2bMoq,
+          b2b_tiers: b2bTiers,
           stock_quantity: level === undefined ? "" : String(level),
         });
       }
     }
-  };
-
-  const concurrency = 6;
-  let next = 0;
-  const workers = Array.from({ length: Math.min(concurrency, productIds.length) }, async () => {
-    while (next < productIds.length) {
-      const index = next;
-      next += 1;
-      await buildForProduct(productIds[index]);
-    }
-  });
-  await Promise.all(workers);
+  }
 
   rows.sort((left, right) => {
     const bySku = String(left.variant_sku ?? "").localeCompare(String(right.variant_sku ?? ""));
     if (bySku !== 0) return bySku;
     return String(left.seller ?? "").localeCompare(String(right.seller ?? ""));
+  });
+  return rows;
+}
+
+/** Builds the complete master CSV for every live SKU in the catalogue. */
+export async function buildProductMasterCsv(scope: MedusaContainer): Promise<string> {
+  const q = scope.resolve(ContainerRegistrationKeys.QUERY) as unknown as GraphReader;
+
+  const [products, attributes, variants, offers, sellerRows, stock, priceLists] =
+    await Promise.all([
+      graphAll(q, "product", [
+        "id",
+        "title",
+        "subtitle",
+        "description",
+        "status",
+        "thumbnail",
+        "hs_code",
+        "metadata",
+        "categories.id",
+        "categories.name",
+        "tags.value",
+        "sales_channels.id",
+        "sales_channels.name",
+        "product_attribute_values.id",
+        "product_attribute_values.name",
+        "product_attribute_values.attribute.id",
+      ]),
+      graphAll(q, "product_attribute", ["id", "product_id", "name", "metadata", "rank"]),
+      graphAll(q, "variant", ["id", "product_id", "title", "sku", "metadata"]),
+      graphAll(q, "offer", [
+        "id",
+        "seller_id",
+        "variant_id",
+        "product_id",
+        "sku",
+        "metadata",
+        "prices.amount",
+        "prices.currency_code",
+        "prices.min_quantity",
+      ]),
+      graphAll(q, "seller", ["id", "name"], 500, 2),
+      loadStockMaps(q),
+      graphAll(q, "price_list", [
+        "id",
+        "title",
+        "metadata",
+        "prices.amount",
+        "prices.currency_code",
+        "prices.min_quantity",
+      ]),
+    ]);
+
+  const productIds = products.map((product) => String(product.id)).filter(Boolean);
+  const readiness = await loadReadinessByProduct(productIds);
+
+  const sellerNames = new Map<string, string>();
+  for (const seller of sellerRows) {
+    if (seller?.id) sellerNames.set(String(seller.id), String(seller.name ?? seller.id));
+  }
+  const b2bLists = new Map<string, PriceListRow>();
+  for (const list of priceLists as PriceListRow[]) {
+    const title = String(list?.title ?? "");
+    if (!title.startsWith(B2B_TITLE_PREFIX)) continue;
+    const offerId = title.slice(B2B_TITLE_PREFIX.length).trim();
+    if (offerId && !b2bLists.has(offerId)) b2bLists.set(offerId, list);
+  }
+
+  const rows = buildMasterRows({
+    products: products as ProductRow[],
+    attributes: attributes as AttributeRow[],
+    variants: variants as VariantRow[],
+    offers: offers as OfferRow[],
+    sellerNames,
+    b2bLists,
+    stock,
+    readiness,
   });
   return masterRowsToCsv(rows);
 }

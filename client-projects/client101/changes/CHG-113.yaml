@@ -1,0 +1,54 @@
+change_id: CHG-113
+revision: 1
+status: implemented-local-qc-awaiting-release-approval
+request: >-
+  Make the "Download master" export faster; it took ~9.3 seconds for 102 SKUs.
+type: product-master-export-performance
+related:
+- CHG-112
+requested_by: human-requester
+requested_at_utc: '2026-12-15'
+approval_required: true
+implementation_authorized: true
+production_release_authorized: false
+
+lane: B
+environment: local-preview
+scope_lock:
+  allowed_paths:
+  - services/backend/packages/api/src/lib/product-master-export.ts
+  - services/backend/packages/api/src/lib/__tests__/product-master-export.unit.spec.ts
+  - client-projects/client101/changes/CHG-113.yaml
+  - client-projects/client101/evidence/CHG-113/master-export-bulk-perf-qc.md
+  - client-projects/client101/workflow/workflow-state.yaml
+
+root_cause: >-
+  The exporter called the Product Studio loader once per product (102 times; ~8-10 DB queries
+  each) and the loader made one HTTP readiness request per product (102 requests), limited to
+  concurrency 6, plus two pricing queries per offer.
+
+outcome:
+  - Export loads all products, attributes, variants, offers, sellers, stock maps and B2B price lists in bulk queries.
+  - Readiness is fetched in batches of 50 product ids per internal API call (3 concurrent calls for 102 SKUs).
+  - CSV columns, values, row order and status logic are unchanged in semantics; only tag order inside the tags cell can differ (same tag set).
+  - Read-only run against production data measured 1.67 s (warm 1.71 s) for 102 rows, down from 9.25 s.
+
+verification_plan:
+  - Unit tests for bulk row builder (prices, B2B, stock, readiness blockers) and existing export/import specs.
+  - API TypeScript check.
+  - Read-only production-data run via medusa exec comparing CSV to the current baseline.
+  - No production deploy; requires approval.
+preview_result:
+  unit_tests: 6 pass in product-master-export spec; 18 pass with bulk-update spec
+  api_typecheck: pass
+  prod_readonly_run_ms: 1665
+  prod_readonly_run_warm_ms: 1706
+  csv_comparison: 102 rows x 35 columns; 34 columns identical; tags column same set with order-only difference in 62 rows
+production_release:
+  status: not-deployed
+  reason: Awaiting release approval; production still serves the per-product loader export (~9.3 s).
+residual_limitations:
+  - Tag order in the exported tags cell may differ from the previous build (set content identical; import treats tags as a set).
+  - Readiness batching still requires one HTTP call per 50 products; ~1.7 s for 102 SKUs.
+  - No deploy yet.
+evidence: client-projects/client101/evidence/CHG-113/master-export-bulk-perf-qc.md
