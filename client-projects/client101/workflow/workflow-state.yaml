@@ -1023,3 +1023,37 @@ active_changes:
     checks: container-invite-tests-7-pass; container-staff-pages-tests-5-pass; health-200; experience-api-healthy; event-workers-running; restarts-0
     note: live authenticated /ops/staff click-through not run; render tests ran inside the deployed container
     live_reissue: nihar1008.nj@gmail.com replaced expired invite_01M9JF8GNKFKMW7HHJ9FCJTW3G with invite_01M9TV1PQK1XHV292WDYHWN2CN (open until 2026-12-15T17:54Z), email sent, audit recorded
+
+- change_id: CHG-112
+  status: implemented-local-qc-awaiting-release-approval
+  approval_required: true
+  implementation_authorized: true
+  production_release_authorized: false
+  scope: product-bulk-upsert-and-master-export
+  lane: B
+  proposal: client-projects/client101/changes/CHG-112.yaml
+  evidence: client-projects/client101/evidence/CHG-112/bulk-upsert-and-master-export-qc.md
+  decisions:
+    seller_change: move-existing-offer-to-new-seller
+    update_scope: all-master-columns
+    blank_cell: keep-current-value
+  qc:
+    unit_tests: 68-pass-7-suites
+    api_typecheck: pass
+    api_build: pass
+    admin_build: pass
+    existing_import_harness: pass-8-of-8
+    master_upsert_harness: pass-6-of-6
+    page_errors: 0
+    screenshots_reviewed: true
+  files_changed:
+    - services/backend/apps/admin/src/routes/products/import/page.tsx
+    - services/backend/packages/api/src/api/admin/buildkart/product-import/route.ts
+    - services/backend/packages/api/src/api/admin/buildkart/product-export/route.ts
+    - services/backend/packages/api/src/lib/product-bulk-update.ts
+    - services/backend/packages/api/src/lib/product-master-export.ts
+    - services/backend/packages/api/src/lib/__tests__/product-bulk-update.unit.spec.ts
+    - services/backend/packages/api/src/lib/__tests__/product-master-export.unit.spec.ts
+  follow_up:
+    - controlled live test of one seller-move row after deploy
+  production_release: not-deployed

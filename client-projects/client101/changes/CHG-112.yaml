@@ -1,0 +1,96 @@
+change_id: CHG-112
+revision: 1
+status: implemented-local-qc-awaiting-release-approval
+request: >-
+  Add a "Download master" CSV export of every live SKU with its status, and make the bulk
+  import update existing SKUs instead of rejecting them: a matching SKU updates the product
+  from the cells provided (blank cells keep current values), including prices and seller.
+type: product-bulk-upsert-and-master-export
+extends: []
+related:
+- CHG-086
+- CHG-100
+requested_by: human-requester
+requested_at_utc: '2026-12-15'
+approval_required: true
+implementation_authorized: true
+production_release_authorized: false
+decisions:
+  seller_change_rule: move-existing-offer-to-new-seller
+  seller_change_choice_at_utc: '2026-12-15'
+  update_scope: all-master-columns
+  update_scope_choice_at_utc: '2026-12-15'
+  blank_cell_rule: keep-current-value
+
+lane: B
+environment: local-preview
+scope_lock:
+  allowed_paths:
+  - services/backend/apps/admin/src/routes/products/import/page.tsx
+  - services/backend/packages/api/src/api/admin/buildkart/product-import/route.ts
+  - services/backend/packages/api/src/api/admin/buildkart/product-export/route.ts
+  - services/backend/packages/api/src/lib/product-bulk-update.ts
+  - services/backend/packages/api/src/lib/product-master-export.ts
+  - services/backend/packages/api/src/lib/__tests__/product-bulk-update.unit.spec.ts
+  - services/backend/packages/api/src/lib/__tests__/product-master-export.unit.spec.ts
+  - client-projects/client101/changes/CHG-112.yaml
+  - client-projects/client101/evidence/CHG-112/bulk-upsert-and-master-export-qc.md
+  - client-projects/client101/workflow/workflow-state.yaml
+
+outcome:
+  - The import page has a "Download master (SKU status)" button calling GET /admin/buildkart/product-export.
+  - Download master emits one row per live variant/seller offer in the import template columns plus status columns (product_status, lifecycle_state, b2c_live, b2b_live, readiness_blockers, status_note).
+  - Import matches rows by variant_sku: a new SKU creates the product as before; an existing SKU updates it in place from the non-blank cells and returns status updated with the product link.
+  - Existing-SKU update covers all master columns: title, subtitle, description, category, brand, manufacturer, model, product type, HSN, unit, image URL, tags, specifications, variant fields, B2C list/selling/GST-inclusive, B2B list/selling/MOQ/tiers, seller, stock_quantity and channel; status columns are ignored.
+  - Blank cells keep the current value; effective price ladders (B2C and B2B) are validated before any write.
+  - A changed seller moves the existing offer (same offer id), the inventory-item seller link and the stock level to the new seller's stock location and updates product_seller links; reserved stock or a target seller that already lists the SKU fails that row.
+  - Validate marks existing-SKU rows ready with action update; apply returns status updated and totals include created/updated/ready/failed.
+  - b2c_gst_inclusive added to the import template and accepted on create (default yes) and update (blank keeps current).
+
+requirements:
+- id: R1
+  name: Download master
+  outcome: GET /admin/buildkart/product-export returns CSV with import data columns + status columns for live SKUs.
+  status: implemented-local-qc
+- id: R2
+  name: Upsert by SKU
+  outcome: Existing live variant SKUs take the update path in validate and apply; new SKUs keep the create path.
+  status: implemented-local-qc
+- id: R3
+  name: Full master column update
+  outcome: All master data columns update when provided; blanks keep current values; status columns ignored.
+  status: implemented-local-qc
+- id: R4
+  name: Seller move
+  outcome: A different seller on a single-offer SKU moves offer, inventory-item seller link, stock level and product seller links; conflicts fail the row.
+  status: implemented-local-qc
+- id: R5
+  name: Regression coverage
+  outcome: Unit tests for planner/export and Playwright harness for Download master, mixed validate/apply and guards.
+  status: pass
+
+verification_plan:
+  - API unit tests (new planner + export specs and existing product-import/media suites).
+  - API TypeScript check and API build.
+  - Admin typecheck/build.
+  - Playwright harness for existing CSV import flow (8 checks) and new master download / upsert flow (6 checks).
+  - Screenshots reviewed.
+  - No production deploy; requires separate approval after review.
+preview_result:
+  unit_tests: 68 pass, 0 fail across 7 suites (17 new tests)
+  api_typecheck: pass
+  api_build: pass
+  admin_build: pass
+  existing_import_harness: pass-8-of-8
+  master_upsert_harness: pass-6-of-6
+  page_errors: 0
+  screenshots_reviewed: true
+production_release:
+  status: not-deployed
+  reason: Awaiting production release approval; production runs medusa 19fecfc9/cffbf866 admin bundle without the export route or upsert path.
+residual_limitations:
+  - The seller-move execution path (offer service update, remote-link changes, inventory-level move) compiled and is unit-planned but has not run against the live database yet; first live run should use a single controlled row.
+  - Blank cells cannot clear a field; they keep the current value. Clearing needs Product Studio.
+  - Seller change is only supported when the SKU has exactly one live offer; multi-offer SKUs fail that row with a clear message.
+  - Download master builds rows via the Product Studio loader per product (fine for the current ~102 SKU catalogue); large catalogues may need a direct SQL export.
+evidence: client-projects/client101/evidence/CHG-112/bulk-upsert-and-master-export-qc.md

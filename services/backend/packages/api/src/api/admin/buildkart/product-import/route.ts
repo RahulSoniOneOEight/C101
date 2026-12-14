@@ -23,6 +23,13 @@ import {
   resolveImportChannels,
   type SalesChannelOption,
 } from "../../../../lib/product-import-channels";
+import {
+  applyPlannedSkuUpdate,
+  loadExistingUpdateSnapshot,
+  parseGstFlag,
+  planExistingSkuUpdate,
+  type UpdatePlanContext,
+} from "../../../../lib/product-bulk-update";
 import { hasPermission } from "../../../../lib/rbac";
 
 type ImportRow = {
@@ -46,6 +53,7 @@ type ImportRow = {
   seller?: string;
   b2c_list_price?: string;
   b2c_selling_price?: string;
+  b2c_gst_inclusive?: string;
   b2b_list_price?: string;
   b2b_selling_price?: string;
   b2b_moq?: string;
@@ -64,7 +72,10 @@ type ImportBody = {
 type RowResult = {
   row: number;
   sku: string;
-  status: "ready" | "created" | "failed";
+  /** ready = validated; created = new product; updated = existing SKU updated in place. */
+  status: "ready" | "created" | "updated" | "failed";
+  /** Whether the row creates a new product or updates the existing SKU. */
+  action?: "create" | "update";
   product_id?: string;
   errors: string[];
 };
@@ -130,7 +141,7 @@ export async function POST(
       }),
       query.graph({
         entity: "seller",
-        fields: ["id", "name"],
+        fields: ["id", "name", "stock_locations.id"],
         pagination: { take: 200, skip: 0 },
       }),
       query.graph({
@@ -152,6 +163,14 @@ export async function POST(
       String(row.id),
     ]),
   );
+  const sellerIdByLowerId = new Map<string, string>(
+    (sellers ?? []).map((row: any) => [String(row.id ?? "").toLowerCase(), String(row.id)]),
+  );
+  const sellersWithStockLocation = new Set<string>(
+    (sellers ?? [])
+      .filter((row: any) => (row.stock_locations ?? []).some((location: any) => location?.id))
+      .map((row: any) => String(row.id)),
+  );
   const actorId =
     (req.auth_context as { actor_id?: string } | undefined)?.actor_id ??
     "admin_console";
@@ -169,13 +188,13 @@ export async function POST(
     fields: ["id", "handle", "title"],
     pagination: { take: 2000, skip: 0 },
   });
-  const handleOwners = new Map<string, string>(
+  const handleOwners = new Map<string, { id: string; title: string }>(
     (handleRows ?? []).map((row: any) => [
       String(row.handle ?? "").toLowerCase(),
-      String(row.title ?? row.handle ?? ""),
+      { id: String(row.id ?? ""), title: String(row.title ?? row.handle ?? "") },
     ]),
   );
-  const fileHandles = new Map<string, number>();
+  const fileHandles = new Map<string, { row: number; productId: string | null }>();
 
   // Configuration preflight: a missing B2B group is a batch-level problem, so
   // fail the rows that need it before anything is written. Otherwise the error
@@ -187,22 +206,142 @@ export async function POST(
     const sku = clean(row.variant_sku);
     const errors: string[] = [];
 
+    if (!sku) errors.push("variant_sku is required");
+    if (duplicateRows.has(index)) {
+      errors.push(
+        `SKU "${sku}" appears more than once in this file - keep one row per SKU`,
+      );
+    }
+
+    // Existing live variant -> update the SKU in place instead of rejecting it.
+    let existingVariant: { id?: string; product_id?: string | null } | null = null;
+    if (sku) {
+      const { data: existing } = await query.graph({
+        entity: "variant",
+        fields: ["id", "sku", "product_id"],
+        filters: { sku },
+        pagination: { take: 1, skip: 0 },
+      });
+      existingVariant = (existing ?? [])[0] ?? null;
+    }
+    if (existingVariant?.id && existingVariant.product_id) {
+      const variantId = String(existingVariant.id);
+      const productId = String(existingVariant.product_id);
+      let snapshot: Awaited<ReturnType<typeof loadExistingUpdateSnapshot>> | null = null;
+      try {
+        snapshot = await loadExistingUpdateSnapshot(req.scope, {
+          variantId,
+          productId,
+          sku,
+        });
+      } catch (error) {
+        results.push({
+          row: rowNumber,
+          sku,
+          status: "failed",
+          action: "update",
+          errors: [...errors, (error as Error).message],
+        });
+        continue;
+      }
+
+      const effectiveTitle = clean(row.product_title) || snapshot.title;
+      const previewHandle = effectiveTitle ? productHandlePreview(effectiveTitle) : "";
+      if (previewHandle) {
+        const owner = handleOwners.get(previewHandle);
+        if (owner && owner.id !== productId) {
+          errors.push(
+            `product title produces the handle "${previewHandle}", already used by "${owner.title}" - change the title`,
+          );
+        }
+        const previous = fileHandles.get(previewHandle);
+        if (previous && previous.productId !== productId) {
+          errors.push(
+            `product title produces the same handle as row ${previous.row} ("${previewHandle}")`,
+          );
+        } else if (!previous) {
+          fileHandles.set(previewHandle, { row: rowNumber, productId });
+        }
+      }
+
+      const { data: offerRowsForSku } = await query.graph({
+        entity: "offer",
+        fields: ["seller_id"],
+        filters: { sku },
+        pagination: { take: 50, skip: 0 },
+      });
+      const context: UpdatePlanContext = {
+        categoryIdByName,
+        sellerIdByName,
+        sellerIdByLowerId,
+        sellersWithStockLocation,
+        channels: (channels ?? []) as SalesChannelOption[],
+        configuredStorefrontId: process.env.MEDUSA_B2C_SALES_CHANNEL_ID?.trim() || null,
+        b2bConfigured,
+        offerSellerIdsForSku: new Set(
+          (offerRowsForSku ?? []).map((offer: any) => String(offer.seller_id)),
+        ),
+      };
+      const plan = planExistingSkuUpdate(row, snapshot, context);
+      for (const message of plan.errors) {
+        if (!errors.includes(message)) errors.push(message);
+      }
+      if (errors.length > 0) {
+        results.push({ row: rowNumber, sku, status: "failed", action: "update", errors });
+        continue;
+      }
+      if (mode === "validate") {
+        results.push({ row: rowNumber, sku, status: "ready", action: "update", errors: [] });
+        continue;
+      }
+      try {
+        const applied = await applyPlannedSkuUpdate(req.scope, plan, snapshot, actorId);
+        results.push({
+          row: rowNumber,
+          sku,
+          status: "updated",
+          action: "update",
+          product_id: applied.productId,
+          errors: [],
+        });
+      } catch (error) {
+        const { body: failure } = studioErrorResponse(error);
+        results.push({
+          row: rowNumber,
+          sku,
+          status: "failed",
+          action: "update",
+          errors: [failure.message],
+        });
+      }
+      continue;
+    }
+    if (existingVariant?.id) {
+      results.push({
+        row: rowNumber,
+        sku,
+        status: "failed",
+        errors: [...errors, `SKU "${sku}" already exists - edit that product in the studio`],
+      });
+      continue;
+    }
+
     const title = clean(row.product_title);
     const previewHandle = title ? productHandlePreview(title) : "";
     if (previewHandle) {
       const owner = handleOwners.get(previewHandle);
       if (owner) {
         errors.push(
-          `product title produces the handle "${previewHandle}", already used by "${owner}" - change the title`,
+          `product title produces the handle "${previewHandle}", already used by "${owner.title}" - change the title`,
         );
       }
       const previousRow = fileHandles.get(previewHandle);
       if (previousRow) {
         errors.push(
-          `product title produces the same handle as row ${previousRow} ("${previewHandle}")`,
+          `product title produces the same handle as row ${previousRow.row} ("${previewHandle}")`,
         );
       } else {
-        fileHandles.set(previewHandle, rowNumber);
+        fileHandles.set(previewHandle, { row: rowNumber, productId: null });
       }
     }
     const variantName = clean(row.variant_name) || "Default";
@@ -212,17 +351,11 @@ export async function POST(
     const sellingMajor = clean(row.b2c_selling_price);
 
     if (!title) errors.push("product_title is required");
-    if (!sku) errors.push("variant_sku is required");
     if (!variantName) errors.push("variant_name is required");
     if (!categoryName) errors.push("category is required");
     if (!sellerName) errors.push("seller is required");
     if (!listMajor) errors.push("b2c_list_price is required");
     if (!sellingMajor) errors.push("b2c_selling_price is required");
-    if (duplicateRows.has(index)) {
-      errors.push(
-        `SKU "${sku}" appears more than once in this file - keep one row per SKU`,
-      );
-    }
 
     const categoryId = categoryIdByName.get(categoryName.toLowerCase());
     const sellerId =
@@ -290,6 +423,9 @@ export async function POST(
       );
     }
 
+    const gstFlag = parseGstFlag(row.b2c_gst_inclusive);
+    if (gstFlag.error) errors.push(gstFlag.error);
+
     // Validate B2B columns before any write. Apply mode must fail here too, or a bad tier would
     // throw after the product and B2C price were already created.
     const b2b = parseImportB2bPricing(row);
@@ -301,18 +437,8 @@ export async function POST(
     }
 
     if (sku) {
-      const { data: existing } = await query.graph({
-        entity: "variant",
-        fields: ["id", "sku"],
-        filters: { sku },
-        pagination: { take: 1, skip: 0 },
-      });
-      if ((existing ?? []).length > 0) {
-        errors.push(`SKU "${sku}" already exists - edit that product in the studio`);
-      }
-
       // Soft-deleted products keep their inventory item and offer. A new variant
-      // can pass the check above and still fail during offer provisioning on the
+      // can pass the variant check above and still fail during offer provisioning on the
       // unique inventory SKU, leaving a created product behind.
       const { data: inventoryRows } = await query.graph({
         entity: "inventory_item",
@@ -340,11 +466,11 @@ export async function POST(
     }
 
     if (errors.length > 0) {
-      results.push({ row: rowNumber, sku, status: "failed", errors });
+      results.push({ row: rowNumber, sku, status: "failed", action: "create", errors });
       continue;
     }
     if (mode === "validate") {
-      results.push({ row: rowNumber, sku, status: "ready", errors: [] });
+      results.push({ row: rowNumber, sku, status: "ready", action: "create", errors: [] });
       continue;
     }
 
@@ -415,7 +541,7 @@ export async function POST(
         { amount: sellingMinor!, currency_code: "inr" },
       ], {
         list_price_minor: listMinor!,
-        gst_inclusive: true,
+        gst_inclusive: gstFlag.value ?? true,
         enforce_policy: true,
         starts_at: null,
         ends_at: null,
@@ -480,7 +606,14 @@ export async function POST(
         }
       }
 
-      results.push({ row: rowNumber, sku, status: "created", product_id: productId, errors: [] });
+      results.push({
+        row: rowNumber,
+        sku,
+        status: "created",
+        action: "create",
+        product_id: productId,
+        errors: [],
+      });
     } catch (error) {
       const { body: failure } = studioErrorResponse(error);
       // A row that reports "failed" must not leave a published product behind.
@@ -508,6 +641,7 @@ export async function POST(
         row: rowNumber,
         sku,
         status: "failed",
+        action: "create",
         ...(createdProductId ? { product_id: createdProductId } : {}),
         errors: [`${failure.message}${rollbackNote}`],
       });
@@ -515,11 +649,12 @@ export async function POST(
   }
 
   const created = results.filter((row) => row.status === "created").length;
+  const updated = results.filter((row) => row.status === "updated").length;
   const ready = results.filter((row) => row.status === "ready").length;
   const failed = results.filter((row) => row.status === "failed").length;
   res.json({
     mode,
-    totals: { rows: results.length, created, ready, failed },
+    totals: { rows: results.length, created, updated, ready, failed },
     results,
   } as never);
 }

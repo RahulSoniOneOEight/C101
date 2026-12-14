@@ -39,6 +39,7 @@ const TEMPLATE_COLUMNS = [
   "seller",
   "b2c_list_price",
   "b2c_selling_price",
+  "b2c_gst_inclusive",
   "b2b_list_price",
   "b2b_selling_price",
   "b2b_moq",
@@ -70,6 +71,7 @@ const SAMPLE = [
   "BuildMaster Supplies",
   "1200",
   "999",
+  "yes",
   "1100",
   "950",
   "5",
@@ -83,14 +85,15 @@ const SAMPLE = [
 type RowResult = {
   row: number;
   sku: string;
-  status: "ready" | "created" | "failed";
+  status: "ready" | "created" | "updated" | "failed";
+  action?: "create" | "update";
   product_id?: string;
   errors: string[];
 };
 
 type ImportResponse = {
   mode: "validate" | "apply";
-  totals: { rows: number; created: number; ready: number; failed: number };
+  totals: { rows: number; created: number; updated: number; ready: number; failed: number };
   results: RowResult[];
 };
 
@@ -161,8 +164,30 @@ export default function ProductImportPage() {
   const [result, setResult] = useState<ImportResponse | null>(null);
   const [busy, setBusy] = useState<"validate" | "apply" | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [masterBusy, setMasterBusy] = useState(false);
 
   const backend = __BACKEND_URL__.replace(/\/$/, "");
+
+  async function downloadMaster() {
+    setMasterBusy(true);
+    setError(null);
+    try {
+      const response = await fetch(`${backend}/admin/buildkart/product-export`, {
+        method: "GET",
+        credentials: "include",
+      });
+      if (!response.ok) {
+        const body = (await response.json().catch(() => ({}))) as { message?: string };
+        throw new Error(body.message ?? `Request failed (${response.status}).`);
+      }
+      const csv = await response.text();
+      download(`product-master-${new Date().toISOString().slice(0, 10)}.csv`, csv);
+    } catch (caught) {
+      setError((caught as Error).message);
+    } finally {
+      setMasterBusy(false);
+    }
+  }
 
   async function run(mode: "validate" | "apply") {
     if (rows.length === 0) {
@@ -295,10 +320,12 @@ export default function ProductImportPage() {
         <div className="flex flex-col gap-4 px-6 py-5 lg:flex-row lg:items-start lg:justify-between">
           <div className="min-w-0">
             <Heading level="h1">Import products</Heading>
-            <Text size="small" className="mt-1 max-w-2xl text-ui-fg-subtle">
-              Download the template, fill one row per product, validate it, then
-              import. Imported products follow the same publish, channel, seller
-              offer and pricing rules as the Product Studio.
+            <Text size="small" className="mt-1 max-w-3xl text-ui-fg-subtle">
+              Create new products or update existing SKUs from one CSV. Each row creates
+              a product when its SKU is new, or updates the existing product when the
+              SKU already exists: provided cells replace the current value and blank
+              cells keep it. Download master to get every live SKU with its current
+              values and status.
             </Text>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -316,10 +343,20 @@ export default function ProductImportPage() {
           <div>
             <Heading level="h2">1. Template</Heading>
             <Text size="small" className="mt-1 text-ui-fg-subtle">
-              One row creates one product with one variant. Existing SKUs are
-              rejected; edit those in the studio.
+              One row creates a new product or updates the existing SKU.{" "}
+              <strong>Download master</strong> lists every live SKU with prices, seller,
+              stock and status columns; edit it and upload it back to update.
             </Text>
             <div className="mt-3 flex flex-wrap gap-2">
+              <Button
+                size="small"
+                variant="secondary"
+                isLoading={masterBusy}
+                onClick={() => void downloadMaster()}
+                data-testid="download-master"
+              >
+                Download master (SKU status)
+              </Button>
               <Button
                 size="small"
                 variant="secondary"
@@ -459,9 +496,9 @@ export default function ProductImportPage() {
                 disabled={!canImport || busy !== null}
                 onClick={() => void run("apply")}
               >
-                Import{" "}
-                {result?.mode === "validate" ? result.totals.ready : ""} product
-                {result?.mode === "validate" && result.totals.ready === 1 ? "" : "s"}
+                {result?.mode === "validate"
+                  ? `Import / update ${result.totals.ready} row${result.totals.ready === 1 ? "" : "s"}`
+                  : "Import / update"}
               </Button>
             </div>
             {error ? (
@@ -474,8 +511,8 @@ export default function ProductImportPage() {
               <div className="flex flex-wrap items-center gap-3">
                 <Heading level="h2">4. Results</Heading>
                 <StatusBadge color="grey">
-                  {result.totals.created} created · {result.totals.ready} ready ·{" "}
-                  {result.totals.failed} failed
+                  {result.totals.created} created · {result.totals.updated} updated ·{" "}
+                  {result.totals.ready} ready · {result.totals.failed} failed
                 </StatusBadge>
                 {failures.length > 0 ? (
                   <Button
@@ -517,7 +554,7 @@ export default function ProductImportPage() {
                             color={
                               row.status === "failed"
                                 ? "red"
-                                : row.status === "created"
+                                : row.status === "created" || row.status === "updated"
                                   ? "green"
                                   : "blue"
                             }
@@ -537,6 +574,14 @@ export default function ProductImportPage() {
                             >
                               Open product
                             </Link>
+                          ) : row.action === "update" ? (
+                            <span className="text-xs text-ui-fg-subtle">
+                              Will update existing SKU
+                            </span>
+                          ) : row.action === "create" ? (
+                            <span className="text-xs text-ui-fg-subtle">
+                              Will create new product
+                            </span>
                           ) : (
                             "—"
                           )}
