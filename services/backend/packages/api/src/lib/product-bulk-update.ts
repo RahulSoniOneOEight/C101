@@ -31,6 +31,13 @@ import {
   resolveImportChannels,
   type SalesChannelOption,
 } from "./product-import-channels";
+import {
+  VIDEO_REMOVE_TOKEN,
+  effectiveVariantImages,
+  effectiveVariantVideo,
+  isHttpUrl,
+  uniqueMediaUrls,
+} from "./product-media";
 
 /**
  * Bulk-update-by-SKU for the admin CSV import.
@@ -76,6 +83,9 @@ export interface ExistingVariantSnapshot {
   sku: string;
   details: string;
   imageUrl: string;
+  images: string[];
+  videoUrl: string | null;
+  videoDurationSeconds: number | null;
   sellerId: string;
   ean: string;
   upc: string;
@@ -451,24 +461,97 @@ export function planExistingSkuUpdate(
   const matchedVariant = snapshot.variants.find((variant) => variant.id === snapshot.variantId);
   const variantTitle = pick(row.variant_name, matchedVariant?.title ?? "");
   const variantDetails = pick(row.variant_description, matchedVariant?.details ?? "");
-  const variantImageUrl = pick(row.variant_image_url, matchedVariant?.imageUrl ?? "");
+
+  // ---- per-SKU media (optional; up to 3 images + 1 video) ----
+  const newImageColumns = [row.image_url_1, row.image_url_2, row.image_url_3].map(clean);
+  const hasNewImageColumn = newImageColumns.some(Boolean);
+  const legacyCover = clean(row.image_url);
+  const legacyVariantImage = clean(row.variant_image_url);
+  const hasLegacyImageColumn = Boolean(legacyCover || legacyVariantImage);
+
+  let effectiveImages = matchedVariant?.images ?? [];
+  if (hasNewImageColumn) {
+    const candidate: string[] = [];
+    newImageColumns.forEach((value, index) => {
+      if (!value) return;
+      if (!isHttpUrl(value)) {
+        errors.push(`image_url_${index + 1} must be an http(s) URL`);
+        return;
+      }
+      candidate.push(value);
+    });
+    effectiveImages = uniqueMediaUrls(candidate);
+  } else if (hasLegacyImageColumn) {
+    if (legacyCover && !isHttpUrl(legacyCover)) {
+      errors.push("image_url must be an http(s) URL");
+    }
+    if (legacyVariantImage && !isHttpUrl(legacyVariantImage)) {
+      errors.push("variant_image_url must be an http(s) URL");
+    }
+    effectiveImages = uniqueMediaUrls([legacyCover, legacyVariantImage]);
+  }
+
+  const videoRaw = clean(row.video_url);
+  let effectiveVideoUrl = matchedVariant?.videoUrl ?? null;
+  let effectiveVideoDuration = matchedVariant?.videoDurationSeconds ?? null;
+  if (videoRaw) {
+    if (videoRaw.toUpperCase() === VIDEO_REMOVE_TOKEN) {
+      effectiveVideoUrl = null;
+      effectiveVideoDuration = null;
+    } else if (!isHttpUrl(videoRaw)) {
+      errors.push(`video_url must be an http(s) URL (or ${VIDEO_REMOVE_TOKEN} to clear it)`);
+    } else if (videoRaw !== matchedVariant?.videoUrl) {
+      effectiveVideoUrl = videoRaw;
+      const duration = Number(clean(row.video_duration_seconds));
+      effectiveVideoDuration = Number.isFinite(duration) && duration > 0 ? duration : null;
+    }
+  }
 
   // Raw local filenames must be uploaded by the page before reaching the API (same rule as create).
-  const imageFile = clean(row.image_file);
-  const variantImageFile = clean(row.variant_image_file);
-  if (imageFile) {
-    errors.push(
-      `image_file "${imageFile}" must be uploaded before import; select it in the Images step.`,
-    );
+  for (const column of ["image_file", "variant_image_file", "image_file_1", "image_file_2", "image_file_3"] as const) {
+    const file = clean(row[column]);
+    if (file) {
+      errors.push(
+        `${column} "${file}" must be uploaded before import; select it in the Images step.`,
+      );
+    }
   }
-  if (variantImageFile) {
+  const videoFile = clean(row.video_file);
+  if (videoFile) {
     errors.push(
-      `variant_image_file "${variantImageFile}" must be uploaded before import; select it in the Images step.`,
+      `video_file "${videoFile}" must be uploaded before import; select it in the Images step.`,
     );
   }
 
   const effectiveSellerId =
     sellerChange?.toSellerId ?? targetOffer?.sellerId ?? matchedVariant?.sellerId ?? "";
+  const builtVariants: NonNullable<StudioSaveInput["variants"]> = snapshot.variants.map(
+    (variant) => ({
+      id: variant.id,
+      title: variant.id === snapshot.variantId ? variantTitle || variant.title : variant.title,
+      sku: variant.sku,
+      details:
+        variant.id === snapshot.variantId ? variantDetails || variant.details : variant.details,
+      image_url:
+        variant.id === snapshot.variantId
+          ? effectiveImages[0] ?? null
+          : variant.images[0] ?? variant.imageUrl ?? null,
+      images: variant.id === snapshot.variantId ? effectiveImages : variant.images,
+      video_url: variant.id === snapshot.variantId ? effectiveVideoUrl : variant.videoUrl,
+      video_duration_seconds:
+        variant.id === snapshot.variantId ? effectiveVideoDuration : variant.videoDurationSeconds,
+      ean: variant.ean || null,
+      upc: variant.upc || null,
+      barcode: variant.barcode || null,
+      options: variant.options,
+      seller_id:
+        variant.id === snapshot.variantId ? effectiveSellerId || null : variant.sellerId || null,
+    }),
+  );
+  const coverImage =
+    builtVariants.flatMap((variant) => variant.images ?? []).find(Boolean) ??
+    (hasNewImageColumn || hasLegacyImageColumn ? null : thumbnail || null);
+
   const productInput: StudioSaveInput = {
     title,
     subtitle: subtitle || null,
@@ -480,24 +563,11 @@ export function planExistingSkuUpdate(
     product_type: productType || null,
     hsn_code: hsnCode || null,
     unit_of_measure: unitOfMeasure || null,
-    thumbnail: thumbnail || null,
+    thumbnail: coverImage,
     tags,
     specifications,
     options: snapshot.options.map((option) => ({ name: option.name, values: option.values })),
-    variants: snapshot.variants.map((variant) => ({
-      id: variant.id,
-      title: variant.id === snapshot.variantId ? variantTitle || variant.title : variant.title,
-      sku: variant.sku,
-      details:
-        variant.id === snapshot.variantId ? variantDetails || variant.details : variant.details,
-      image_url: variant.id === snapshot.variantId ? variantImageUrl : variant.imageUrl,
-      ean: variant.ean || null,
-      upc: variant.upc || null,
-      barcode: variant.barcode || null,
-      options: variant.options,
-      seller_id:
-        variant.id === snapshot.variantId ? effectiveSellerId || null : variant.sellerId || null,
-    })),
+    variants: builtVariants,
     sales_channel_ids: channelIds,
     seller_id: null,
     seller_provision_reason: null,
@@ -604,23 +674,41 @@ export async function loadExistingUpdateSnapshot(
         sku?: string;
         details?: string;
         image_url?: string;
+        images?: string[];
+        video_url?: string;
+        video_duration_seconds?: number | null;
         seller_id?: string;
         ean?: string;
         upc?: string;
         barcode?: string;
         options?: Record<string, string>;
-      }) => ({
-        id: row.id,
-        title: row.title ?? "",
-        sku: row.sku ?? "",
-        details: row.details ?? "",
-        imageUrl: row.image_url ?? "",
-        sellerId: row.seller_id ?? "",
-        ean: row.ean ?? "",
-        upc: row.upc ?? "",
-        barcode: row.barcode ?? "",
-        options: row.options ?? {},
-      }),
+      }) => {
+        const images = Array.isArray(row.images)
+          ? row.images
+          : effectiveVariantImages(
+              { buildkart_variant_images: undefined },
+              { thumbnail: product.thumbnail ?? null, imageUrl: row.image_url ?? null },
+            );
+        const video = effectiveVariantVideo({
+          buildkart_variant_video_url: row.video_url,
+          buildkart_variant_video_duration_seconds: row.video_duration_seconds,
+        });
+        return {
+          id: row.id,
+          title: row.title ?? "",
+          sku: row.sku ?? "",
+          details: row.details ?? "",
+          imageUrl: images[0] ?? row.image_url ?? "",
+          images,
+          videoUrl: video.url,
+          videoDurationSeconds: video.durationSeconds,
+          sellerId: row.seller_id ?? "",
+          ean: row.ean ?? "",
+          upc: row.upc ?? "",
+          barcode: row.barcode ?? "",
+          options: row.options ?? {},
+        };
+      },
     ),
     variantOffers,
   };

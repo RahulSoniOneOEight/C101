@@ -30,6 +30,11 @@ import {
   planExistingSkuUpdate,
   type UpdatePlanContext,
 } from "../../../../lib/product-bulk-update";
+import {
+  VIDEO_REMOVE_TOKEN,
+  isHttpUrl,
+  uniqueMediaUrls,
+} from "../../../../lib/product-media";
 import { hasPermission } from "../../../../lib/rbac";
 
 type ImportRow = {
@@ -44,6 +49,11 @@ type ImportRow = {
   hsn_code?: string;
   unit_of_measure?: string;
   image_url?: string;
+  image_url_1?: string;
+  image_url_2?: string;
+  image_url_3?: string;
+  video_url?: string;
+  video_duration_seconds?: string;
   tags?: string;
   specifications?: string;
   variant_name?: string;
@@ -62,6 +72,10 @@ type ImportRow = {
   channel?: string;
   image_file?: string;
   variant_image_file?: string;
+  image_file_1?: string;
+  image_file_2?: string;
+  image_file_3?: string;
+  video_file?: string;
 };
 
 type ImportBody = {
@@ -412,19 +426,68 @@ export async function POST(
     const stock = parseImportStock(row.stock_quantity);
     if (stock.error) errors.push(stock.error);
 
-    // Local image references are resolved by the admin page before import. A
+    // Per-SKU media: up to 3 images + 1 video. New canonical columns win; legacy
+    // image_url / variant_image_url map to images 1 and 2.
+    const newImageColumns = [row.image_url_1, row.image_url_2, row.image_url_3].map(clean);
+    const hasNewImageColumn = newImageColumns.some(Boolean);
+    const legacyCover = clean(row.image_url);
+    const legacyVariantImage = clean(row.variant_image_url);
+    let images: string[] = [];
+    if (hasNewImageColumn) {
+      const candidate: string[] = [];
+      newImageColumns.forEach((value, index) => {
+        if (!value) return;
+        if (!isHttpUrl(value)) {
+          errors.push(`image_url_${index + 1} must be an http(s) URL`);
+          return;
+        }
+        candidate.push(value);
+      });
+      images = uniqueMediaUrls(candidate);
+    } else {
+      if (legacyCover && !isHttpUrl(legacyCover)) {
+        errors.push("image_url must be an http(s) URL");
+      }
+      if (legacyVariantImage && !isHttpUrl(legacyVariantImage)) {
+        errors.push("variant_image_url must be an http(s) URL");
+      }
+      images = uniqueMediaUrls([legacyCover, legacyVariantImage]);
+    }
+    const videoRaw = clean(row.video_url);
+    let videoUrl: string | null = null;
+    let videoDurationSeconds: number | null = null;
+    if (videoRaw && videoRaw.toUpperCase() !== VIDEO_REMOVE_TOKEN) {
+      if (!isHttpUrl(videoRaw)) {
+        errors.push(`video_url must be an http(s) URL (or ${VIDEO_REMOVE_TOKEN} to clear it)`);
+      } else {
+        videoUrl = videoRaw;
+        const duration = Number(clean(row.video_duration_seconds));
+        videoDurationSeconds =
+          Number.isFinite(duration) && duration > 0 ? duration : null;
+      }
+    }
+
+    // Local file references are resolved by the admin page before import. A
     // raw filename reaching the API means the upload step was skipped; storing
     // it as a URL would produce a broken product image.
-    const imageFile = clean(row.image_file);
-    const variantImageFile = clean(row.variant_image_file);
-    if (imageFile) {
-      errors.push(
-        `image_file "${imageFile}" must be uploaded before import; select it in the Images step.`,
-      );
+    for (const column of [
+      "image_file",
+      "variant_image_file",
+      "image_file_1",
+      "image_file_2",
+      "image_file_3",
+    ] as const) {
+      const file = clean(row[column]);
+      if (file) {
+        errors.push(
+          `${column} "${file}" must be uploaded before import; select it in the Images step.`,
+        );
+      }
     }
-    if (variantImageFile) {
+    const videoFile = clean(row.video_file);
+    if (videoFile) {
       errors.push(
-        `variant_image_file "${variantImageFile}" must be uploaded before import; select it in the Images step.`,
+        `video_file "${videoFile}" must be uploaded before import; select it in the Images step.`,
       );
     }
 
@@ -492,7 +555,7 @@ export async function POST(
         product_type: clean(row.product_type) || null,
         hsn_code: clean(row.hsn_code) || null,
         unit_of_measure: clean(row.unit_of_measure) || null,
-        thumbnail: clean(row.image_url) || null,
+        thumbnail: images[0] ?? null,
         // A seller-created product is linked at product level, so the seller portal can find it.
         // CSV import is admin-run and must set the same link explicitly, with an audit reason.
         seller_id: sellerId,
@@ -509,7 +572,10 @@ export async function POST(
             title: variantName,
             sku,
             details: clean(row.variant_description) || variantName,
-            image_url: clean(row.variant_image_url) || null,
+            image_url: images[0] ?? null,
+            images,
+            video_url: videoUrl,
+            video_duration_seconds: videoDurationSeconds,
             seller_id: sellerId,
           },
         ],

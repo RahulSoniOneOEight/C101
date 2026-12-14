@@ -9,10 +9,14 @@ import {
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import {
+  MAX_PRODUCT_VIDEO_SECONDS,
   checkLocalImage,
+  checkLocalVideo,
   discardUploadedProductImage,
   imageFileKey,
+  probeLocalVideoDuration,
   uploadProductImage,
+  uploadProductVideo,
 } from "../../../lib/product-images";
 import { uploadsToDiscard } from "../../../lib/product-image-cleanup";
 
@@ -29,13 +33,15 @@ const TEMPLATE_COLUMNS = [
   "product_type",
   "hsn_code",
   "unit_of_measure",
-  "image_url",
+  "image_url_1",
+  "image_url_2",
+  "image_url_3",
+  "video_url",
   "tags",
   "specifications",
   "variant_name",
   "variant_sku",
   "variant_description",
-  "variant_image_url",
   "seller",
   "b2c_list_price",
   "b2c_selling_price",
@@ -46,8 +52,10 @@ const TEMPLATE_COLUMNS = [
   "b2b_tiers",
   "stock_quantity",
   "channel",
-  "image_file",
-  "variant_image_file",
+  "image_file_1",
+  "image_file_2",
+  "image_file_3",
+  "video_file",
 ];
 
 const SAMPLE = [
@@ -61,13 +69,15 @@ const SAMPLE = [
   "Pipe",
   "3917",
   "piece",
-  "https://example.com/image.jpg",
+  "https://example.com/image-1.jpg",
+  "https://example.com/image-2.jpg",
+  "https://example.com/image-3.jpg",
+  "",
   "plumbing;pipe",
   "Material=PPR|Length=3 m|Diameter=25 mm",
   "Default",
   "AQUATEK-PPR-25-3M",
   "Three-metre length",
-  "",
   "BuildMaster Supplies",
   "1200",
   "999",
@@ -78,6 +88,8 @@ const SAMPLE = [
   "5:950|10:900",
   "50",
   "b2c",
+  "",
+  "",
   "",
   "",
 ];
@@ -161,6 +173,7 @@ export default function ProductImportPage() {
   const [rows, setRows] = useState<Array<Record<string, string>>>([]);
   const [fileName, setFileName] = useState("");
   const [imageFiles, setImageFiles] = useState<LocalImageIndex>(new Map());
+  const [videoFiles, setVideoFiles] = useState<LocalImageIndex>(new Map());
   const [result, setResult] = useState<ImportResponse | null>(null);
   const [busy, setBusy] = useState<"validate" | "apply" | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -198,15 +211,23 @@ export default function ProductImportPage() {
     setError(null);
 
     // One upload per unique file, shared by every row that references it.
-    const uploadedByKey = new Map<string, { id: string; url: string }>();
+    const uploadedByKey = new Map<string, { id: string; url: string; duration?: number }>();
     const keysByRow = new Map<number, Set<string>>();
+    const addRowKey = (rowNumber: number, key: string) => {
+      const keys = keysByRow.get(rowNumber) ?? new Set<string>();
+      keys.add(key);
+      keysByRow.set(rowNumber, keys);
+    };
     try {
       const payload = rows.map((row) => ({ ...row }));
 
-      // Resolve local image references before the server sees the rows.
+      // Resolve local image/video references before the server sees the rows.
       for (const [index, row] of payload.entries()) {
         const rowNumber = index + 2;
         const targets = [
+          { column: "image_file_1", urlColumn: "image_url_1" },
+          { column: "image_file_2", urlColumn: "image_url_2" },
+          { column: "image_file_3", urlColumn: "image_url_3" },
           { column: "image_file", urlColumn: "image_url" },
           { column: "variant_image_file", urlColumn: "variant_image_url" },
         ] as const;
@@ -238,9 +259,40 @@ export default function ProductImportPage() {
               uploadedByKey.set(key, uploaded);
             }
             row[target.urlColumn] = uploaded.url;
-            const keys = keysByRow.get(rowNumber) ?? new Set<string>();
-            keys.add(key);
-            keysByRow.set(rowNumber, keys);
+            addRowKey(rowNumber, key);
+          }
+        }
+
+        const videoReference = (row.video_file ?? "").trim();
+        if (videoReference) {
+          if ((row.video_url ?? "").trim()) {
+            throw new Error(
+              `Row ${rowNumber}: provide either video_url or video_file, not both.`,
+            );
+          }
+          const key = imageFileKey(videoReference);
+          const file = videoFiles.get(key);
+          if (!file) {
+            throw new Error(`Row ${rowNumber}: no selected video matches "${videoReference}".`);
+          }
+          const problem = checkLocalVideo(file);
+          if (problem) throw new Error(`Row ${rowNumber}: ${problem}`);
+          const probed = await probeLocalVideoDuration(file);
+          if (probed !== null && probed > MAX_PRODUCT_VIDEO_SECONDS) {
+            throw new Error(
+              `Row ${rowNumber}: ${file.name} is ${probed.toFixed(1)}s; videos must be 5 seconds or shorter.`,
+            );
+          }
+          if (mode === "apply") {
+            let uploaded = uploadedByKey.get(key);
+            if (!uploaded) {
+              const video = await uploadProductVideo(file);
+              uploaded = { id: video.id, url: video.url, duration: video.duration_seconds };
+              uploadedByKey.set(key, uploaded);
+            }
+            row.video_url = uploaded.url;
+            if (uploaded.duration) row.video_duration_seconds = String(uploaded.duration);
+            addRowKey(rowNumber, key);
           }
         }
 
@@ -248,6 +300,10 @@ export default function ProductImportPage() {
         // product data and must never be stored or sent to the API route.
         delete row.image_file;
         delete row.variant_image_file;
+        delete row.image_file_1;
+        delete row.image_file_2;
+        delete row.image_file_3;
+        delete row.video_file;
       }
 
       const response = await fetch(`${backend}/admin/buildkart/product-import`, {
@@ -275,7 +331,7 @@ export default function ProductImportPage() {
           uploadsByKey: uploadedByKey,
           keysByRow,
           results: applied.results,
-          successStatuses: ["created"],
+          successStatuses: ["created", "updated"],
         });
         for (const id of discard) {
           await discardUploadedProductImage(id);
@@ -306,6 +362,37 @@ export default function ProductImportPage() {
       next.set(key, file);
     }
     setImageFiles(next);
+    setResult(null);
+    setError(null);
+  };
+
+  const selectVideos = async (files: FileList | null) => {
+    const next: LocalImageIndex = new Map();
+    for (const file of Array.from(files ?? [])) {
+      const key = imageFileKey(file.name);
+      if (!key || next.has(key)) {
+        setError(
+          key
+            ? `Two selected videos share the name "${file.name}". Keep one per filename.`
+            : "Every selected video needs a filename.",
+        );
+        return;
+      }
+      const problem = checkLocalVideo(file);
+      if (problem) {
+        setError(problem);
+        return;
+      }
+      const duration = await probeLocalVideoDuration(file);
+      if (duration !== null && duration > MAX_PRODUCT_VIDEO_SECONDS) {
+        setError(
+          `${file.name}: videos must be 5 seconds or shorter (this file is ${duration.toFixed(1)}s).`,
+        );
+        return;
+      }
+      next.set(key, file);
+    }
+    setVideoFiles(next);
     setResult(null);
     setError(null);
   };
@@ -438,13 +525,14 @@ export default function ProductImportPage() {
           </div>
 
           <div className="border-t border-ui-border-base pt-4">
-            <Heading level="h2">3. Images from this computer (optional)</Heading>
-            <Text size="small" className="mt-1 max-w-2xl text-ui-fg-subtle">
-              Put the filename in the row&apos;s <code>image_file</code> or{" "}
-              <code>variant_image_file</code> column and select the matching
-              files here. One row can reference one main image and one variant
-              image. Select an image here <strong>or</strong> paste a hosted URL,
-              not both. Files are uploaded only when you click Import.
+            <Heading level="h2">3. Images and video from this computer (optional)</Heading>
+            <Text size="small" className="mt-1 max-w-3xl text-ui-fg-subtle">
+              Put filenames in the row&apos;s <code>image_file_1</code>,{" "}
+              <code>image_file_2</code>, <code>image_file_3</code> and{" "}
+              <code>video_file</code> columns and select the matching files here. Each
+              SKU can have up to 3 images and one MP4 video of 5 seconds or shorter.
+              Select a file here <strong>or</strong> paste a hosted URL, not both. Files
+              are uploaded only when you click Import.
             </Text>
             <div className="mt-3 flex flex-wrap items-center gap-3">
               <input
@@ -466,6 +554,38 @@ export default function ProductImportPage() {
             {imageFiles.size > 0 ? (
               <ul className="mt-2 flex flex-wrap gap-2 text-xs text-ui-fg-subtle">
                 {Array.from(imageFiles.keys())
+                  .sort()
+                  .map((name) => (
+                    <li
+                      key={name}
+                      className="rounded-md border border-ui-border-base px-2 py-1"
+                    >
+                      {name}
+                    </li>
+                  ))}
+              </ul>
+            ) : null}
+            <div className="mt-3 flex flex-wrap items-center gap-3">
+              <input
+                type="file"
+                multiple
+                accept="video/mp4"
+                onChange={(event) => {
+                  void selectVideos(event.target.files);
+                  event.target.value = "";
+                }}
+                className="text-sm text-ui-fg-base"
+                data-testid="import-video-files"
+              />
+              {videoFiles.size > 0 ? (
+                <Text size="small" className="text-ui-fg-subtle">
+                  {videoFiles.size} video{videoFiles.size === 1 ? "" : "s"} selected
+                </Text>
+              ) : null}
+            </div>
+            {videoFiles.size > 0 ? (
+              <ul className="mt-2 flex flex-wrap gap-2 text-xs text-ui-fg-subtle">
+                {Array.from(videoFiles.keys())
                   .sort()
                   .map((name) => (
                     <li

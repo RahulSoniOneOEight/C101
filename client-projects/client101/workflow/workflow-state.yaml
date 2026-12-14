@@ -1092,3 +1092,80 @@ active_changes:
     - services/backend/packages/api/src/lib/product-master-export.ts
     - services/backend/packages/api/src/lib/__tests__/product-master-export.unit.spec.ts
   production_release: not-deployed
+
+- change_id: CHG-114
+  status: implemented-local-qc-awaiting-release-approval
+  approval_required: true
+  implementation_authorized: true
+  production_release_authorized: false
+  scope: per-sku-product-media
+  related: [CHG-112, CHG-113]
+  lane: B
+  proposal: client-projects/client101/changes/CHG-114.yaml
+  evidence: client-projects/client101/evidence/CHG-114/per-sku-media-qc.md
+  decisions:
+    media_optional: true
+    max_images_per_sku: 3
+    max_video_per_sku: 1
+    video: mp4-max-5.2s-15mb-server-duration-check
+    poster: image-1
+    seller_portal: url-only
+    admin_console: upload-or-url
+    flutter_release: gallery-plus-video_player-same-release
+    cover_sync: first-image-of-first-sku-with-media
+    import_export_columns: image_url_1..3, video_url, image_file_1..3, video_file; legacy still accepted
+    update_rules: image columns non-blank replace image set; all blank keep; video blank keep; REMOVE clears
+  qc:
+    api_unit_tests: 71-pass-7-suites
+    api_typecheck: pass
+    admin_build: pass
+    vendor_build: pass
+    web_typecheck: pass
+    experience_typecheck: pass
+    experience_variant_media_checks: pass
+    flutter_analyze: no-issues
+    flutter_tests: 331-pass
+    admin_studio_media_harness: 3-of-3-pass
+    admin_import_ui_harness: 8-of-8-pass
+    admin_import_upsert_harness: 6-of-6-pass
+    admin_update_media_harness: 4-of-4-pass
+    vendor_studio_harness: 3-of-3-pass
+    page_errors: 0
+    screenshots_reviewed: true
+    live_ui_clickthrough: not-run-cloudflare-access-session-expired
+  files_changed:
+    - services/backend/packages/api/src/lib/product-media.ts
+    - services/backend/packages/api/src/lib/product-studio.ts
+    - services/backend/packages/api/src/lib/product-image-upload.ts
+    - services/backend/packages/api/src/lib/product-master-export.ts
+    - services/backend/packages/api/src/lib/product-bulk-update.ts
+    - services/backend/packages/api/src/api/admin/buildkart/product-video/route.ts
+    - services/backend/packages/api/src/api/admin/buildkart/product-import/route.ts
+    - services/backend/packages/api/src/api/admin/buildkart/product-image-update/route.ts
+    - services/backend/packages/api/src/api/middlewares.ts
+    - services/backend/packages/api/src/lib/__tests__/product-media.unit.spec.ts
+    - services/backend/packages/api/src/lib/__tests__/product-video-upload.unit.spec.ts
+    - services/backend/packages/api/src/lib/__tests__/product-image-upload.unit.spec.ts
+    - services/backend/packages/api/src/lib/__tests__/product-master-export.unit.spec.ts
+    - services/backend/packages/api/src/lib/__tests__/product-bulk-update.unit.spec.ts
+    - services/backend/apps/admin/src/lib/product-images.ts
+    - services/backend/apps/admin/src/routes/product-studio/studio-form.tsx
+    - services/backend/apps/admin/src/routes/products/import/page.tsx
+    - services/backend/apps/admin/src/routes/products/images/page.tsx
+    - services/backend/apps/vendor/src/routes/product-studio/studio-form.tsx
+    - services/experience-api/src/commerce/variant-media.ts
+    - services/experience-api/src/index.ts
+    - services/experience-api/src/scripts/variant-media-test.ts
+    - services/experience-api/package.json
+    - apps/web/app/components/product-media-gallery.tsx
+    - apps/web/app/products/[id]/page.tsx
+    - apps/web/app/trade/pdp/[id]/page.tsx
+    - apps/web/app/globals.css
+    - apps/web/lib/experience-api.ts
+    - apps/prototype_app/pubspec.yaml
+    - apps/prototype_app/lib/domain/models.dart
+    - apps/prototype_app/lib/screens/product_detail_screen.dart
+    - services/hosted/nginx.conf.template
+  production_release:
+    status: not-deployed
+    reason: Awaiting explicit release approval; requires medusa/experience/web rebuilds, proxy restart and a new signed Flutter release.

@@ -44,7 +44,11 @@ type Variant = {
   id?: string;
   title: string;
   details: string;
+  /** Legacy single image; kept in sync with images[0]. */
   image_url: string;
+  images: string[];
+  video_url: string;
+  video_duration_seconds: number | null;
   sku: string;
   ean: string;
   upc: string;
@@ -218,6 +222,9 @@ const emptyVariant = (): Variant => ({
   title: "Default",
   details: "",
   image_url: "",
+  images: [],
+  video_url: "",
+  video_duration_seconds: null,
   sku: "",
   ean: "",
   upc: "",
@@ -225,6 +232,36 @@ const emptyVariant = (): Variant => ({
   options: {},
   seller_id: "",
 });
+
+function normalizeVariantMedia(
+  variant: Partial<Variant> & Record<string, unknown>,
+): Variant {
+  const rawImages = Array.isArray(variant.images)
+    ? variant.images.map((value) => draftString(value).trim()).filter(Boolean)
+    : draftString(variant.image_url).trim()
+      ? [draftString(variant.image_url).trim()]
+      : [];
+  const images = Array.from(new Set(rawImages)).slice(0, 3);
+  const videoUrl = draftString(variant.video_url).trim();
+  const duration = Number(variant.video_duration_seconds);
+  return {
+    ...emptyVariant(),
+    ...(variant as Partial<Variant>),
+    title: draftString(variant.title, "Default").trim() || "Default",
+    details: draftString(variant.details),
+    image_url: images[0] ?? "",
+    images,
+    video_url: videoUrl,
+    video_duration_seconds:
+      videoUrl && Number.isFinite(duration) && duration > 0 ? duration : null,
+    sku: draftString(variant.sku),
+    ean: draftString(variant.ean),
+    upc: draftString(variant.upc),
+    barcode: draftString(variant.barcode),
+    options: (variant.options as Record<string, string>) ?? {},
+    seller_id: draftString(variant.seller_id),
+  };
+}
 
 function draftString(value: unknown, fallback = ""): string {
   return typeof value === "string" ? value : fallback;
@@ -314,19 +351,11 @@ function normalizeDraftVariants(value: unknown): Variant[] {
         }
       }
       const id = draftString(item.id);
-      return {
-        ...emptyVariant(),
-        ...(id ? { id } : {}),
-        title: draftString(item.title, "Default").trim() || "Default",
-        details: draftString(item.details),
-        image_url: draftString(item.image_url),
-        sku: draftString(item.sku),
-        ean: draftString(item.ean),
-        upc: draftString(item.upc),
-        barcode: draftString(item.barcode),
+      return normalizeVariantMedia({
+        ...item,
+        ...(id ? { id } : { id: undefined }),
         options,
-        seller_id: draftString(item.seller_id),
-      };
+      });
     });
 }
 
@@ -1672,6 +1701,7 @@ export function ProductStudioForm({
   const [bulkSelected, setBulkSelected] = useState<string[]>([]);
   const [pendingFix, setPendingFix] = useState<ReadinessIssue | null>(null);
   const [openVariantIndex, setOpenVariantIndex] = useState<number | null>(null);
+  const [newImageUrl, setNewImageUrl] = useState("");
   const [openInventorySku, setOpenInventorySku] = useState<string | null>(null);
   const autoOpenedVariant = useRef(false);
   const appliedPricingFocus = useRef(false);
@@ -1792,7 +1822,9 @@ export function ProductStudioForm({
           product.variants?.length
             ? fillVariantOptionsFromTitles(
                 product.options ?? [],
-                product.variants,
+                product.variants.map((variant) =>
+                  normalizeVariantMedia(variant as unknown as Record<string, unknown>),
+                ),
               )
             : [emptyVariant()],
         );
@@ -2017,21 +2049,25 @@ export function ProductStudioForm({
         // Pricing needs a saved offer, so it cannot be satisfied before the record exists.
         deferred: !productId,
       },
-      { label: "Thumbnail", ok: Boolean(form.thumbnail.trim()) },
+      {
+        label: "Cover image",
+        ok: variants.some((variant) => (variant.images ?? []).length > 0),
+      },
     ],
     [
       form.category_id,
-      form.thumbnail,
       form.title,
       hasPricedVariants,
       productId,
       tags,
       validSpecs,
+      variants,
       variantsReady,
     ],
   );
 
   const structuralLocked = status === "published" || offers.length > 0;
+  const coverImage = variants.flatMap((variant) => variant.images ?? []).find(Boolean) ?? "";
   const reviewActionDisabled = reviewLoading || dirty || offerDirty;
   const actingSellerLabel =
     (sellers.data?.sellers ?? []).find((seller) => seller.id === actingSellerId)
@@ -2171,6 +2207,11 @@ export function ProductStudioForm({
     );
     setDirty(true);
     setNotice(null);
+  };
+
+  const updateVariantImages = (index: number, images: string[]) => {
+    const cleaned = images.map((value) => value.trim()).filter(Boolean).slice(0, 3);
+    updateVariant(index, { images: cleaned, image_url: cleaned[0] ?? "" });
   };
 
   const removeVariant = (index: number) => {
@@ -2523,8 +2564,11 @@ export function ProductStudioForm({
     setSaving(true);
     setNotice(null);
     try {
+      const coverImageForSave =
+        variants.flatMap((variant) => variant.images ?? []).find(Boolean) ?? "";
       const payload = {
         ...form,
+        thumbnail: coverImageForSave,
         ...(mode === "admin" && provisionSellerId
           ? {
               seller_id: provisionSellerId,
@@ -2546,18 +2590,29 @@ export function ProductStudioForm({
           name: option.name,
           values: option.values,
         })),
-        variants: variants.map((variant) => ({
-          id: variant.id ?? null,
-          title: variant.title,
-          details: variant.details,
-          image_url: variant.image_url,
-          sku: variant.sku,
-          ean: variant.ean,
-          upc: variant.upc,
-          barcode: variant.barcode,
-          options: variant.options,
-          seller_id: variant.seller_id || null,
-        })),
+        variants: variants.map((variant) => {
+          const images = Array.from(
+            new Set((variant.images ?? []).map((value) => value.trim()).filter(Boolean)),
+          ).slice(0, 3);
+          const videoUrl = variant.video_url.trim();
+          return {
+            id: variant.id ?? null,
+            title: variant.title,
+            details: variant.details,
+            image_url: images[0] ?? "",
+            images,
+            video_url: videoUrl || null,
+            video_duration_seconds: videoUrl
+              ? variant.video_duration_seconds ?? null
+              : null,
+            sku: variant.sku,
+            ean: variant.ean,
+            upc: variant.upc,
+            barcode: variant.barcode,
+            options: variant.options,
+            seller_id: variant.seller_id || null,
+          };
+        }),
       };
       const result = await request<{ product: StudioProduct }>(
         productId ? `${apiBase}/${productId}` : apiBase,
@@ -2574,7 +2629,9 @@ export function ProductStudioForm({
       setOptions(result.product.options ?? []);
       setVariants(
         result.product.variants?.length
-          ? result.product.variants
+          ? result.product.variants.map((variant) =>
+              normalizeVariantMedia(variant as unknown as Record<string, unknown>),
+            )
           : [emptyVariant()],
       );
       setOffers(result.product.offers ?? []);
@@ -2922,39 +2979,36 @@ export function ProductStudioForm({
               id="studio-media"
               number={2}
               title="Media"
-              description="Shown on cards and the product page."
-              complete={Boolean(form.thumbnail.trim())}
+              description="Cover syncs from the first SKU image. Manage up to 3 images and a short video URL per SKU in Variants & offers."
+              complete={Boolean(coverImage)}
               defaultOpen={false}
               ignoreStoredState={!productId}
-              summary={form.thumbnail.trim() ? "1 image" : "No image"}
+              summary={coverImage ? "Cover set" : "No cover"}
             >
-              <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-                <Field
-                  label="Main product image URL"
-                  hint="Used on cards and the product page."
-                >
-                  <Input
-                    value={form.thumbnail}
-                    onChange={(event) => update("thumbnail", event.target.value)}
-                    placeholder="https://…"
+              <div className="flex flex-wrap items-start gap-4">
+                {coverImage ? (
+                  <img
+                    src={coverImage}
+                    alt=""
+                    style={{ width: 112, height: 112, objectFit: "cover" }}
+                    className="rounded-lg border border-ui-border-base"
                   />
-                </Field>
-                <div>
-                  {form.thumbnail.trim() ? (
-                    <img
-                      src={form.thumbnail}
-                      alt=""
-                      style={{ width: 112, height: 112, objectFit: "cover" }}
-                      className="rounded-lg border border-ui-border-base"
-                    />
-                  ) : (
-                    <div
-                      style={{ width: 112, height: 112 }}
-                      className="flex items-center justify-center rounded-lg border border-dashed border-ui-border-base text-xs text-ui-fg-subtle"
-                    >
-                      No image
-                    </div>
-                  )}
+                ) : (
+                  <div
+                    style={{ width: 112, height: 112 }}
+                    className="flex items-center justify-center rounded-lg border border-dashed border-ui-border-base text-xs text-ui-fg-subtle"
+                  >
+                    No cover
+                  </div>
+                )}
+                <div className="max-w-xl">
+                  <Text size="small" className="text-ui-fg-base">
+                    Cover image = image 1 of the first SKU with media.
+                  </Text>
+                  <Text size="small" className="mt-1 text-ui-fg-subtle">
+                    Open Variants &amp; offers → Variants → Open on a SKU to add up to 3
+                    image URLs and one MP4 video URL (5 seconds or shorter).
+                  </Text>
                 </div>
               </div>
             </Section>
@@ -3619,28 +3673,149 @@ export function ProductStudioForm({
                             placeholder="What the buyer should see for this variant"
                           />
                         </label>
-                        <label className="flex flex-col gap-1 md:col-span-2">
-                          <span className="text-xs text-ui-fg-subtle">
-                            Variant image URL (optional)
+                        <div className="flex flex-col gap-2 rounded-lg border border-ui-border-base p-3 md:col-span-2">
+                          <span className="text-xs font-medium text-ui-fg-base">
+                            SKU media — up to 3 image URLs + 1 video URL
                           </span>
-                          <Input
-                            value={variant.image_url}
-                            onChange={(event) =>
-                              updateVariant(index, {
-                                image_url: event.target.value,
-                              })
-                            }
-                            placeholder="https://..."
-                          />
-                        </label>
-                        {variant.image_url.trim() ? (
-                          <img
-                            src={variant.image_url}
-                            alt=""
-                            style={{ width: 64, height: 64, objectFit: "cover" }}
-                            className="rounded-md border border-ui-border-base"
-                          />
-                        ) : null}
+                          <p className="text-xs text-ui-fg-subtle">
+                            Image 1 is the cover. Video must be an MP4 link of 5 seconds or
+                            shorter. Media is optional.
+                          </p>
+                          {variant.images.map((imageUrl, imageIndex) => (
+                            <div
+                              key={`${index}-${imageIndex}`}
+                              className="flex flex-wrap items-center gap-2 rounded-md border border-ui-border-base bg-ui-bg-subtle p-2"
+                            >
+                              {imageUrl.trim() ? (
+                                <img
+                                  src={imageUrl}
+                                  alt=""
+                                  style={{ width: 56, height: 56, objectFit: "cover" }}
+                                  className="rounded-md border border-ui-border-base"
+                                />
+                              ) : null}
+                              <Input
+                                className="min-w-0 flex-1"
+                                value={imageUrl}
+                                onChange={(event) => {
+                                  const next = [...variant.images];
+                                  next[imageIndex] = event.target.value;
+                                  updateVariant(index, {
+                                    images: next,
+                                    image_url: next.find((value) => value.trim()) ?? "",
+                                  });
+                                }}
+                                placeholder={`Image ${imageIndex + 1} URL`}
+                              />
+                              {imageIndex === 0 ? (
+                                <span className="rounded-md bg-ui-bg-base px-2 py-1 text-xs text-ui-fg-subtle">
+                                  Cover
+                                </span>
+                              ) : (
+                                <Button
+                                  size="small"
+                                  type="button"
+                                  variant="secondary"
+                                  disabled={!imageUrl.trim()}
+                                  onClick={() =>
+                                    updateVariantImages(index, [
+                                      imageUrl,
+                                      ...variant.images.filter((_, position) => position !== imageIndex),
+                                    ])
+                                  }
+                                >
+                                  Make cover
+                                </Button>
+                              )}
+                              <Button
+                                size="small"
+                                type="button"
+                                variant="transparent"
+                                onClick={() =>
+                                  updateVariantImages(
+                                    index,
+                                    variant.images.filter((_, position) => position !== imageIndex),
+                                  )
+                                }
+                              >
+                                Remove
+                              </Button>
+                            </div>
+                          ))}
+                          {variant.images.filter((value) => value.trim()).length < 3 ? (
+                            <div className="flex flex-wrap items-center gap-2">
+                              <Input
+                                className="min-w-0 flex-1"
+                                value={newImageUrl}
+                                onChange={(event) => setNewImageUrl(event.target.value)}
+                                placeholder={`Add image ${variant.images.filter((value) => value.trim()).length + 1} URL`}
+                              />
+                              <Button
+                                size="small"
+                                type="button"
+                                variant="secondary"
+                                disabled={!newImageUrl.trim()}
+                                onClick={() => {
+                                  updateVariantImages(index, [...variant.images, newImageUrl]);
+                                  setNewImageUrl("");
+                                }}
+                              >
+                                Add image URL
+                              </Button>
+                            </div>
+                          ) : (
+                            <p className="text-xs text-ui-fg-subtle">
+                              3 images added — remove one to add another.
+                            </p>
+                          )}
+                          <div className="flex flex-col gap-2 border-t border-ui-border-base pt-2">
+                            <span className="text-xs font-medium text-ui-fg-base">
+                              SKU video URL (optional)
+                            </span>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <Input
+                                className="min-w-0 flex-1"
+                                value={variant.video_url}
+                                onChange={(event) => {
+                                  const value = event.target.value;
+                                  const unchanged =
+                                    value.trim() === variant.video_url.trim();
+                                  updateVariant(index, {
+                                    video_url: value,
+                                    video_duration_seconds: unchanged
+                                      ? variant.video_duration_seconds
+                                      : null,
+                                  });
+                                }}
+                                placeholder="https://...mp4"
+                              />
+                              {variant.video_url.trim() ? (
+                                <Button
+                                  size="small"
+                                  type="button"
+                                  variant="transparent"
+                                  onClick={() =>
+                                    updateVariant(index, {
+                                      video_url: "",
+                                      video_duration_seconds: null,
+                                    })
+                                  }
+                                >
+                                  Remove
+                                </Button>
+                              ) : null}
+                            </div>
+                            {variant.video_url.trim() ? (
+                              <video
+                                src={variant.video_url}
+                                controls
+                                preload="metadata"
+                                style={{ width: 220, height: 124, background: "#000" }}
+                                className="rounded-md border border-ui-border-base"
+                              />
+                            ) : null}
+                          </div>
+                        </div>
                       </div>
                       <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-ui-border-base pt-3">
                         <Text size="xsmall" className="text-ui-fg-subtle">
@@ -4735,9 +4910,9 @@ export function ProductStudioForm({
                 </Text>
               </div>
               <div className="p-5">
-                {form.thumbnail.trim() ? (
+                {coverImage ? (
                   <img
-                    src={form.thumbnail}
+                    src={coverImage}
                     alt=""
                     className="mb-4 aspect-square w-full rounded-lg object-cover"
                   />

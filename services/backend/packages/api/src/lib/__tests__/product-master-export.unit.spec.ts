@@ -26,7 +26,21 @@ describe("product master export formatting", () => {
       "b2b_live",
       "readiness_blockers",
       "status_note",
+      "image_count",
+      "has_video",
     ]);
+    expect(MASTER_DATA_COLUMNS).toEqual(
+      expect.arrayContaining([
+        "image_url_1",
+        "image_url_2",
+        "image_url_3",
+        "video_url",
+        "image_file_1",
+        "image_file_2",
+        "image_file_3",
+        "video_file",
+      ]),
+    );
     expect(MASTER_COLUMNS.length).toBe(MASTER_DATA_COLUMNS.length + MASTER_STATUS_COLUMNS.length);
   });
 
@@ -114,7 +128,18 @@ describe("product master export formatting", () => {
         { id: "attr_2", product_id: "prod_1", name: "Rated Voltage", metadata: { buildkart_studio: true, unit: "", studio_order: 2 }, rank: 2 },
       ],
       variants: [
-        { id: "variant_1", product_id: "prod_1", title: "Default", sku: "EPCOS-8MFD", metadata: { buildkart_variant_details: "8 µF, 440 V", buildkart_variant_image_url: "https://img/v.jpg" } },
+        {
+          id: "variant_1",
+          product_id: "prod_1",
+          title: "Default",
+          sku: "EPCOS-8MFD",
+          metadata: {
+            buildkart_variant_details: "8 µF, 440 V",
+            buildkart_variant_images: ["https://img/a.jpg", "https://img/b.jpg", "https://img/c.jpg"],
+            buildkart_variant_video_url: "https://media.example/v.mp4",
+            buildkart_variant_video_duration_seconds: 5,
+          },
+        },
         { id: "variant_2", product_id: "prod_2", title: "Default", sku: "NO-PRICE-1", metadata: { buildkart_variant_details: "Details" } },
       ],
       offers: [
@@ -172,7 +197,12 @@ describe("product master export formatting", () => {
       tags: "epcos;440v",
       specifications: "Capacitance=8 µF|Rated Voltage=440 V AC",
       variant_description: "8 µF, 440 V",
-      variant_image_url: "https://img/v.jpg",
+      image_url_1: "https://img/a.jpg",
+      image_url_2: "https://img/b.jpg",
+      image_url_3: "https://img/c.jpg",
+      video_url: "https://media.example/v.mp4",
+      image_count: "3",
+      has_video: "yes",
       seller: "BuildMaster Supplies",
       b2c_list_price: "180",
       b2c_selling_price: "150",
@@ -198,6 +228,10 @@ describe("product master export formatting", () => {
       b2c_list_price: "",
       b2b_list_price: "",
       stock_quantity: "",
+      image_url_1: "",
+      video_url: "",
+      image_count: "0",
+      has_video: "no",
     });
   });
 });

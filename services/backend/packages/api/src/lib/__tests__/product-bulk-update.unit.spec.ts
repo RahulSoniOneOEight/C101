@@ -67,7 +67,10 @@ function snapshot(overrides: Partial<ExistingProductSnapshot> = {}): ExistingPro
         title: "Default",
         sku: "SKU-1",
         details: "Old details",
-        imageUrl: "",
+        imageUrl: "https://img.example/1.jpg",
+        images: ["https://img.example/1.jpg", "https://img.example/2.jpg"],
+        videoUrl: "https://media.example/old.mp4",
+        videoDurationSeconds: 4.5,
         sellerId: "sel_old",
         ean: "",
         upc: "",
@@ -119,7 +122,7 @@ describe("bulk update planner — existing SKUs", () => {
       description: "Desc",
       category_id: "cat_1",
       brand: "BrandA",
-      thumbnail: "https://img.example/old.jpg",
+      thumbnail: "https://img.example/1.jpg",
       tags: ["oldtag"],
       specifications: [{ name: "Material", value: "PPR", unit: "" }],
       sales_channel_ids: ["ch_1"],
@@ -228,7 +231,8 @@ describe("bulk update planner — existing SKUs", () => {
     expect(plan.productInput?.variants?.[0]).toMatchObject({
       title: "25 uF",
       details: "New details",
-      image_url: "https://img.example/v.jpg",
+      image_url: "https://img.example/new.jpg",
+      images: ["https://img.example/new.jpg", "https://img.example/v.jpg"],
     });
   });
 
@@ -404,6 +408,95 @@ describe("bulk update planner — existing SKUs", () => {
       ctx({ b2bConfigured: false }),
     );
     expect(disabledGroup.errors.join(" ")).toContain("B2B Trade Customers group is not configured");
+  });
+
+  it("keeps current SKU media when the image/video columns are blank", () => {
+    const plan = planExistingSkuUpdate({ variant_sku: "SKU-1" }, snapshot(), ctx());
+    expect(plan.errors).toEqual([]);
+    expect(plan.productInput?.variants?.[0]).toMatchObject({
+      images: ["https://img.example/1.jpg", "https://img.example/2.jpg"],
+      video_url: "https://media.example/old.mp4",
+      video_duration_seconds: 4.5,
+      image_url: "https://img.example/1.jpg",
+    });
+    expect(plan.productInput?.thumbnail).toBe("https://img.example/1.jpg");
+  });
+
+  it("replaces the image set when image_url_1..3 are provided and clears video with REMOVE", () => {
+    const plan = planExistingSkuUpdate(
+      {
+        variant_sku: "SKU-1",
+        image_url_1: "https://img.example/new-a.jpg",
+        image_url_2: "https://img.example/new-b.jpg",
+        image_url_3: "https://img.example/new-a.jpg",
+        video_url: "remove",
+      },
+      snapshot(),
+      ctx(),
+    );
+    expect(plan.errors).toEqual([]);
+    expect(plan.productInput?.variants?.[0]).toMatchObject({
+      images: ["https://img.example/new-a.jpg", "https://img.example/new-b.jpg"],
+      image_url: "https://img.example/new-a.jpg",
+      video_url: null,
+      video_duration_seconds: null,
+    });
+    expect(plan.productInput?.thumbnail).toBe("https://img.example/new-a.jpg");
+  });
+
+  it("accepts a new video URL with uploaded duration and rejects bad URLs / raw file columns", () => {
+    const plan = planExistingSkuUpdate(
+      {
+        variant_sku: "SKU-1",
+        video_url: "https://media.example/new.mp4",
+        video_duration_seconds: "5",
+      },
+      snapshot(),
+      ctx(),
+    );
+    expect(plan.errors).toEqual([]);
+    expect(plan.productInput?.variants?.[0]).toMatchObject({
+      video_url: "https://media.example/new.mp4",
+      video_duration_seconds: 5,
+    });
+
+    const bad = planExistingSkuUpdate(
+      {
+        variant_sku: "SKU-1",
+        image_url_2: "not-a-url",
+        video_url: "ftp://bad",
+        image_file_2: "photo.jpg",
+        video_file: "clip.mp4",
+      },
+      snapshot(),
+      ctx(),
+    );
+    expect(bad.errors).toEqual(
+      expect.arrayContaining([
+        "image_url_2 must be an http(s) URL",
+        "video_url must be an http(s) URL (or REMOVE to clear it)",
+        'image_file_2 "photo.jpg" must be uploaded before import; select it in the Images step.',
+        'video_file "clip.mp4" must be uploaded before import; select it in the Images step.',
+      ]),
+    );
+  });
+
+  it("maps legacy single-image columns to images 1 and 2", () => {
+    const plan = planExistingSkuUpdate(
+      {
+        variant_sku: "SKU-1",
+        image_url: "https://img.example/cover.jpg",
+        variant_image_url: "https://img.example/variant.jpg",
+      },
+      snapshot(),
+      ctx(),
+    );
+    expect(plan.errors).toEqual([]);
+    expect(plan.productInput?.variants?.[0]?.images).toEqual([
+      "https://img.example/cover.jpg",
+      "https://img.example/variant.jpg",
+    ]);
+    expect(plan.productInput?.thumbnail).toBe("https://img.example/cover.jpg");
   });
 
   it("validates stock and channel", () => {

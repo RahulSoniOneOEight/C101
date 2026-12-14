@@ -1,0 +1,143 @@
+change_id: CHG-114
+revision: 1
+status: implemented-local-qc-awaiting-release-approval
+request: >-
+  Add optional per-SKU media: up to 3 ordered images (image 1 is the cover/primary) and one
+  short MP4 video of 5 seconds or shorter per SKU across Product Studio (admin), seller
+  portal (URL inputs only), bulk import/export, the bulk media-update page, Experience API,
+  web storefront and the Flutter app.
+type: per-sku-product-media
+related:
+- CHG-112
+- CHG-113
+requested_by: human-requester
+requested_at_utc: '2026-12-15'
+approval_required: true
+implementation_authorized: true
+production_release_authorized: false
+decisions:
+  media_optional: true
+  max_images_per_sku: 3
+  max_videos_per_sku: 1
+  video_format: mp4
+  video_max_seconds: 5.2
+  video_max_bytes: 15728640
+  video_duration_check: server-side-mp4-moov-mvhd
+  poster: image-1
+  seller_portal_media_input: url-only
+  admin_console_media_input: upload-or-url
+  flutter_release: image-gallery-and-video_player-in-same-release
+  cover_sync: product.thumbnail-equals-first-image-of-first-SKU-with-media
+  legacy_columns: image_url/variant_image_url/image_file/variant_image_file-still-accepted
+  update_rules: >-
+    Any image_url_1..3 non-blank replaces the image set; all blank keeps current images.
+    video_url blank keeps current video; REMOVE clears it.
+
+lane: B
+environment: local-preview
+scope_lock:
+  allowed_paths:
+  - services/backend/packages/api/src/lib/product-media.ts
+  - services/backend/packages/api/src/lib/product-studio.ts
+  - services/backend/packages/api/src/lib/product-image-upload.ts
+  - services/backend/packages/api/src/lib/product-master-export.ts
+  - services/backend/packages/api/src/lib/product-bulk-update.ts
+  - services/backend/packages/api/src/api/admin/buildkart/product-video/route.ts
+  - services/backend/packages/api/src/api/admin/buildkart/product-import/route.ts
+  - services/backend/packages/api/src/api/admin/buildkart/product-image-update/route.ts
+  - services/backend/packages/api/src/api/middlewares.ts
+  - services/backend/packages/api/src/lib/__tests__/product-media.unit.spec.ts
+  - services/backend/packages/api/src/lib/__tests__/product-video-upload.unit.spec.ts
+  - services/backend/packages/api/src/lib/__tests__/product-image-upload.unit.spec.ts
+  - services/backend/packages/api/src/lib/__tests__/product-master-export.unit.spec.ts
+  - services/backend/packages/api/src/lib/__tests__/product-bulk-update.unit.spec.ts
+  - services/backend/apps/admin/src/lib/product-images.ts
+  - services/backend/apps/admin/src/routes/product-studio/studio-form.tsx
+  - services/backend/apps/admin/src/routes/products/import/page.tsx
+  - services/backend/apps/admin/src/routes/products/images/page.tsx
+  - services/backend/apps/vendor/src/routes/product-studio/studio-form.tsx
+  - services/experience-api/src/commerce/variant-media.ts
+  - services/experience-api/src/index.ts
+  - services/experience-api/src/scripts/variant-media-test.ts
+  - services/experience-api/package.json
+  - apps/web/app/components/product-media-gallery.tsx
+  - apps/web/app/products/[id]/page.tsx
+  - apps/web/app/trade/pdp/[id]/page.tsx
+  - apps/web/app/globals.css
+  - apps/web/lib/experience-api.ts
+  - apps/prototype_app/pubspec.yaml
+  - apps/prototype_app/lib/domain/models.dart
+  - apps/prototype_app/lib/screens/product_detail_screen.dart
+  - services/hosted/nginx.conf.template
+  - client-projects/client101/changes/CHG-114.yaml
+  - client-projects/client101/evidence/CHG-114/per-sku-media-qc.md
+  - client-projects/client101/workflow/workflow-state.yaml
+
+outcome:
+  - Per-SKU media metadata stored on variant metadata (no DB migration): buildkart_variant_images string[] (max 3, ordered), buildkart_variant_video_url, buildkart_variant_video_duration_seconds; legacy buildkart_variant_image_url kept in sync with images[0].
+  - Legacy rows without buildkart_variant_images fall back to unique [product thumbnail, variant image]; media is optional and only produces readiness warnings (fewer than 3 images, no video), never blocks live products.
+  - Admin Product Studio: variant editor supports up to 3 ordered image slots (URL or local upload, make cover, remove), one video slot (URL or local upload with duration preview, remove); cover = image 1 of first SKU with media and is auto-saved to product.thumbnail.
+  - Seller portal Product Studio: URL-only 3 image slots and 1 video URL per SKU; cover auto-synced to first SKU image.
+  - New upload endpoint POST /admin/buildkart/product-video accepts one MP4 per request, validates MP4 ftyp brand, <= 15 MB, duration <= 5.2 s from moov/mvhd (v0/v1), stores publicly; middleware body limit 25mb; nginx exact location allows 25 MB and keeps Cloudflare Access gate.
+  - Bulk import template uses canonical columns image_url_1..3, video_url, image_file_1..3, video_file (legacy image_url/variant_image_url/image_file/variant_image_file still accepted and mapped to images 1..2); validate/apply resolves local image and video uploads once per unique file and cleans unused uploads on failed rows.
+  - Bulk import existing-SKU update: any image_url_1..3 replaces the image set; all blank keeps current; video_url blank keeps, REMOVE clears; cover re-synced to first SKU image.
+  - Download master export emits canonical media columns plus status columns image_count and has_video.
+  - Bulk "Update product media" page (formerly Update product images) supports up to 3 image slots via URLs or local files, video URL/local upload or REMOVE, legacy image_url/image_file as image 1, and cover sync.
+  - Experience API product list/detail/bought-together variants expose images[] and video {url, poster_url, duration_seconds}; raw variant metadata is removed from the public variant payload.
+  - Web storefront B2C PDP and trade PDP use a shared ProductMediaGallery (up to 3 images + video with controls, poster = image 1, thumbnails, video duration badge, JSON-LD image array).
+  - Flutter app adds video_player 2.14.1, parses images/video on ProductVariant (composed detail + cache), shows 3-image gallery with video tile and in-app playback with poster/play control.
+  - Nginx template adds /admin/buildkart/product-video location with client_max_body_size 25m and the existing ops gate; proxy must be restarted when deployed.
+
+requirements:
+- id: R1
+  name: Per-SKU media model
+  outcome: Up to 3 ordered images + 1 MP4 video <= 5 s (5.2 s tolerance) <= 15 MB stored on variant metadata; cover = first image of first SKU with media.
+  status: implemented-local-qc
+- id: R2
+  name: Optional media
+  outcome: Missing images/video only produce readiness warnings and export status columns; live products are not blocked.
+  status: implemented-local-qc
+- id: R3
+  name: Admin + seller portal
+  outcome: Admin Product Studio supports URL/upload for 3 images + video; seller portal supports URL-only inputs; bulk update media page and import UI updated.
+  status: implemented-local-qc
+- id: R4
+  name: Bulk import/export
+  outcome: Canonical media columns exported/imported; legacy columns accepted; update rules keep/replace/REMOVE as decided; local image/video uploads resolved once per unique file.
+  status: implemented-local-qc
+- id: R5
+  name: Storefront and app
+  outcome: Experience API exposes variant images/video; web PDP and trade PDP show gallery/video; Flutter shows gallery and in-app video in same release.
+  status: implemented-local-qc
+
+verification_plan:
+  - API unit tests for media helpers, video upload validation/duration parser, image upload, bulk planner, master export, import b2b/channels.
+  - API TypeScript check; admin and vendor production-mode builds; web TypeScript check; Experience API typecheck + variant media script.
+  - Playwright harnesses against built admin/vendor bundles for import UI, upsert/master flow, update media page, admin Product Studio media editing, seller Product Studio URL media.
+  - Flutter analyze and full Flutter test suite.
+  - No production deploy; requires explicit release approval (CHG-113 perf fix may ship in same release if approved).
+
+preview_result:
+  api_unit_tests: 71-pass-7-suites
+  api_typecheck: pass
+  admin_build: pass
+  vendor_build: pass
+  web_typecheck: pass
+  experience_typecheck: pass
+  experience_variant_media_checks: pass
+  flutter_analyze: no-issues
+  flutter_tests: 331-pass
+  admin_studio_media_harness: 3-of-3-pass
+  admin_import_ui_harness: 8-of-8-pass
+  admin_import_upsert_harness: 6-of-6-pass
+  admin_update_media_harness: 4-of-4-pass
+  vendor_studio_harness: 3-of-3-pass
+production_release:
+  status: not-deployed
+  reason: Awaiting explicit release approval; requires medusa/experience/web/Flutter/nginx rebuild and signed Flutter release.
+residual_limitations:
+  - Video duration check is structural MP4 moov/mvhd parsing; malformed MP4s without mvhd are rejected with a clear error.
+  - Video upload requires a new signed Flutter/Android/iOS release for video_player plugin.
+  - Live authenticated console UI click-through still gated by expired Cloudflare Access session; production-built bundles exercised via Playwright harnesses.
+  - Nginx template change requires proxy restart on deploy.
+evidence: client-projects/client101/evidence/CHG-114/per-sku-media-qc.md

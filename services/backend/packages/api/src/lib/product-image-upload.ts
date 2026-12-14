@@ -12,6 +12,24 @@ import { MedusaError } from "@medusajs/framework/utils";
 
 export const MAX_PRODUCT_IMAGE_BYTES = 5 * 1024 * 1024;
 
+/** Per-SKU short product video. MP4 only; duration is validated server-side from the moov box. */
+export const MAX_PRODUCT_VIDEO_BYTES = 15 * 1024 * 1024;
+export const MAX_PRODUCT_VIDEO_SECONDS = 5.2;
+
+export type ValidatedProductVideo = {
+  filename: string;
+  mimeType: "video/mp4";
+  content: string;
+  durationSeconds: number;
+};
+
+export type UploadedProductVideo = {
+  id: string;
+  url: string;
+  mime_type: "video/mp4";
+  duration_seconds: number;
+};
+
 const EXTENSION_BY_MIME: Record<string, string> = {
   "image/jpeg": "jpg",
   "image/png": "png",
@@ -153,6 +171,172 @@ export function validateProductImage(
     mimeType: detected,
     content: buffer.toString("base64"),
   };
+}
+
+function readBox(
+  buffer: Buffer,
+  offset: number,
+  end: number,
+): { type: string; start: number; end: number } | null {
+  if (offset + 8 > end) return null;
+  let size = buffer.readUInt32BE(offset);
+  const type = buffer.subarray(offset + 4, offset + 8).toString("ascii");
+  let headerSize = 8;
+  if (size === 1) {
+    if (offset + 16 > end) return null;
+    const large = buffer.readBigUInt64BE(offset + 8);
+    if (large > BigInt(Number.MAX_SAFE_INTEGER)) return null;
+    size = Number(large);
+    headerSize = 16;
+  } else if (size === 0) {
+    size = end - offset;
+  }
+  if (size < headerSize || offset + size > end) return null;
+  return { type, start: offset + headerSize, end: offset + size };
+}
+
+function findBox(
+  buffer: Buffer,
+  start: number,
+  end: number,
+  type: string,
+): { start: number; end: number } | null {
+  let offset = start;
+  while (offset + 8 <= end) {
+    const box = readBox(buffer, offset, end);
+    if (!box) return null;
+    if (box.type === type) return { start: box.start, end: box.end };
+    offset = box.end;
+  }
+  return null;
+}
+
+/** Sniff MP4 (ISO BMFF) from the leading ftyp box; rejects AVIF/HEIF image containers. */
+export function detectVideoMime(buffer: Buffer): "video/mp4" | null {
+  if (buffer.length < 16) return null;
+  if (buffer.subarray(4, 8).toString("ascii") !== "ftyp") return null;
+  const brand = buffer.subarray(8, 12).toString("ascii");
+  if (["avif", "avis", "heic", "heix", "mif1", "msf1"].includes(brand)) return null;
+  const compatible: string[] = [];
+  const ftypSize = Math.min(buffer.readUInt32BE(0), buffer.length);
+  for (let offset = 16; offset + 4 <= ftypSize; offset += 4) {
+    compatible.push(buffer.subarray(offset, offset + 4).toString("ascii"));
+  }
+  const accepted = (value: string) =>
+    /^(isom|iso[2-9]|mp4[1-2]|avc1|M4V|mmp4|msnv|dash|3gp[4-6])/.test(value);
+  if (accepted(brand) || compatible.some(accepted)) return "video/mp4";
+  return null;
+}
+
+/**
+ * Reads duration from the MP4 `moov → mvhd` box (timescale + duration), without external tools.
+ * Returns seconds, or null when the file is malformed or has no usable mvhd header.
+ */
+export function parseMp4DurationSeconds(buffer: Buffer): number | null {
+  let offset = 0;
+  while (offset + 8 <= buffer.length) {
+    const box = readBox(buffer, offset, buffer.length);
+    if (!box) return null;
+    if (box.type === "moov") {
+      const mvhd = findBox(buffer, box.start, box.end, "mvhd");
+      if (!mvhd) return null;
+      const payload = mvhd.start;
+      const available = mvhd.end - payload;
+      if (available < 4) return null;
+      const version = buffer[payload];
+      let timescale: number;
+      let duration: number;
+      if (version === 1) {
+        if (available < 32) return null;
+        timescale = buffer.readUInt32BE(payload + 20);
+        const rawDuration = buffer.readBigUInt64BE(payload + 24);
+        if (rawDuration > BigInt(Number.MAX_SAFE_INTEGER)) return null;
+        duration = Number(rawDuration);
+      } else if (version === 0) {
+        if (available < 20) return null;
+        timescale = buffer.readUInt32BE(payload + 12);
+        duration = buffer.readUInt32BE(payload + 16);
+      } else {
+        return null;
+      }
+      if (!Number.isFinite(timescale) || timescale <= 0) return null;
+      if (!Number.isFinite(duration) || duration <= 0) return null;
+      return duration / timescale;
+    }
+    offset = box.end;
+  }
+  return null;
+}
+
+/** Validate one uploaded product video and return the exact payload to store. */
+export function validateProductVideo(
+  input: IncomingProductImage,
+): ValidatedProductVideo {
+  const buffer = decodeImageContent(input.content);
+  if (buffer.length > MAX_PRODUCT_VIDEO_BYTES) {
+    throw invalid("Product videos must be 15 MB or smaller.");
+  }
+  const detected = detectVideoMime(buffer);
+  if (!detected) {
+    throw invalid("Only MP4 videos are accepted.");
+  }
+  const declared = clean(input.type).toLowerCase();
+  if (declared && declared !== "application/octet-stream" && declared !== detected) {
+    throw invalid(`Video type ${declared} does not match the uploaded ${detected} file.`);
+  }
+  const extensionHint = clean(input.name).split(".").pop()?.toLowerCase() ?? "";
+  if (extensionHint && extensionHint !== "mp4" && extensionHint !== "m4v") {
+    throw invalid(`Video extension .${extensionHint} is not supported; upload an .mp4 file.`);
+  }
+  const durationSeconds = parseMp4DurationSeconds(buffer);
+  if (durationSeconds === null) {
+    throw invalid("Could not read the video duration. Upload a standard MP4 file.");
+  }
+  if (durationSeconds > MAX_PRODUCT_VIDEO_SECONDS) {
+    throw invalid(
+      `Product videos must be 5 seconds or shorter (this file is ${durationSeconds.toFixed(1)}s).`,
+    );
+  }
+  const stem = clean(input.name)
+    .replace(/\.[^.]*$/, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9-]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 60);
+  const unique = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  return {
+    filename: `${stem || "product-video"}-${unique}.mp4`,
+    mimeType: "video/mp4",
+    content: buffer.toString("base64"),
+    durationSeconds,
+  };
+}
+
+/** Upload validated product videos with public read access. */
+export async function uploadProductVideos(
+  scope: MedusaContainer,
+  files: IncomingProductImage[],
+): Promise<UploadedProductVideo[]> {
+  const validated = files.map(validateProductVideo);
+  if (validated.length === 0) {
+    throw invalid("At least one product video is required.");
+  }
+  const { result } = await uploadFilesWorkflow(scope).run({
+    input: {
+      files: validated.map((file) => ({
+        filename: file.filename,
+        mimeType: file.mimeType,
+        content: file.content,
+        access: "public" as const,
+      })),
+    },
+  });
+  return (result ?? []).map((file, index) => ({
+    id: String(file.id),
+    url: String(file.url),
+    mime_type: "video/mp4" as const,
+    duration_seconds: validated[index]?.durationSeconds ?? 0,
+  }));
 }
 
 /** Upload validated product images with public read access. */

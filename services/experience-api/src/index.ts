@@ -110,6 +110,7 @@ import {
   type B2bPricingSnapshot,
   type ComposeOptions,
 } from "./commerce/offer-composition.js";
+import { attachVariantMedia } from "./commerce/variant-media.js";
 import {
   composeStorefrontCategories,
   resolveSeedBanners,
@@ -12214,7 +12215,7 @@ ${input.body}
             p.variants,
             offers,
             readiness.composeOptions,
-          ),
+          ).map((variant) => attachVariantMedia(variant, p.thumbnail)),
           best_price: readiness.selected,
           offer_count: offers.length,
           image_quality_score: imageQualityScore(p.id),
@@ -12310,7 +12311,7 @@ ${input.body}
           p.variants,
           offers,
           readiness.composeOptions,
-        ),
+        ).map((variant) => attachVariantMedia(variant, p.thumbnail)),
         offers: readiness.offerViews,
         channel,
         cache_hit: cacheHit,
@@ -12462,7 +12463,7 @@ ${input.body}
                   : pairedProduct.variants,
                 pairedOffers,
                 pairedOptions,
-              ),
+              ).map((variant) => attachVariantMedia(variant, pairedProduct.thumbnail)),
               best_price: pairedCompose.selected,
             }
           : {

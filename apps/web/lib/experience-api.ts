@@ -326,6 +326,13 @@ export interface VariantView {
   best_price?: OfferView | null;
   in_stock?: boolean | null;
   offer_count?: number;
+  /** Per-SKU media (up to 3 images; first is the cover). */
+  images?: string[];
+  video?: {
+    url: string;
+    poster_url?: string | null;
+    duration_seconds?: number | null;
+  } | null;
 }
 
 export interface ProductDetail extends ComposedProduct {

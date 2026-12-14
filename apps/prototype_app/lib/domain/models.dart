@@ -124,6 +124,10 @@ class ProductVariant {
     this.b2bConfigured = false,
     this.b2bMoq,
     this.b2bTiers = const <B2bPriceTier>[],
+    this.images = const <String>[],
+    this.videoUrl,
+    this.videoPosterUrl,
+    this.videoDurationSeconds,
   });
 
   final String id;
@@ -135,6 +139,13 @@ class ProductVariant {
   final String? sellerName;
   final bool inStock;
   final int offerCount;
+
+  /// Per-SKU product media: up to 3 ordered images (first is the cover) and an optional
+  /// short MP4 video (poster = first image).
+  final List<String> images;
+  final String? videoUrl;
+  final String? videoPosterUrl;
+  final double? videoDurationSeconds;
 
   /// Stock reported by the winning offer. In staging this is the explicit
   /// 50-unit fixture, never a supplier stock claim.
@@ -156,6 +167,12 @@ class ProductVariant {
     final currency = best?['currency_code'] as String? ?? 'INR';
     final unit = (best?['unit_amount_minor'] as num?)?.toInt();
     final list = (best?['list_amount_minor'] as num?)?.toInt();
+    final video = json['video'] as Map<String, dynamic>?;
+    final images = (json['images'] as List<dynamic>? ?? const <dynamic>[])
+        .whereType<String>()
+        .map((value) => value.trim())
+        .where((value) => value.isNotEmpty)
+        .toList(growable: false);
     return ProductVariant(
       id: json['id'] as String? ?? '',
       label: (json['title'] as String?)?.trim().isNotEmpty == true
@@ -176,6 +193,14 @@ class ProductVariant {
       b2bConfigured: best?['b2b_configured'] == true,
       b2bMoq: (best?['b2b_moq'] as num?)?.toInt(),
       b2bTiers: b2bTiersFromJson(best?['b2b_tiers'], currency),
+      images: images,
+      videoUrl: (video?['url'] as String?)?.trim().isNotEmpty == true
+          ? video!['url'] as String
+          : null,
+      videoPosterUrl: (video?['poster_url'] as String?)?.trim().isNotEmpty == true
+          ? video!['poster_url'] as String
+          : null,
+      videoDurationSeconds: (video?['duration_seconds'] as num?)?.toDouble(),
     );
   }
 }
@@ -600,6 +625,14 @@ class Product {
                     'amount': tier.unitPrice.amount,
                   },
               ],
+              'images': variant.images,
+              'video': variant.videoUrl == null
+                  ? null
+                  : <String, dynamic>{
+                      'url': variant.videoUrl,
+                      'poster_url': variant.videoPosterUrl,
+                      'duration_seconds': variant.videoDurationSeconds,
+                    },
             },
         ],
       };
@@ -664,6 +697,15 @@ class Product {
                 b2bConfigured: v['b2b_configured'] == true,
                 b2bMoq: (v['b2b_moq'] as num?)?.toInt(),
                 b2bTiers: b2bTiersFromJson(v['b2b_tiers'], currency),
+                images: (v['images'] as List<dynamic>? ?? const <dynamic>[])
+                    .whereType<String>()
+                    .toList(growable: false),
+                videoUrl: (v['video'] as Map<String, dynamic>?)?['url'] as String?,
+                videoPosterUrl:
+                    (v['video'] as Map<String, dynamic>?)?['poster_url'] as String?,
+                videoDurationSeconds:
+                    ((v['video'] as Map<String, dynamic>?)?['duration_seconds'] as num?)
+                        ?.toDouble(),
               );
             })
             .where((variant) => variant.id.isNotEmpty)

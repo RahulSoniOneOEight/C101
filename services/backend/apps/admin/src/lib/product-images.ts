@@ -109,3 +109,70 @@ export async function discardUploadedProductImage(id: string): Promise<void> {
 export function imageFileKey(name: string): string {
   return name.split(/[\\/]/).pop()?.trim().toLowerCase() ?? "";
 }
+
+export const MAX_PRODUCT_VIDEO_BYTES = 15 * 1024 * 1024;
+export const MAX_PRODUCT_VIDEO_SECONDS = 5.2;
+
+export type UploadedProductVideo = { id: string; url: string; duration_seconds: number };
+
+/** Immediate local checks for a selected SKU video; the server repeats these and checks duration. */
+export function checkLocalVideo(file: File): string | null {
+  if (!/^video\/mp4$/i.test(file.type)) {
+    return `${file.name}: choose an MP4 video.`;
+  }
+  if (file.size > MAX_PRODUCT_VIDEO_BYTES) {
+    return `${file.name}: videos must be 15 MB or smaller.`;
+  }
+  return null;
+}
+
+/** Best-effort browser duration probe; the server's MP4 mvhd check stays authoritative. */
+export function probeLocalVideoDuration(file: File): Promise<number | null> {
+  if (typeof document === "undefined") return Promise.resolve(null);
+  return new Promise((resolve) => {
+    const url = URL.createObjectURL(file);
+    const video = document.createElement("video");
+    let settled = false;
+    const finish = (value: number | null) => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      URL.revokeObjectURL(url);
+      video.removeAttribute("src");
+      resolve(value);
+    };
+    const timer = window.setTimeout(() => finish(null), 6000);
+    video.preload = "metadata";
+    video.onloadedmetadata = () => {
+      const duration = Number(video.duration);
+      finish(Number.isFinite(duration) && duration > 0 ? duration : null);
+    };
+    video.onerror = () => finish(null);
+    video.src = url;
+  });
+}
+
+/** Upload one local MP4 SKU video and return its public URL + server-validated duration. */
+export async function uploadProductVideo(file: File): Promise<UploadedProductVideo> {
+  const problem = checkLocalVideo(file);
+  if (problem) throw new Error(problem);
+  const content = await readFileAsBase64(file);
+  const response = await fetch(`${backend}/admin/buildkart/product-video`, {
+    method: "POST",
+    credentials: "include",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      files: [{ name: file.name, type: file.type, content }],
+    }),
+  });
+  const body = (await response.json().catch(() => ({}))) as {
+    message?: string;
+    files?: UploadedProductVideo[];
+  };
+  if (!response.ok) {
+    throw new Error(body.message ?? `Upload failed (${response.status}).`);
+  }
+  const uploaded = body.files?.[0];
+  if (!uploaded?.url) throw new Error("The upload did not return a video URL.");
+  return uploaded;
+}

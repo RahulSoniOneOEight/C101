@@ -27,6 +27,12 @@ const routes = [
     bodyParser: { sizeLimit: "12mb" },
   },
   {
+    // Short per-SKU videos are MP4 up to 15 MB; base64 JSON needs ~25 MB of body headroom.
+    method: ["POST"],
+    matcher: "/admin/buildkart/product-video",
+    bodyParser: { sizeLimit: "25mb" },
+  },
+  {
     // A 100-row import is a few hundred KB of CSV-derived JSON.
     method: ["POST"],
     matcher: "/admin/buildkart/product-import",

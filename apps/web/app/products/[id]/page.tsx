@@ -11,6 +11,7 @@ import {
 import { deliveryPromise } from "@/lib/delivery-promise";
 import { productDeliveryNote } from "@/lib/storefront";
 import { ProductImage } from "../../components/product-image";
+import { ProductMediaGallery } from "../../components/product-media-gallery";
 import { ProductFulfilment } from "../../components/product-fulfilment";
 import { DiscussProductButton } from "../../components/discuss-product-button";
 import { RecordProductView } from "../../components/record-product-view";
@@ -70,6 +71,16 @@ function ProductView({
 }) {
   const { variant, offer } = resolveVariant(product, variantSku);
   const variants = product.variants ?? [];
+  const galleryImages =
+    variant?.images && variant.images.length > 0
+      ? variant.images
+      : product.thumbnail
+        ? [product.thumbnail]
+        : [];
+  const galleryVideo = variant?.video ?? null;
+  const galleryImageUrls = galleryImages.map((url) =>
+    url.startsWith("http") ? url : `https://gobazarbee.com${url}`,
+  );
   // Breadcrumbs and structured data use the product's real catalogue category, and the
   // canonical category URL when the payload carries its handle.
   const category = product.categories?.[0] ?? null;
@@ -110,7 +121,11 @@ function ProductView({
     "@type": "Product",
     name: product.title,
     ...(product.description ? { description: product.description } : {}),
-    ...(imageUrl ? { image: [imageUrl] } : {}),
+    ...(galleryImageUrls.length > 0
+      ? { image: galleryImageUrls }
+      : imageUrl
+        ? { image: [imageUrl] }
+        : {}),
     sku: variant?.sku ?? product.id,
     ...(brand ? { brand: { "@type": "Brand", name: brand } } : {}),
     ...(offer
@@ -188,9 +203,14 @@ function ProductView({
 
       <div className="product-detail-grid">
         <div className="product-gallery">
-          <div className="product-main-image">
-            <ProductImage src={product.thumbnail} alt={product.title} eager />
-          </div>
+          <ProductMediaGallery
+            key={variant?.id ?? product.id}
+            images={galleryImages}
+            video={galleryVideo}
+            alt={product.title}
+            fallbackThumbnail={product.thumbnail}
+            eager
+          />
           <ul className="product-assurance">
             <li>
               <span aria-hidden="true">✓</span> Authoritative seller pricing

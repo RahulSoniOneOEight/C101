@@ -23,6 +23,16 @@ import { AttributeType, ProductChangeActionType } from "@mercurjs/types";
 import { experienceAdminFetch } from "./experience-admin";
 import { recordSellerProductActivity } from "./seller-activity";
 import { sellerProvisionReasonRequired } from "./product-studio-guard";
+import {
+  VARIANT_DETAILS_KEY,
+  VARIANT_IMAGE_KEY,
+  MAX_VARIANT_IMAGES,
+  effectiveVariantImages,
+  effectiveVariantVideo,
+  firstVariantImage,
+  isHttpUrl,
+  withVariantMediaMetadata,
+} from "./product-media";
 
 export type StudioMode = "admin" | "vendor";
 
@@ -42,6 +52,10 @@ export type StudioVariantInput = {
   title?: string | null;
   details?: string | null;
   image_url?: string | null;
+  /** Ordered SKU images (max 3; first is the primary/cover image). */
+  images?: string[] | null;
+  video_url?: string | null;
+  video_duration_seconds?: number | null;
   sku?: string | null;
   ean?: string | null;
   upc?: string | null;
@@ -92,8 +106,6 @@ export class StudioError extends Error {
 }
 
 const STUDIO_ATTRIBUTE_FLAG = "buildkart_studio";
-const VARIANT_DETAILS_KEY = "buildkart_variant_details";
-const VARIANT_IMAGE_KEY = "buildkart_variant_image_url";
 
 const productFields = [
   "id",
@@ -214,7 +226,11 @@ type NormalizedVariant = {
   id: string | null;
   title: string;
   details: string | null;
+  /** Primary image = images[0]; kept for the legacy single-image field. */
   imageUrl: string | null;
+  images: string[];
+  videoUrl: string | null;
+  videoDurationSeconds: number | null;
   sku: string | null;
   ean: string | null;
   upc: string | null;
@@ -223,16 +239,16 @@ type NormalizedVariant = {
   sellerId: string | null;
 };
 
-function variantMetadata(
-  details: string | null,
-  imageUrl: string | null,
+function variantMetadataFrom(
+  variant: Pick<NormalizedVariant, "details" | "images" | "videoUrl" | "videoDurationSeconds">,
   previous?: Record<string, unknown> | null,
 ): Record<string, unknown> {
-  return {
-    ...(previous ?? {}),
-    ...(details ? { [VARIANT_DETAILS_KEY]: details } : {}),
-    ...(imageUrl ? { [VARIANT_IMAGE_KEY]: imageUrl } : {}),
-  };
+  return withVariantMediaMetadata(previous, {
+    details: variant.details,
+    images: variant.images,
+    videoUrl: variant.videoUrl,
+    videoDurationSeconds: variant.videoDurationSeconds,
+  });
 }
 
 function normalizeOptions(input: StudioOptionInput[] | null | undefined): NormalizedOption[] {
@@ -300,6 +316,9 @@ function normalizeVariants(
         title: "Default",
         details: null,
         imageUrl: null,
+        images: [],
+        videoUrl: null,
+        videoDurationSeconds: null,
         sku: null,
         ean: null,
         upc: null,
@@ -346,6 +365,47 @@ function normalizeVariants(
       skus.set(key, index);
     }
 
+    const legacyImage = clean(variant.image_url);
+    const rawImages =
+      Array.isArray(variant.images) && variant.images !== null
+        ? variant.images
+        : legacyImage
+          ? [legacyImage]
+          : [];
+    const images: string[] = [];
+    const seenImages = new Set<string>();
+    for (const raw of rawImages) {
+      const value = clean(raw);
+      if (!value) continue;
+      if (!isHttpUrl(value)) {
+        throw new StudioError(
+          422,
+          `Variant ${index + 1}: image URLs must start with http:// or https://.`,
+        );
+      }
+      if (seenImages.has(value)) continue;
+      seenImages.add(value);
+      images.push(value);
+    }
+    if (images.length > MAX_VARIANT_IMAGES) {
+      throw new StudioError(
+        422,
+        `Variant ${index + 1} can have at most ${MAX_VARIANT_IMAGES} images.`,
+      );
+    }
+    const videoUrl = clean(variant.video_url);
+    if (videoUrl && !isHttpUrl(videoUrl)) {
+      throw new StudioError(
+        422,
+        `Variant ${index + 1}: the video URL must start with http:// or https://.`,
+      );
+    }
+    const durationNumber = Number(variant.video_duration_seconds);
+    const videoDurationSeconds =
+      videoUrl && Number.isFinite(durationNumber) && durationNumber > 0
+        ? durationNumber
+        : null;
+
     return {
       id: clean(variant.id),
       title:
@@ -356,7 +416,10 @@ function normalizeVariants(
             ? "Default"
             : `Variant ${index + 1}`),
       details: clean(variant.details),
-      imageUrl: clean(variant.image_url),
+      imageUrl: images[0] ?? null,
+      images,
+      videoUrl: videoUrl || null,
+      videoDurationSeconds,
       sku,
       ean: clean(variant.ean),
       upc: clean(variant.upc),
@@ -493,7 +556,7 @@ async function replaceOptionsAndVariants(
           ean: variant.ean ?? undefined,
           upc: variant.upc ?? undefined,
           barcode: variant.barcode ?? undefined,
-          metadata: variantMetadata(variant.details, variant.imageUrl),
+          metadata: variantMetadataFrom(variant),
           ...(Object.keys(variant.options).length > 0
             ? { options: variant.options }
             : {}),
@@ -536,15 +599,21 @@ async function syncVariants(
       }
     }
     const previousMetadata = (previous?.metadata ?? {}) as Record<string, unknown>;
+    const previousDetails = previousMetadata[VARIANT_DETAILS_KEY] ?? null;
+    const previousImages = effectiveVariantImages(previousMetadata, {
+      imageUrl:
+        typeof previousMetadata[VARIANT_IMAGE_KEY] === "string"
+          ? previousMetadata[VARIANT_IMAGE_KEY]
+          : null,
+    });
+    const previousVideo = effectiveVariantVideo(previousMetadata);
     if (
-      (previousMetadata[VARIANT_DETAILS_KEY] ?? null) !== variant.details ||
-      (previousMetadata[VARIANT_IMAGE_KEY] ?? null) !== variant.imageUrl
+      previousDetails !== variant.details ||
+      JSON.stringify(previousImages) !== JSON.stringify(variant.images) ||
+      (previousVideo.url ?? null) !== (variant.videoUrl ?? null) ||
+      (previousVideo.durationSeconds ?? null) !== (variant.videoDurationSeconds ?? null)
     ) {
-      update.metadata = variantMetadata(
-        variant.details,
-        variant.imageUrl,
-        previousMetadata,
-      );
+      update.metadata = variantMetadataFrom(variant, previousMetadata);
     }
     if (Object.keys(update).length > 0) {
       await updateProductVariantsWorkflow(scope).run({
@@ -566,7 +635,7 @@ async function syncVariants(
           ean: variant.ean ?? undefined,
           upc: variant.upc ?? undefined,
           barcode: variant.barcode ?? undefined,
-          metadata: variantMetadata(variant.details, variant.imageUrl),
+          metadata: variantMetadataFrom(variant),
           ...(Object.keys(variant.options).length > 0
             ? { options: variant.options }
             : {}),
@@ -1114,28 +1183,37 @@ export async function loadStudioProduct(
     ]),
   );
   const loadedVariants = (variantRows ?? [])
-    .map((variant: any) => ({
-      id: variant.id,
-      title: variant.title ?? "",
-      details: String(variant.metadata?.[VARIANT_DETAILS_KEY] ?? ""),
-      image_url: String(variant.metadata?.[VARIANT_IMAGE_KEY] ?? ""),
-      sku: variant.sku ?? "",
-      ean: variant.ean ?? "",
-      upc: variant.upc ?? "",
-      barcode: variant.barcode ?? "",
-      manage_inventory: Boolean(variant.manage_inventory),
-      allow_backorder: Boolean(variant.allow_backorder),
-      options: Object.fromEntries(
-        (variant.options ?? [])
-          .map((entry: any) => [entry?.option?.title, entry?.value])
-          .filter(
-            ([name, value]: [unknown, unknown]) =>
-              Boolean(name && value) &&
-              name !== "__default__" &&
-              value !== "__default__",
-          ),
-      ),
-    }))
+    .map((variant: any) => {
+      const images = effectiveVariantImages(variant.metadata, {
+        thumbnail: product.thumbnail ?? null,
+      });
+      const video = effectiveVariantVideo(variant.metadata);
+      return {
+        id: variant.id,
+        title: variant.title ?? "",
+        details: String(variant.metadata?.[VARIANT_DETAILS_KEY] ?? ""),
+        image_url: images[0] ?? "",
+        images,
+        video_url: video.url ?? "",
+        video_duration_seconds: video.durationSeconds,
+        sku: variant.sku ?? "",
+        ean: variant.ean ?? "",
+        upc: variant.upc ?? "",
+        barcode: variant.barcode ?? "",
+        manage_inventory: Boolean(variant.manage_inventory),
+        allow_backorder: Boolean(variant.allow_backorder),
+        options: Object.fromEntries(
+          (variant.options ?? [])
+            .map((entry: any) => [entry?.option?.title, entry?.value])
+            .filter(
+              ([name, value]: [unknown, unknown]) =>
+                Boolean(name && value) &&
+                name !== "__default__" &&
+                value !== "__default__",
+            ),
+        ),
+      };
+    })
     .sort((left: any, right: any) => {
       for (const option of optionRows) {
         const leftValue = left.options[option.name] ?? "";
@@ -1347,6 +1425,29 @@ export async function loadStudioProduct(
         variant_id: variant.id,
       });
     }
+    const imageCount = Array.isArray(variant.images) ? variant.images.length : 0;
+    if (imageCount < MAX_VARIANT_IMAGES) {
+      issues.push({
+        id: `variant-images-${variant.id}`,
+        severity: "warning",
+        group: "quality",
+        message: `${label} has ${imageCount} of ${MAX_VARIANT_IMAGES} images.`,
+        view: "variants",
+        field: `variant-images-${variant.id}`,
+        variant_id: variant.id,
+      });
+    }
+    if (!variant.video_url) {
+      issues.push({
+        id: `variant-video-${variant.id}`,
+        severity: "warning",
+        group: "quality",
+        message: `${label} has no video.`,
+        view: "variants",
+        field: `variant-video-${variant.id}`,
+        variant_id: variant.id,
+      });
+    }
   }
   if (!product.thumbnail) {
     issues.push({
@@ -1539,6 +1640,9 @@ export async function saveStudioProduct(
     throw new StudioError(422, "Select a seller for every variant.");
   }
 
+  // The product cover is always the first image of the first variant that has one.
+  const coverImage = firstVariantImage(variants) ?? clean(input.thumbnail) ?? null;
+
   if (!productId) {
     const requestedChannels = Array.from(
       new Set(
@@ -1565,7 +1669,7 @@ export async function saveStudioProduct(
             // Preserve the current auto-publish lifecycle. Commercial readiness keeps an unpriced
             // or out-of-stock record out of customer catalogue responses until its offer is ready.
             status: "published",
-            thumbnail: clean(input.thumbnail) ?? undefined,
+            thumbnail: coverImage ?? undefined,
             hs_code: clean(input.hsn_code) ?? undefined,
             category_ids: input.category_id ? [input.category_id] : undefined,
             tags: tagIds.map((id) => ({ id })),
@@ -1808,7 +1912,7 @@ export async function saveStudioProduct(
         title,
         subtitle: clean(input.subtitle),
         description: clean(input.description),
-        thumbnail: clean(input.thumbnail),
+        thumbnail: coverImage,
         hs_code: clean(input.hsn_code),
         category_ids: input.category_id ? [input.category_id] : [],
         tags: tagIds.map((id) => ({ id })),

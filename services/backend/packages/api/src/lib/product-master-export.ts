@@ -1,6 +1,11 @@
 import type { MedusaContainer } from "@medusajs/framework";
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils";
 import { experienceAdminFetch } from "./experience-admin";
+import {
+  VARIANT_DETAILS_KEY,
+  effectiveVariantImages,
+  effectiveVariantVideo,
+} from "./product-media";
 
 /**
  * "Download master" CSV: one row per live SKU (per seller offer) in the same column shape the
@@ -20,13 +25,15 @@ export const MASTER_DATA_COLUMNS = [
   "product_type",
   "hsn_code",
   "unit_of_measure",
-  "image_url",
+  "image_url_1",
+  "image_url_2",
+  "image_url_3",
+  "video_url",
   "tags",
   "specifications",
   "variant_name",
   "variant_sku",
   "variant_description",
-  "variant_image_url",
   "seller",
   "b2c_list_price",
   "b2c_selling_price",
@@ -37,8 +44,10 @@ export const MASTER_DATA_COLUMNS = [
   "b2b_tiers",
   "stock_quantity",
   "channel",
-  "image_file",
-  "variant_image_file",
+  "image_file_1",
+  "image_file_2",
+  "image_file_3",
+  "video_file",
 ] as const;
 
 export const MASTER_STATUS_COLUMNS = [
@@ -48,12 +57,12 @@ export const MASTER_STATUS_COLUMNS = [
   "b2b_live",
   "readiness_blockers",
   "status_note",
+  "image_count",
+  "has_video",
 ] as const;
 
 export const MASTER_COLUMNS = [...MASTER_DATA_COLUMNS, ...MASTER_STATUS_COLUMNS] as const;
 
-const VARIANT_DETAILS_KEY = "buildkart_variant_details";
-const VARIANT_IMAGE_KEY = "buildkart_variant_image_url";
 const B2B_TITLE_PREFIX = "BuildKart B2B Studio ";
 const READINESS_BATCH_SIZE = 50;
 
@@ -396,8 +405,10 @@ export function buildMasterRows(data: MasterBulkData): Array<Record<string, stri
       channel: channelCell(
         (product.sales_channels ?? []).map((entry) => entry?.name ?? ""),
       ),
-      image_file: "",
-      variant_image_file: "",
+      image_file_1: "",
+      image_file_2: "",
+      image_file_3: "",
+      video_file: "",
       product_status: product.status ?? "draft",
       lifecycle_state: typeof meta.lifecycle_state === "string" ? meta.lifecycle_state : "",
       b2c_live: channels.b2c?.visible ? "yes" : "no",
@@ -409,11 +420,18 @@ export function buildMasterRows(data: MasterBulkData): Array<Record<string, stri
     const productOffers = offersByProduct.get(product.id) ?? [];
     for (const variant of variants) {
       const vmeta = (variant.metadata ?? {}) as Record<string, any>;
+      const images = effectiveVariantImages(vmeta, { thumbnail: product.thumbnail ?? null });
+      const video = effectiveVariantVideo(vmeta);
       const variantCells: Record<string, string> = {
         variant_name: variant.title ?? "",
         variant_sku: variant.sku ?? "",
         variant_description: String(vmeta[VARIANT_DETAILS_KEY] ?? ""),
-        variant_image_url: String(vmeta[VARIANT_IMAGE_KEY] ?? ""),
+        image_url_1: images[0] ?? "",
+        image_url_2: images[1] ?? "",
+        image_url_3: images[2] ?? "",
+        video_url: video.url ?? "",
+        image_count: String(images.length),
+        has_video: video.url ? "yes" : "no",
       };
       const offers = productOffers.filter((offer) => offer.variant_id === variant.id);
       if (offers.length === 0) {

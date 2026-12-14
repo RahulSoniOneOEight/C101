@@ -2,6 +2,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:video_player/video_player.dart';
 
 import '../domain/models.dart';
 import '../domain/conversation_models.dart';
@@ -92,6 +93,9 @@ class _ProductDetailState extends ConsumerState<_ProductDetail> {
   /// sellable variant.
   String? _selectedVariantId;
 
+  /// Selected gallery item (image index, or the trailing video tile).
+  int _mediaIndex = 0;
+
   /// Sticky buy bar appears once the buy box scrolls away.
   final ScrollController _scroll = ScrollController();
   bool _showSticky = false;
@@ -167,7 +171,7 @@ class _ProductDetailState extends ConsumerState<_ProductDetail> {
           controller: _scroll,
           padding: const EdgeInsets.all(AgencySpacing.md),
           children: <Widget>[
-            _gallery(context),
+            _gallery(context, selectedVariant),
             const SizedBox(height: AgencySpacing.md),
             _identity(context, selectedVariant),
             const SizedBox(height: AgencySpacing.sm),
@@ -418,15 +422,21 @@ class _ProductDetailState extends ConsumerState<_ProductDetail> {
     );
   }
 
-  /// Product image. The composed catalogue exposes one thumbnail per product;
-  /// the PDP shows exactly that, and the neutral placeholder when it is absent.
-  /// Staging-only stock-photo complements were removed so a shopper never sees
-  /// a reference image passed off as the product.
-  Widget _gallery(BuildContext context) {
+  /// Per-SKU gallery: up to 3 images + one short video. Falls back to the product
+  /// thumbnail for legacy rows without variant media.
+  Widget _gallery(BuildContext context, ProductVariant? selectedVariant) {
     final colors =
         Theme.of(context).extension<AgencyColors>() ?? AgencyColors.light;
-    final url = product.thumbnail?.trim() ?? '';
-    if (url.isEmpty) {
+    final variantImages = selectedVariant?.images ?? const <String>[];
+    final images = variantImages.isNotEmpty
+        ? variantImages
+        : (product.thumbnail?.trim().isNotEmpty == true
+            ? <String>[product.thumbnail!.trim()]
+            : const <String>[]);
+    final videoUrl = selectedVariant?.videoUrl?.trim() ?? '';
+    final hasVideo = videoUrl.isNotEmpty;
+    final total = images.length + (hasVideo ? 1 : 0);
+    if (total == 0) {
       return AspectRatio(
         aspectRatio: 4 / 3,
         child: DecoratedBox(
@@ -441,26 +451,111 @@ class _ProductDetailState extends ConsumerState<_ProductDetail> {
         ),
       );
     }
-    return AspectRatio(
-      aspectRatio: 4 / 3,
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(AgencyRadius.lg),
-        child: ColoredBox(
-          color: colors.surfacePage,
-          child: Semantics(
-            image: true,
-            label: '${product.title} image',
-            child: Image.network(
-              url,
-              fit: BoxFit.contain,
-              errorBuilder: (_, __, ___) => Center(
-                child: Icon(Icons.image_outlined,
-                    size: 56, color: colors.contentSecondary),
-              ),
+    final activeIndex = _mediaIndex >= 0 && _mediaIndex < total ? _mediaIndex : 0;
+    final showingVideo = hasVideo && activeIndex == images.length;
+    final posterUrl = (selectedVariant?.videoPosterUrl?.trim().isNotEmpty == true)
+        ? selectedVariant!.videoPosterUrl!.trim()
+        : (images.isNotEmpty
+            ? images.first
+            : (product.thumbnail?.trim() ?? ''));
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        AspectRatio(
+          aspectRatio: 4 / 3,
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(AgencyRadius.lg),
+            child: ColoredBox(
+              color: showingVideo ? Colors.black : colors.surfacePage,
+              child: showingVideo
+                  ? _SkuVideoPlayer(
+                      key: ValueKey<String>('video-$videoUrl'),
+                      url: videoUrl,
+                      posterUrl: posterUrl,
+                      title: product.title,
+                    )
+                  : Semantics(
+                      image: true,
+                      label: '${product.title} image ${activeIndex + 1}',
+                      child: Image.network(
+                        images[activeIndex],
+                        fit: BoxFit.contain,
+                        errorBuilder: (_, __, ___) => Center(
+                          child: Icon(Icons.image_outlined,
+                              size: 56, color: colors.contentSecondary),
+                        ),
+                      ),
+                    ),
             ),
           ),
         ),
-      ),
+        if (total > 1)
+          Padding(
+            padding: const EdgeInsets.only(top: AgencySpacing.sm),
+            child: SizedBox(
+              height: 64,
+              child: ListView.separated(
+                scrollDirection: Axis.horizontal,
+                itemCount: total,
+                separatorBuilder: (_, __) => const SizedBox(width: 8),
+                itemBuilder: (context, index) {
+                  final isVideoTile = hasVideo && index == images.length;
+                  final active = index == activeIndex;
+                  final thumbUrl = isVideoTile
+                      ? posterUrl
+                      : images[index];
+                  return Semantics(
+                    button: true,
+                    selected: active,
+                    label: isVideoTile
+                        ? 'Play ${product.title} video'
+                        : 'Show ${product.title} image ${index + 1}',
+                    child: GestureDetector(
+                      onTap: () => setState(() => _mediaIndex = index),
+                      child: Container(
+                        width: 64,
+                        decoration: BoxDecoration(
+                          color: colors.surfacePage,
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(
+                            color: active
+                                ? colors.contentPrimary
+                                : colors.contentSecondary.withValues(alpha: 0.35),
+                            width: active ? 2 : 1,
+                          ),
+                        ),
+                        clipBehavior: Clip.antiAlias,
+                        child: Stack(
+                          fit: StackFit.expand,
+                          children: <Widget>[
+                            if (thumbUrl.isNotEmpty)
+                              Image.network(
+                                thumbUrl,
+                                fit: BoxFit.contain,
+                                errorBuilder: (_, __, ___) =>
+                                    const SizedBox.shrink(),
+                              ),
+                            if (isVideoTile)
+                              Center(
+                                child: Icon(
+                                  Icons.play_circle_fill,
+                                  size: 28,
+                                  color: Colors.white.withValues(alpha: 0.92),
+                                  shadows: const <Shadow>[
+                                    Shadow(color: Colors.black54, blurRadius: 6),
+                                  ],
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
+          ),
+      ],
     );
   }
 
@@ -753,8 +848,10 @@ class _ProductDetailState extends ConsumerState<_ProductDetail> {
                   ],
                 ),
                 selected: variant.id == selected?.id,
-                onSelected: (_) =>
-                    setState(() => _selectedVariantId = variant.id),
+                onSelected: (_) => setState(() {
+                  _selectedVariantId = variant.id;
+                  _mediaIndex = 0;
+                }),
               ),
           ],
         ),
@@ -942,6 +1039,158 @@ class _ProductDetailState extends ConsumerState<_ProductDetail> {
           ),
         ),
       ],
+    );
+  }
+}
+
+/// Short, muted-safe SKU video player: initializes lazily, shows the poster (or first image)
+/// while loading, and toggles play/pause on tap. Used only when a SKU has a video URL.
+class _SkuVideoPlayer extends StatefulWidget {
+  const _SkuVideoPlayer({
+    super.key,
+    required this.url,
+    this.posterUrl,
+    required this.title,
+  });
+
+  final String url;
+  final String? posterUrl;
+  final String title;
+
+  @override
+  State<_SkuVideoPlayer> createState() => _SkuVideoPlayerState();
+}
+
+class _SkuVideoPlayerState extends State<_SkuVideoPlayer> {
+  VideoPlayerController? _controller;
+  bool _initializing = true;
+  bool _showPlay = true;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _initialize();
+  }
+
+  Future<void> _initialize() async {
+    final uri = Uri.tryParse(widget.url);
+    if (uri == null || uri.scheme.isEmpty) {
+      setState(() {
+        _initializing = false;
+        _error = 'Video unavailable';
+      });
+      return;
+    }
+    final controller = VideoPlayerController.networkUrl(uri);
+    _controller = controller;
+    try {
+      await controller.initialize();
+      if (!mounted) {
+        await controller.dispose();
+        return;
+      }
+      setState(() => _initializing = false);
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _initializing = false;
+        _error = 'Video unavailable';
+      });
+    }
+  }
+
+  Future<void> _toggle() async {
+    final controller = _controller;
+    if (controller == null || !controller.value.isInitialized) return;
+    if (controller.value.isPlaying) {
+      await controller.pause();
+      if (mounted) setState(() => _showPlay = true);
+      return;
+    }
+    if (controller.value.position >= controller.value.duration) {
+      await controller.seekTo(Duration.zero);
+    }
+    await controller.play();
+    if (mounted) setState(() => _showPlay = false);
+  }
+
+  @override
+  void dispose() {
+    _controller?.dispose();
+    super.dispose();
+  }
+
+  Widget _poster() {
+    final poster = widget.posterUrl?.trim() ?? '';
+    if (poster.isEmpty) {
+      return const ColoredBox(color: Colors.black);
+    }
+    return Image.network(
+      poster,
+      fit: BoxFit.contain,
+      errorBuilder: (_, __, ___) => const ColoredBox(color: Colors.black),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final controller = _controller;
+    if (_initializing || controller == null) {
+      return Stack(
+        fit: StackFit.expand,
+        children: <Widget>[
+          _poster(),
+          Center(
+            child: _initializing
+                ? const CircularProgressIndicator()
+                : const Icon(Icons.videocam_off_outlined,
+                    size: 48, color: Colors.white70),
+          ),
+        ],
+      );
+    }
+    if (_error != null || !controller.value.isInitialized) {
+      return Stack(
+        fit: StackFit.expand,
+        children: <Widget>[
+          _poster(),
+          Center(
+            child: Text(
+              _error ?? 'Video unavailable',
+              style: const TextStyle(color: Colors.white, fontSize: 12),
+            ),
+          ),
+        ],
+      );
+    }
+    final aspect = controller.value.aspectRatio > 0
+        ? controller.value.aspectRatio
+        : 16 / 9;
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: _toggle,
+      child: ColoredBox(
+        color: Colors.black,
+        child: Stack(
+          alignment: Alignment.center,
+          children: <Widget>[
+            Center(
+              child: AspectRatio(
+                aspectRatio: aspect,
+                child: VideoPlayer(controller),
+              ),
+            ),
+            if (_showPlay)
+              Container(
+                color: Colors.black26,
+                alignment: Alignment.center,
+                child: const Icon(Icons.play_circle_fill,
+                    size: 56, color: Colors.white),
+              ),
+          ],
+        ),
+      ),
     );
   }
 }

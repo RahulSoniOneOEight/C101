@@ -151,6 +151,20 @@ http {
       proxy_pass http://medusa_api;
     }
 
+    # SKU video upload: MP4 up to 15 MB, so allow a 25 MB multipart request body.
+    location = /admin/buildkart/product-video {
+      if ($host != $PUBLIC_OPS_HOSTNAME) { return 404; }
+      auth_request /__ops_gate;
+      error_page 401 = @ops_api_unauthorized;
+      error_page 403 = @ops_api_forbidden;
+      error_page 423 = @ops_api_locked;
+      client_max_body_size 25m;
+      client_body_timeout 300s;
+      proxy_read_timeout 600s;
+      proxy_send_timeout 600s;
+      proxy_pass http://medusa_api;
+    }
+
     # Console static assets are not data and must stay fetchable without an operator session.
     # After logout (or an expired session) the SPA lazy-loads the login route from
     # /dashboard/assets; gating it returns the HTML login page, which the browser refuses to

@@ -16,7 +16,7 @@ import {
 import { deliveryPromise } from "@/lib/delivery-promise";
 import { formatMoney } from "@/lib/money";
 import { productDeliveryNote, productStockNote } from "@/lib/storefront";
-import { ProductImage } from "../../../components/product-image";
+import { ProductMediaGallery } from "../../../components/product-media-gallery";
 import { ProductFulfilment } from "../../../components/product-fulfilment";
 import { DiscussProductButton } from "../../../components/discuss-product-button";
 import { TradeNav } from "../../trade-nav";
@@ -114,6 +114,14 @@ export default async function TradePdpPage({
     product.variants?.find((variant) => variant.best_price)?.best_price ??
     null;
   const pricedProduct: ComposedProduct = offer ? { ...product, best_price: offer } : product;
+  const mediaVariant = product.variants?.find((variant) => variant.id === offer?.variant_id);
+  const tradeImages =
+    mediaVariant?.images && mediaVariant.images.length > 0
+      ? mediaVariant.images
+      : product.thumbnail
+        ? [product.thumbnail]
+        : [];
+  const tradeVideo = mediaVariant?.video ?? null;
   const pair = offer ? await getBoughtTogether(product.id, offer.sku, "b2b", token) : null;
   const paired = pair?.paired ?? null;
   const pairedOffer = paired?.best_price ?? null;
@@ -143,7 +151,13 @@ export default async function TradePdpPage({
 
       <div className="trade-pdp-grid">
         <div className="trade-pdp-media">
-          <ProductImage src={product.thumbnail} alt={product.title} eager />
+          <ProductMediaGallery
+            images={tradeImages}
+            video={tradeVideo}
+            alt={product.title}
+            fallbackThumbnail={product.thumbnail}
+            eager
+          />
           {offer?.discount_percent ? (
             <span className="deal-badge deal-badge-lg">{offer.discount_percent}% off</span>
           ) : null}
