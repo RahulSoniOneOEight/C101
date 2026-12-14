@@ -1046,6 +1046,14 @@ active_changes:
     master_upsert_harness: pass-6-of-6
     page_errors: 0
     screenshots_reviewed: true
+  post_deploy_qc:
+    export_accuracy: 3162-field-checks-0-mismatches
+    export_unauth: 401
+    validation_checks: 13-of-13-pass
+    live_update_restore_EPCOS-8MFD: pass-baseline-restored-zero-diff
+    prod_built_bundle: upsert-6-of-6-import-8-of-8
+    live_ui_clickthrough: not-run-cloudflare-access-session-expired
+    db_counts: 102-products-102-variants-102-offers; preflight-candidate-absent
   files_changed:
     - services/backend/apps/admin/src/routes/products/import/page.tsx
     - services/backend/packages/api/src/api/admin/buildkart/product-import/route.ts

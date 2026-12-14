@@ -127,6 +127,53 @@ module soft-delete; comment-only tidy commit followed without behaviour change).
 - Final state: `EPCOS-8MFD` is functionally identical to before the tests; soft-deleted level
   rows and audit entries remain as history.
 
+## Post-deploy QC pass — export + import (2026-12-15)
+
+### Export accuracy (live, all 102 rows)
+
+- Header matches the 35 expected columns; 102 rows; 102 unique SKU+seller pairs.
+- Every row compared against the commerce database: title, subtitle, description, category,
+  brand/manufacturer/model/type/HSN/unit, image, variant fields, tags set, specifications set,
+  seller, B2C list/selling/GST, B2B list/selling/MOQ/tiers, stock at seller location, status
+  columns → **3,162 field checks, 0 mismatches**.
+- Status summary: all 102 `published`, `b2c_live=yes`, `readiness_blockers=0`, `status_note`
+  empty; `b2b_live=no` for all (B2B storefront channel not enabled — reflects readiness).
+- Unauthenticated `GET /admin/buildkart/product-export` → `401 Unauthorized`.
+
+### Import validation (live, validate mode, no writes) — 13/13 passed
+
+1. Whole master → 102 rows, 102 ready `update`, 0 failed.
+2. New SKU preflight → ready `create`.
+3. Selling > list on update → rejected (`cannot exceed b2c_list_price`).
+4. Invalid GST flag → rejected (`must be yes or no`).
+5. Fractional stock → rejected (whole number).
+6. Unknown category / seller / channel → all three reported.
+7. B2B selling above existing list → rejected.
+8. B2B tier below existing MOQ → rejected.
+9. Duplicate SKU in one file → first ready, second failed (`appears more than once`).
+10. Changed title colliding with another product's handle → rejected (`already used by`).
+11. Partial price-only update with same value → ready `update`.
+12. Empty rows → 422.
+13. 501 rows → 422.
+- DB after validation: 102 products / 102 variants / 102 offers unchanged; preflight SKU absent.
+  (`LIKE 'QC-%'` finds only 2 pre-existing soft-deleted legacy QC variants from earlier sessions.)
+
+### Live update + restore on `EPCOS-8MFD`
+
+- Changed: list 180→190, selling 150→160, GST yes→no, B2B selling 140→150, MOQ 10→6,
+  tiers → `6:150|12:145`, stock 25→30, subtitle, variant description.
+- Validate: ready `update`; apply: 200, 1 updated; DB and Product Studio API reflected every
+  change; offer id and seller unchanged; live stock level count 1 at 30.
+- Reverted with the original master row: 200, 1 updated; DB state equals baseline exactly;
+  fresh master export row equals the original row on all 35 fields (0 differing fields);
+  Product Studio shows original prices/GST/B2B/subtitle/description.
+
+### UI (production-built admin bundle extracted from running container)
+
+- Master/upsert harness 6/6; existing CSV import harness 8/8; 0 page errors; screenshots reviewed.
+- Live logged-in UI click-through was not performed (Cloudflare Access session expired); no gate
+  bypass attempted.
+
 ## Residual
 
 - Blank cells keep the current value and cannot clear fields; clearing stays in Product Studio.
