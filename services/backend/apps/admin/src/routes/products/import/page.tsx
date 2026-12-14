@@ -14,6 +14,7 @@ import {
   imageFileKey,
   uploadProductImage,
 } from "../../../lib/product-images";
+import { uploadsToDiscard } from "../../../lib/product-image-cleanup";
 
 declare const __BACKEND_URL__: string;
 
@@ -245,14 +246,14 @@ export default function ProductImportPage() {
       // Only delete uploads that no successfully created row references: a
       // shared image may still be used by a row that succeeded.
       if (mode === "apply") {
-        const usedKeys = new Set<string>();
-        for (const row of applied.results) {
-          if (row.status !== "created") continue;
-          for (const key of keysByRow.get(row.row) ?? []) usedKeys.add(key);
-        }
-        for (const [key, uploaded] of uploadedByKey) {
-          if (usedKeys.has(key)) continue;
-          await discardUploadedProductImage(uploaded.id);
+        const discard = uploadsToDiscard({
+          uploadsByKey: uploadedByKey,
+          keysByRow,
+          results: applied.results,
+          successStatuses: ["created"],
+        });
+        for (const id of discard) {
+          await discardUploadedProductImage(id);
         }
       }
     } catch (caught) {

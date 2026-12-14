@@ -1,0 +1,76 @@
+change_id: CHG-110
+revision: 1
+status: implemented-local-qc-awaiting-release-approval
+request: >-
+  Fix the defect found during bulk-upload QC: the Update product images page deleted an
+  uploaded image that was still referenced by a successful row when the same local file
+  was also used by a failed row.
+type: product-image-bulk-cleanup-fix
+extends:
+- CHG-100
+related:
+- CHG-086
+requested_by: human-requester
+requested_at_utc: '2026-12-14'
+approval_required: true
+implementation_authorized: true
+production_release_authorized: false
+
+lane: A
+environment: local-preview
+scope_lock:
+  allowed_paths:
+  - services/backend/apps/admin/src/lib/product-image-cleanup.ts
+  - services/backend/apps/admin/src/routes/products/images/page.tsx
+  - services/backend/apps/admin/src/routes/products/import/page.tsx
+  - services/backend/apps/admin/tests/product-image-upload-cleanup.test.ts
+  - client-projects/client101/changes/CHG-110.yaml
+  - client-projects/client101/evidence/CHG-110/bulk-upload-cleanup-fix-qc.md
+  - client-projects/client101/workflow/workflow-state.yaml
+
+outcome: >-
+  Both CSV image pages decide upload cleanup from the rows that actually committed, by
+  CSV row number and lowercase file key. A failed row can no longer delete an upload that
+  a successful row still uses; uploads referenced only by failed rows are still discarded.
+
+requirements:
+- id: R1
+  name: Shared upload retained
+  outcome: Update images keeps the upload when one row updated and another failed on the same image_file.
+  status: implemented-local-qc
+- id: R2
+  name: Orphan upload discarded
+  outcome: Update images still deletes uploads referenced only by failed rows; import keeps discarding uploads no created row uses.
+  status: implemented-local-qc
+- id: R3
+  name: Single cleanup rule
+  outcome: Both pages call the pure uploadsToDiscard helper instead of duplicating row/SKU cleanup loops.
+  status: implemented-local-qc
+- id: R4
+  name: Regression coverage
+  outcome: bun:test suite covers shared uploads, orphans, out-of-order results, ready rows and multi-image import rows.
+  status: pass
+
+verification_plan:
+  - bun test in apps/admin (new cleanup suite + existing category suite).
+  - Admin typecheck and production-shape Vite build.
+  - ESLint on changed files.
+  - Rebuilt admin bundle driven in a local Playwright harness with intercepted API for both CSV pages.
+  - Screenshots reviewed.
+preview_result:
+  unit_tests: 11 pass, 0 fail (7 new cleanup tests)
+  admin_build: pass
+  changed_file_lint: pass
+  update_images_shared_file_qc: pass-no-discard
+  update_images_orphan_qc: pass-discarded
+  update_images_happy_path_qc: pass
+  import_csv_regression_qc: pass-8-of-8
+  page_errors: 0
+  screenshots_reviewed: true
+production_release:
+  status: not-deployed
+  reason: Awaiting production release approval; production admin bundle still has the old cleanup loop.
+residual_limitations:
+  - Fix is local only; production runs the admin bundle built into bazarbee-prod-medusa:19fecfc9-admin-qc.
+  - Live product creation (import apply) on production remains unexercised by QC; validate mode was verified live.
+evidence: client-projects/client101/evidence/CHG-110/bulk-upload-cleanup-fix-qc.md

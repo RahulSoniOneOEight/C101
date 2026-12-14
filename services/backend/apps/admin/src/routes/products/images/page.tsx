@@ -14,6 +14,7 @@ import {
   imageFileKey,
   uploadProductImage,
 } from "../../../lib/product-images";
+import { uploadsToDiscard } from "../../../lib/product-image-cleanup";
 
 declare const __BACKEND_URL__: string;
 
@@ -104,6 +105,7 @@ export default function ProductImageUpdatePage() {
     setResult(null);
 
     const uploadedByKey = new Map<string, { id: string; url: string }>();
+    const keysByRow = new Map<number, Set<string>>();
     try {
       const payload = usable.map((row) => ({
         sku: skuOf(row),
@@ -113,16 +115,17 @@ export default function ProductImageUpdatePage() {
       for (const [index, row] of usable.entries()) {
         const reference = fileOf(row);
         if (!reference) continue;
+        const rowNumber = index + 2;
         if (urlOf(row)) {
           throw new Error(
-            `Row ${index + 2}: provide either image_url or image_file, not both.`,
+            `Row ${rowNumber}: provide either image_url or image_file, not both.`,
           );
         }
         const key = imageFileKey(reference);
         const file = imageFiles.get(key);
-        if (!file) throw new Error(`Row ${index + 2}: no selected image matches "${reference}".`);
+        if (!file) throw new Error(`Row ${rowNumber}: no selected image matches "${reference}".`);
         const problem = checkLocalImage(file);
-        if (problem) throw new Error(`Row ${index + 2}: ${problem}`);
+        if (problem) throw new Error(`Row ${rowNumber}: ${problem}`);
 
         let uploaded = uploadedByKey.get(key);
         if (!uploaded) {
@@ -130,6 +133,9 @@ export default function ProductImageUpdatePage() {
           uploadedByKey.set(key, uploaded);
         }
         payload[index].image_url = uploaded.url;
+        const keys = keysByRow.get(rowNumber) ?? new Set<string>();
+        keys.add(key);
+        keysByRow.set(rowNumber, keys);
       }
 
       const response = await fetch(`${backend}/admin/buildkart/product-image-update`, {
@@ -149,23 +155,16 @@ export default function ProductImageUpdatePage() {
       const applied = body as UpdateResponse;
       setResult(applied);
 
-      const failedRows = new Set(
-        applied.results.filter((row) => row.status === "failed").map((row) => row.sku),
-      );
-      const usedUrls = new Set(
-        applied.results
-          .filter((row) => row.status === "updated")
-          .map((row) => row.sku),
-      );
-      for (const [index, row] of usable.entries()) {
-        if (!failedRows.has(skuOf(row))) continue;
-        const reference = fileOf(row);
-        if (!reference) continue;
-        const uploaded = uploadedByKey.get(imageFileKey(reference));
-        if (uploaded && !usedUrls.has(skuOf(row))) {
-          await discardUploadedProductImage(uploaded.id);
-        }
-        void index;
+      // Only delete uploads that no successfully updated row references: a
+      // shared image may still be used by a row that succeeded.
+      const discard = uploadsToDiscard({
+        uploadsByKey: uploadedByKey,
+        keysByRow,
+        results: applied.results,
+        successStatuses: ["updated"],
+      });
+      for (const id of discard) {
+        await discardUploadedProductImage(id);
       }
     } catch (caught) {
       for (const uploaded of uploadedByKey.values()) {
