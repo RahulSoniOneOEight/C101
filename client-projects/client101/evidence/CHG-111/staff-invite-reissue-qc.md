@@ -114,9 +114,11 @@ Post-deploy checks:
 - A live authenticated `/ops/staff` click-through was not run (the QA browser's Cloudflare
   Access session had expired); the server-rendered page assertions ran inside the deployed
   container instead.
-- No live Medusa invite call was made during QC (the fake admin API covers list/revoke/create;
-  production "already exists" behaviour was observed earlier when the expired pending invite
-  occupied the address until revoked). Reissuing Vagad's or Nihar's invite is one click in
-  /ops/staff now.
+- First live use of the deployed reissue path (2026-12-14T17:54Z): Nihar Jain's expired invite
+  (`invite_01M9JF8GNKFKMW7HHJ9FCJTW3G`, expired 2026-12-12) was revoked and replaced by
+  `invite_01M9TV1PQK1XHV292WDYHWN2CN`, open until 2026-12-15T17:54Z. Onboarding email sent to
+  nihar1008.nj@gmail.com (stable `/ops/invite` link); audit row `staff.invite_reissued`
+  recorded; staff row remains `super_admin` / `invited` / TOTP not enrolled. Vagad Jain is
+  already `active` (TOTP enrolled), so no reissue was needed.
 - Rollback: restore `.env.bak-chg110-111-20261214T172808Z`, `compose up -d experience-api
   event-workers`.

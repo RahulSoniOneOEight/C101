@@ -1022,3 +1022,4 @@ active_changes:
     env_backup: .env.bak-chg110-111-20261214T172808Z
     checks: container-invite-tests-7-pass; container-staff-pages-tests-5-pass; health-200; experience-api-healthy; event-workers-running; restarts-0
     note: live authenticated /ops/staff click-through not run; render tests ran inside the deployed container
+    live_reissue: nihar1008.nj@gmail.com replaced expired invite_01M9JF8GNKFKMW7HHJ9FCJTW3G with invite_01M9TV1PQK1XHV292WDYHWN2CN (open until 2026-12-15T17:54Z), email sent, audit recorded
