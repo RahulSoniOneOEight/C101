@@ -1202,7 +1202,7 @@ active_changes:
     note: Includes CHG-113. Signed Android release not rebuilt (google-services.json absent locally); Flutter web artifact deployed.
 
 - change_id: CHG-115
-  status: approved-pending-deploy
+  status: production-deployed-verified
   approval_required: true
   implementation_authorized: true
   production_release_authorized: true
@@ -1228,5 +1228,18 @@ active_changes:
     admin_harnesses: import-ui-8-of-8; import-upsert-6-of-6; media-update-4-of-4; studio-media-3-of-3
     vendor_harness: 3-of-3
   production_release:
-    status: approved-pending-deploy
-    reason: Approved; requires medusa (API + admin + vendor), web, and Flutter web rebuild.
+    status: deployed-verified
+    deployed_at_utc: '2026-12-15T17:17:00Z'
+    release_commit: 4a60ade1
+    release_worktree: /opt/bazarbee-production/release-4a60ade1
+    medusa_image: bazarbee-prod-medusa:4a60ade1-media
+    medusa_image_id: sha256:f5649357e59e69c626018c4155915c767c1a2346a2ed15f04a7d109bfc5a7b87
+    web_image: bazarbee-prod-web:4a60ade1-media
+    web_image_id: sha256:daea44c1b09d77875ce063572bd1f171ba108fece9c73bc2f9c1a6c736ef7fec
+    experience_image: unchanged bazarbee-prod-experience-api:1f360a77-media
+    flutter_web_artifact: /opt/bazarbee-production/artifacts/flutter-4a60ade1-20261215T170903Z
+    flutter_web_build_id: 4a60ade1-media
+    flutter_main_js_sha256: 71b078bed15e9b413ba24dcfc8ff745485567fdb3cbbc2d05d3f025fd480f4b0
+    env_backup: .env.bak-chg115-20261215T171618Z
+    services_restarted: medusa-api, medusa-worker, web, flutter
+    checks: pin-guard-ok; compose-config-ok; api-health-200; app-home-200; flutter-version-200; medusa-api-healthy; web-healthy; flutter-healthy; restarts-0; live-pdp-gallery-present; live-pdp-jsonld-parse-ok; source-markers-present

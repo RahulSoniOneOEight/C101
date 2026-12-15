@@ -100,8 +100,33 @@ The hotfix is committed locally; production still runs `1f360a77-media`.
   - import UI 8/8; import upsert 6/6; update media page 4/4; admin Studio media 3/3; vendor
     Studio 3/3; zero page errors.
 
-## Deploy requirement
+## Production deployment (2026-12-15)
 
-Approved via chat (CHG-115 + SSRF-safe URL probe option). Deploy needs a new medusa image
-(API + admin + vendor dashboards bundled), new web image, and rebuilt Flutter web artifact.
-Production remained on `1f360a77-media` until this approved hotfix rollout.
+Approved via chat (CHG-115 + SSRF-safe URL probe option). Release commit `4a60ade1`; worktree
+`/opt/bazarbee-production/release-4a60ade1`.
+
+| Item | Value |
+|---|---|
+| Medusa image | `bazarbee-prod-medusa:4a60ade1-media` (`sha256:f5649357e59e69c626018c4155915c767c1a2346a2ed15f04a7d109bfc5a7b87`) |
+| Web image | `bazarbee-prod-web:4a60ade1-media` (`sha256:daea44c1b09d77875ce063572bd1f171ba108fece9c73bc2f9c1a6c736ef7fec`) |
+| Experience API | unchanged `bazarbee-prod-experience-api:1f360a77-media` |
+| Flutter web artifact | `/opt/bazarbee-production/artifacts/flutter-4a60ade1-20261215T170903Z` (`build_id=4a60ade1-media`, `main.dart.js` SHA-256 `71b078bed15e9b413ba24dcfc8ff745485567fdb3cbbc2d05d3f025fd480f4b0`, 4,043,192 bytes) |
+| Env backup | `.env.bak-chg115-20261215T171618Z` |
+| Services restarted | medusa-api, medusa-worker, web, flutter (proxy/experience untouched) |
+| Pin guard | OK for medusa and web tags on `feat/product-media-upload (4a60ade13)` |
+| Compose | `config --quiet` pass |
+
+Live verification after rollout:
+
+- `https://api.gobazarbee.com/health` 200; `https://gobazarbee.com/` 200;
+  `https://app.gobazarbee.com/version.json` 200 (`build_id=4a60ade1-media`).
+- Containers: medusa-api healthy, medusa-worker running, web healthy, flutter healthy,
+  experience-api/event-workers unchanged healthy; restart count 0.
+- Medusa container source includes `validateProductVideoUrl` wiring and video-track validation.
+- Flutter container serves `main.dart.js` hash matching the built artifact and version
+  `4a60ade1-media`.
+- Live product PDP HTML contains `product-media-gallery` and its JSON-LD script parses.
+- No production data writes were performed.
+
+Rollback: restore `.env.bak-chg115-20261215T171618Z` and run `docker compose -f
+docker-compose.production.yml --env-file .env up -d medusa-api medusa-worker web flutter`.
