@@ -210,23 +210,33 @@ async function graphAll(
   entity: string,
   fields: string[],
   pageSize = 500,
-  maxPages = 20,
+  maxPages = 1000,
 ): Promise<any[]> {
   const rows: any[] = [];
+  let complete = false;
   for (let page = 0; page < maxPages; page += 1) {
     const { data } = await q.graph({
       entity,
       fields,
       pagination: { take: pageSize, skip: page * pageSize },
     });
-    rows.push(...(data ?? []));
-    if ((data ?? []).length < pageSize) break;
+    const batch = data ?? [];
+    rows.push(...batch);
+    if (batch.length < pageSize) {
+      complete = true;
+      break;
+    }
+  }
+  if (!complete) {
+    throw new Error(
+      `${entity} exceeded ${pageSize * maxPages} rows; refusing to return an incomplete export.`,
+    );
   }
   return rows;
 }
 
 export async function loadStockMaps(q: GraphReader): Promise<StockMaps> {
-  const sellers = await graphAll(q, "seller", ["id", "stock_locations.id"], 500, 2);
+  const sellers = await graphAll(q, "seller", ["id", "stock_locations.id"]);
   const locationBySeller = new Map<string, string>();
   for (const seller of sellers) {
     const locationId = seller?.stock_locations?.[0]?.id;
@@ -234,7 +244,7 @@ export async function loadStockMaps(q: GraphReader): Promise<StockMaps> {
   }
 
   const itemBySku = new Map<string, string>();
-  for (const item of await graphAll(q, "inventory_item", ["id", "sku"], 500, 20)) {
+  for (const item of await graphAll(q, "inventory_item", ["id", "sku"])) {
     if (item?.id && item?.sku) itemBySku.set(String(item.sku), item.id);
   }
 
@@ -243,8 +253,6 @@ export async function loadStockMaps(q: GraphReader): Promise<StockMaps> {
     q,
     "inventory_level",
     ["inventory_item_id", "location_id", "stocked_quantity"],
-    500,
-    40,
   )) {
     if (!level?.inventory_item_id || !level?.location_id) continue;
     levelByItemLocation.set(
@@ -264,20 +272,27 @@ export async function loadReadinessByProduct(
   for (let i = 0; i < productIds.length; i += READINESS_BATCH_SIZE) {
     batches.push(productIds.slice(i, i + READINESS_BATCH_SIZE));
   }
-  const responses = await Promise.all(
-    batches.map(async (ids) => {
+  const fetchBatch = async (ids: string[]): Promise<any[]> => {
+    let lastError = "readiness request failed";
+    for (let attempt = 0; attempt < 2; attempt += 1) {
       try {
         const response = await experienceAdminFetch("/v1/internal/catalogue/readiness", {
           method: "POST",
           body: { product_ids: ids },
         });
-        if (response.status !== 200) return [];
-        return Array.isArray(response.body.items) ? (response.body.items as any[]) : [];
-      } catch {
-        return [];
+        if (response.status === 200) {
+          return Array.isArray(response.body.items) ? (response.body.items as any[]) : [];
+        }
+        lastError = `HTTP ${response.status}`;
+      } catch (error) {
+        lastError = forReadinessError(error);
       }
-    }),
-  );
+    }
+    throw new Error(
+      `Readiness lookup failed (${lastError}); master export was not generated so status columns cannot be trusted.`,
+    );
+  };
+  const responses = await Promise.all(batches.map((ids) => fetchBatch(ids)));
   for (const items of responses) {
     for (const item of items) {
       if (!item?.product_id) continue;
@@ -285,6 +300,10 @@ export async function loadReadinessByProduct(
     }
   }
   return result;
+}
+
+function forReadinessError(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }
 
 function channelCell(channelNames: string[]): string {
@@ -552,7 +571,7 @@ export async function buildProductMasterCsv(scope: MedusaContainer): Promise<str
         "prices.currency_code",
         "prices.min_quantity",
       ]),
-      graphAll(q, "seller", ["id", "name"], 500, 2),
+      graphAll(q, "seller", ["id", "name"]),
       loadStockMaps(q),
       graphAll(q, "price_list", [
         "id",

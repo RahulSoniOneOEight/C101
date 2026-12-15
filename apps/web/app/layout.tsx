@@ -9,6 +9,7 @@ import {
   hasTradeRole,
 } from "@/lib/experience-api";
 import { getStorefrontLocale } from "@/lib/locale";
+import { serializeJsonLd } from "@/lib/json-ld";
 import { ChatDrawer } from "./components/chat-drawer";
 import { CartConflictToast } from "./components/cart-conflict-toast";
 import { SiteFooter, SiteHeader } from "./components/site-chrome";
@@ -150,7 +151,7 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
         <SiteFooter categories={categories} />
         <script
           type="application/ld+json"
-          dangerouslySetInnerHTML={{ __html: JSON.stringify(siteJsonLd) }}
+          dangerouslySetInnerHTML={{ __html: serializeJsonLd(siteJsonLd) }}
         />
       </body>
     </html>

@@ -36,6 +36,47 @@ import {
 
 export type StudioMode = "admin" | "vendor";
 
+export type StudioOptionOrder = {
+  name: string;
+  values: string[];
+  studio_order?: number;
+};
+
+export type StudioOrderableVariant = {
+  options: Record<string, string>;
+  title?: string;
+};
+
+/**
+ * One deterministic variant order shared by Product Studio and bulk media updates:
+ * option values in studio option/value order, then title.
+ */
+export function sortStudioVariants<T extends StudioOrderableVariant>(
+  variants: T[],
+  optionRows: StudioOptionOrder[],
+): T[] {
+  const orderedOptions = [...optionRows].sort(
+    (left, right) => (left.studio_order ?? 0) - (right.studio_order ?? 0),
+  );
+  const valueRank = new Map<string, Map<string, number>>(
+    orderedOptions.map((option) => [
+      option.name,
+      new Map<string, number>(option.values.map((value, index) => [value, index])),
+    ]),
+  );
+  return [...variants].sort((left, right) => {
+    for (const option of orderedOptions) {
+      const leftValue = left.options[option.name] ?? "";
+      const rightValue = right.options[option.name] ?? "";
+      const difference =
+        (valueRank.get(option.name)?.get(leftValue) ?? 999) -
+        (valueRank.get(option.name)?.get(rightValue) ?? 999);
+      if (difference !== 0) return difference;
+    }
+    return String(left.title ?? "").localeCompare(String(right.title ?? ""));
+  });
+}
+
 export type StudioSpecInput = {
   name?: string | null;
   value?: string | null;
@@ -1174,16 +1215,8 @@ export async function loadStudioProduct(
   const canEdit = mode === "admin" || owned;
   const studioManaged = metadata.buildkart_product_studio === true;
 
-  const valueRank = new Map<string, Map<string, number>>(
-    optionRows.map((option: any) => [
-      option.name,
-      new Map<string, number>(
-        option.values.map((value: string, index: number) => [value, index]),
-      ),
-    ]),
-  );
-  const loadedVariants = (variantRows ?? [])
-    .map((variant: any) => {
+  const loadedVariants = sortStudioVariants(
+    (variantRows ?? []).map((variant: any) => {
       const images = effectiveVariantImages(variant.metadata, {
         thumbnail: product.thumbnail ?? null,
       });
@@ -1213,18 +1246,9 @@ export async function loadStudioProduct(
             ),
         ),
       };
-    })
-    .sort((left: any, right: any) => {
-      for (const option of optionRows) {
-        const leftValue = left.options[option.name] ?? "";
-        const rightValue = right.options[option.name] ?? "";
-        const difference =
-          (valueRank.get(option.name)?.get(leftValue) ?? 999) -
-          (valueRank.get(option.name)?.get(rightValue) ?? 999);
-        if (difference !== 0) return difference;
-      }
-      return String(left.title).localeCompare(String(right.title));
-    });
+    }),
+    optionRows,
+  );
 
   const variantIds = loadedVariants
     .map((variant: any) => variant.id)

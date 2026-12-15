@@ -109,7 +109,57 @@ describe("per-SKU product media helpers", () => {
       images: [],
       videoUrl: null,
     });
-    expect(cleared).toEqual({ other_key: "keep", buildkart_variant_images: [] });
+    expect(cleared).toEqual({
+      other_key: "keep",
+      buildkart_variant_images: [],
+      buildkart_variant_details: "",
+      buildkart_variant_image_url: "",
+      buildkart_variant_video_url: "",
+      buildkart_variant_video_duration_seconds: "",
+    });
+  });
+
+  it("omits empty media keys on create when there is no previous metadata", () => {
+    expect(
+      withVariantMediaMetadata(undefined, {
+        details: null,
+        images: [],
+        videoUrl: null,
+      }),
+    ).toEqual({ buildkart_variant_images: [] });
+  });
+
+  it("emits deletion markers Medusa mergeMetadata removes on update", () => {
+    const previous = {
+      buildkart_variant_details: "old",
+      buildkart_variant_images: ["https://img.example/old.jpg"],
+      buildkart_variant_image_url: "https://img.example/old.jpg",
+      buildkart_variant_video_url: "https://media.example/old.mp4",
+      buildkart_variant_video_duration_seconds: 4.5,
+      other_key: "keep",
+    };
+    // Mirrors @medusajs/utils mergeMetadata: omitted keys are preserved; "" deletes.
+    const mergeLikeMedusa = (
+      stored: Record<string, unknown>,
+      incoming: Record<string, unknown>,
+    ) => {
+      const merged: Record<string, unknown> = { ...stored };
+      for (const [key, value] of Object.entries(incoming)) {
+        if (value === "") delete merged[key];
+        else merged[key] = value;
+      }
+      return merged;
+    };
+    const cleared = withVariantMediaMetadata(previous, {
+      details: null,
+      images: [],
+      videoUrl: null,
+    });
+    const persisted = mergeLikeMedusa(previous, cleared);
+    expect(persisted).toEqual({
+      other_key: "keep",
+      buildkart_variant_images: [],
+    });
   });
 
   it("picks the first image across variants in order", () => {

@@ -101,6 +101,7 @@ type RowResult = {
   action?: "create" | "update";
   product_id?: string;
   errors: string[];
+  media_committed?: boolean;
 };
 
 type ImportResponse = {
@@ -218,6 +219,7 @@ export default function ProductImportPage() {
       keys.add(key);
       keysByRow.set(rowNumber, keys);
     };
+    let requestStarted = false;
     try {
       const payload = rows.map((row) => ({ ...row }));
 
@@ -306,6 +308,7 @@ export default function ProductImportPage() {
         delete row.video_file;
       }
 
+      requestStarted = true;
       const response = await fetch(`${backend}/admin/buildkart/product-import`, {
         method: "POST",
         credentials: "include",
@@ -338,8 +341,12 @@ export default function ProductImportPage() {
         }
       }
     } catch (caught) {
-      for (const uploaded of uploadedByKey.values()) {
-        await discardUploadedProductImage(uploaded.id);
+      // Only discard uploads when we failed before the API request was sent. After the request
+      // starts the server may already have stored media for some rows.
+      if (!requestStarted) {
+        for (const uploaded of uploadedByKey.values()) {
+          await discardUploadedProductImage(uploaded.id);
+        }
       }
       setError((caught as Error).message);
     } finally {

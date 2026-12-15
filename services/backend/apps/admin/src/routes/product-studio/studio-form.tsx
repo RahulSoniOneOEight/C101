@@ -3480,7 +3480,11 @@ export function ProductStudioForm({
                       type="button"
                       variant="secondary"
                       onClick={addVariant}
-                      disabled={structuralLocked}
+                      disabled={
+                        structuralLocked ||
+                        imageUploading !== null ||
+                        videoUploading !== null
+                      }
                     >
                       Add variant
                     </Button>
@@ -3631,6 +3635,7 @@ export function ProductStudioForm({
                                   size="small"
                                   type="button"
                                   variant="transparent"
+                                  disabled={imageUploading !== null || videoUploading !== null}
                                   onClick={() => duplicateVariant(index)}
                                 >
                                   Duplicate
@@ -3643,6 +3648,7 @@ export function ProductStudioForm({
                                   size="small"
                                   type="button"
                                   variant="transparent"
+                                  disabled={imageUploading !== null || videoUploading !== null}
                                   onClick={() => {
                                     removeVariant(index);
                                     setOpenVariantIndex(null);
@@ -3910,7 +3916,7 @@ export function ProductStudioForm({
                                 type="button"
                                 variant="secondary"
                                 isLoading={imageUploading === `image:${index}`}
-                                disabled={imageUploading !== null}
+                                disabled={imageUploading !== null || videoUploading !== null}
                                 onClick={() => {
                                   pendingVariantImageSlot.current = {
                                     variant: index,
@@ -3953,7 +3959,7 @@ export function ProductStudioForm({
                                 type="button"
                                 variant="secondary"
                                 isLoading={videoUploading === `video:${index}`}
-                                disabled={videoUploading !== null}
+                                disabled={videoUploading !== null || imageUploading !== null}
                                 onClick={() => {
                                   pendingVariantVideo.current = index;
                                   variantVideoInputRef.current?.click();

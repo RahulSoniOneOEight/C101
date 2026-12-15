@@ -1,20 +1,34 @@
 import {
   MAX_PRODUCT_VIDEO_BYTES,
   detectVideoMime,
+  hasPlayableVideoTrack,
   parseMp4DurationSeconds,
   validateProductVideo,
 } from "../product-image-upload";
 
-/** Builds a minimal MP4: ftyp + moov{mvhd} boxes, enough to test sniffing and duration parsing. */
-function makeMp4(seconds: number, options: { brand?: string; version?: 0 | 1; timescale?: number } = {}) {
+function box(type: string, body: Buffer): Buffer {
+  const buffer = Buffer.concat([Buffer.from([0, 0, 0, 0]), Buffer.from(type, "ascii"), body]);
+  buffer.writeUInt32BE(buffer.length, 0);
+  return buffer;
+}
+
+/** Builds a minimal MP4: ftyp + moov{mvhd, trak{vide}} boxes for sniffing/duration tests. */
+function makeMp4(
+  seconds: number,
+  options: {
+    brand?: string;
+    version?: 0 | 1;
+    timescale?: number;
+    handler?: string | null;
+  } = {},
+) {
   const brand = options.brand ?? "isom";
   const ftypBody = Buffer.alloc(16);
   ftypBody.write(brand, 0, "ascii"); // major brand
   ftypBody.writeUInt32BE(512, 4); // minor version
   ftypBody.write("isom", 8, "ascii");
   ftypBody.write("mp42", 12, "ascii");
-  const ftyp = Buffer.concat([Buffer.from([0, 0, 0, 0]), Buffer.from("ftyp", "ascii"), ftypBody]);
-  ftyp.writeUInt32BE(ftyp.length, 0);
+  const ftyp = box("ftyp", ftypBody);
 
   const version = options.version ?? 0;
   const timescale = options.timescale ?? 1000;
@@ -27,12 +41,17 @@ function makeMp4(seconds: number, options: { brand?: string; version?: 0 | 1; ti
     mvhdBody.writeUInt32BE(timescale, 12);
     mvhdBody.writeUInt32BE(Math.round(seconds * timescale), 16);
   }
-  const mvhd = Buffer.concat([Buffer.from([0, 0, 0, 0]), Buffer.from("mvhd", "ascii"), mvhdBody]);
-  mvhd.writeUInt32BE(mvhd.length, 0);
-  const moov = Buffer.concat([Buffer.from([0, 0, 0, 0]), Buffer.from("moov", "ascii"), mvhd]);
-  moov.writeUInt32BE(moov.length, 0);
+  const mvhd = box("mvhd", mvhdBody);
 
-  const mdat = Buffer.concat([Buffer.from([0, 0, 0, 8]), Buffer.from("mdat", "ascii")]);
+  const handler = options.handler === undefined ? "vide" : options.handler;
+  const children = [mvhd];
+  if (handler !== null) {
+    const hdlrBody = Buffer.alloc(24);
+    hdlrBody.write(handler, 8, "ascii");
+    children.push(box("trak", box("mdia", box("hdlr", hdlrBody))));
+  }
+  const moov = box("moov", Buffer.concat(children));
+  const mdat = box("mdat", Buffer.alloc(0));
   return Buffer.concat([ftyp, moov, mdat]);
 }
 
@@ -63,6 +82,23 @@ describe("product video upload validation", () => {
     expect(video.filename).toMatch(/^my-product-clip-\d+-[a-z0-9]+\.mp4$/);
     expect(video.durationSeconds).toBeCloseTo(5, 3);
     expect(Buffer.from(video.content, "base64").subarray(4, 8).toString("ascii")).toBe("ftyp");
+  });
+
+  it("rejects MP4 files without a video track", () => {
+    const noTrack = makeMp4(3, { handler: null });
+    const audioOnly = makeMp4(3, { handler: "soun" });
+    expect(hasPlayableVideoTrack(noTrack)).toBe(false);
+    expect(hasPlayableVideoTrack(audioOnly)).toBe(false);
+    expect(hasPlayableVideoTrack(makeMp4(3))).toBe(true);
+    for (const content of [noTrack, audioOnly]) {
+      expect(() =>
+        validateProductVideo({
+          name: "clip.mp4",
+          type: "video/mp4",
+          content: content.toString("base64"),
+        }),
+      ).toThrow(/does not contain a video track/);
+    }
   });
 
   it("rejects videos longer than 5.2 seconds", () => {

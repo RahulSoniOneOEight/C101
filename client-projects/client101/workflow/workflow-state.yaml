@@ -1200,3 +1200,31 @@ active_changes:
     services_restarted: medusa-api, medusa-worker, experience-api, event-workers, web, flutter, proxy
     checks: pin-guard-ok; compose-config-ok; nginx-syntax-ok; api-health-200; web-healthy; flutter-version-200; ops-root-302-access-gate; live-catalogue-variant-images-video-present; live-web-pdp-gallery-present; product-video-origin-route-401-auth-gate; restarts-0
     note: Includes CHG-113. Signed Android release not rebuilt (google-services.json absent locally); Flutter web artifact deployed.
+
+- change_id: CHG-115
+  status: implemented-local-qc-awaiting-release-approval
+  approval_required: true
+  implementation_authorized: true
+  production_release_authorized: false
+  scope: product-media-qc-remediation
+  related: [CHG-114, CHG-113]
+  lane: E
+  proposal: client-projects/client101/changes/CHG-115.yaml
+  evidence: client-projects/client101/evidence/CHG-115/qc-remediation.md
+  qc:
+    api_typecheck: pass
+    api_unit_tests: 74-pass-7-suites
+    admin_cleanup_tests: 8-pass
+    admin_build: pass
+    vendor_build: pass
+    web_typecheck: pass
+    json_ld_escape_check: pass
+    flutter_analyze: no-issues
+    flutter_tests: 331-pass
+    admin_harnesses: import-ui-8-of-8; import-upsert-6-of-6; media-update-4-of-4; studio-media-3-of-3
+    vendor_harness: 3-of-3
+  open_items:
+    - URL video inputs require a product decision on SSRF-safe remote probe vs trusted-host allowlist vs managed uploads.
+  production_release:
+    status: not-deployed
+    reason: Awaiting explicit deploy approval; bundles medusa (API + admin + vendor), web, and Flutter web rebuild.

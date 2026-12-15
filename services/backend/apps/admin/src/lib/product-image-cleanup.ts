@@ -9,6 +9,8 @@
 export interface RowImageResult {
   row: number;
   status: string;
+  /** True when the row failed after media may already have been written to the product. */
+  media_committed?: boolean;
 }
 
 /**
@@ -28,7 +30,7 @@ export function uploadsToDiscard(input: {
   const success = new Set(input.successStatuses);
   const usedKeys = new Set<string>();
   for (const row of input.results) {
-    if (!success.has(row.status)) continue;
+    if (!success.has(row.status) && row.media_committed !== true) continue;
     for (const key of input.keysByRow.get(row.row) ?? []) usedKeys.add(key);
   }
   const ids: string[] = [];

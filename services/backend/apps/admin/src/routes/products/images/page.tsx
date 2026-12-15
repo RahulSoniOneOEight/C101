@@ -30,11 +30,13 @@ type UpdateResult = {
   status: "updated" | "failed";
   product_id?: string;
   errors: string[];
+  media_committed?: boolean;
 };
 
 type UpdateResponse = {
   totals: { rows: number; updated: number; failed: number };
   results: UpdateResult[];
+  warning?: string;
 };
 
 /** Minimal RFC4180-ish CSV parser: quotes, escaped quotes, embedded commas. */
@@ -98,6 +100,12 @@ const imageCellPair = (row: CsvRow, slot: 1 | 2 | 3): { url: string; file: strin
     };
   }
   if (slot === 1) return { url: clean(row.image_url), file: clean(row.image_file) };
+  if (slot === 2) {
+    return {
+      url: clean(row.variant_image_url),
+      file: clean(row.variant_image_file),
+    };
+  }
   return { url: "", file: "" };
 };
 const rowHasMedia = (row: CsvRow) => {
@@ -192,6 +200,7 @@ export default function ProductImageUpdatePage() {
       keysByRow.set(rowNumber, keys);
     };
 
+    let requestStarted = false;
     try {
       const payload: Array<Record<string, unknown>> = [];
       for (const [index, row] of usable.entries()) {
@@ -279,6 +288,7 @@ export default function ProductImageUpdatePage() {
         });
       }
 
+      requestStarted = true;
       const response = await fetch(`${backend}/admin/buildkart/product-image-update`, {
         method: "POST",
         credentials: "include",
@@ -306,8 +316,13 @@ export default function ProductImageUpdatePage() {
         await discardUploadedProductImage(id);
       }
     } catch (caught) {
-      for (const uploaded of uploadedByKey.values()) {
-        await discardUploadedProductImage(uploaded.id);
+      // Only discard uploads when we failed before the API request was sent. Once the request
+      // started, the server may have committed some rows before a network/HTTP error, so deleting
+      // uploads here could break media that is already referenced.
+      if (!requestStarted) {
+        for (const uploaded of uploadedByKey.values()) {
+          await discardUploadedProductImage(uploaded.id);
+        }
       }
       setError((caught as Error).message);
     } finally {
@@ -420,6 +435,9 @@ export default function ProductImageUpdatePage() {
                   {result.totals.updated} updated · {result.totals.failed} failed
                 </StatusBadge>
               </div>
+              {result.warning ? (
+                <p className="mt-2 text-sm text-ui-fg-error">{result.warning}</p>
+              ) : null}
               <div className="mt-3 overflow-x-auto rounded-lg border border-ui-border-base">
                 <Table>
                   <Table.Header>

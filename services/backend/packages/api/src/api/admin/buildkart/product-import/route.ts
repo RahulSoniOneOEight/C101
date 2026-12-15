@@ -92,6 +92,8 @@ type RowResult = {
   action?: "create" | "update";
   product_id?: string;
   errors: string[];
+  /** True when an apply failure happened after media could already have been saved. */
+  media_committed?: boolean;
 };
 
 const clean = (value: unknown) => String(value ?? "").trim();
@@ -331,6 +333,7 @@ export async function POST(
           status: "failed",
           action: "update",
           errors: [failure.message],
+          media_committed: true,
         });
       }
       continue;
@@ -715,6 +718,7 @@ export async function POST(
         action: "create",
         ...(createdProductId ? { product_id: createdProductId } : {}),
         errors: [`${failure.message}${rollbackNote}`],
+        media_committed: true,
       });
     }
   }

@@ -1,7 +1,7 @@
 "use client";
 
 import Image from "next/image";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 /**
  * Remote catalogue images come from the R2 media host. A missing or blocked image falls back
@@ -26,6 +26,9 @@ export function ProductImage({
   sizes?: string;
 }) {
   const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    setFailed(false);
+  }, [src]);
   if (!src || failed) {
     return (
       <span className={className ? `${className} product-image-fallback` : "product-image-fallback"}>

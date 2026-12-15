@@ -1084,6 +1084,7 @@ class _SkuVideoPlayerState extends State<_SkuVideoPlayer> {
     }
     final controller = VideoPlayerController.networkUrl(uri);
     _controller = controller;
+    controller.addListener(_onControllerUpdate);
     try {
       await controller.initialize();
       if (!mounted) {
@@ -1097,6 +1098,29 @@ class _SkuVideoPlayerState extends State<_SkuVideoPlayer> {
         _initializing = false;
         _error = 'Video unavailable';
       });
+    }
+  }
+
+  /// Restores the play overlay when a clip reaches its natural end or errors.
+  void _onControllerUpdate() {
+    if (!mounted) return;
+    final controller = _controller;
+    if (controller == null) return;
+    final value = controller.value;
+    if (value.hasError) {
+      if (_error == null) {
+        setState(() {
+          _initializing = false;
+          _error = 'Video unavailable';
+        });
+      }
+      return;
+    }
+    if (!value.isInitialized || _showPlay) return;
+    final finished = value.duration > Duration.zero &&
+        value.position >= value.duration;
+    if (finished && !value.isPlaying) {
+      setState(() => _showPlay = true);
     }
   }
 
@@ -1117,6 +1141,7 @@ class _SkuVideoPlayerState extends State<_SkuVideoPlayer> {
 
   @override
   void dispose() {
+    _controller?.removeListener(_onControllerUpdate);
     _controller?.dispose();
     super.dispose();
   }

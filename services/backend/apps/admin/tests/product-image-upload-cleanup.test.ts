@@ -152,6 +152,26 @@ describe("uploadsToDiscard — product import (created / ready / failed)", () =>
     ).toEqual([]);
   });
 
+  test("keeps uploads for a failed apply row whose media may already be committed", () => {
+    expect(
+      uploadsToDiscard({
+        uploadsByKey: uploads([
+          ["saved.png", "up_1"],
+          ["clean-fail.png", "up_2"],
+        ]),
+        keysByRow: keysByRow([
+          [2, ["saved.png"]],
+          [3, ["clean-fail.png"]],
+        ]),
+        results: [
+          { row: 2, status: "failed", media_committed: true },
+          { row: 3, status: "failed" },
+        ],
+        ...IMPORT,
+      }),
+    ).toEqual(["up_2"]);
+  });
+
   test("a row that did not create anything (ready) does not keep its upload", () => {
     expect(
       uploadsToDiscard({

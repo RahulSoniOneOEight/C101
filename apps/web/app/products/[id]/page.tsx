@@ -9,6 +9,7 @@ import {
   type ProductDetail,
 } from "@/lib/experience-api";
 import { deliveryPromise } from "@/lib/delivery-promise";
+import { serializeJsonLd } from "@/lib/json-ld";
 import { productDeliveryNote } from "@/lib/storefront";
 import { ProductImage } from "../../components/product-image";
 import { ProductMediaGallery } from "../../components/product-media-gallery";
@@ -186,7 +187,7 @@ function ProductView({
       <script
         type="application/ld+json"
         dangerouslySetInnerHTML={{
-          __html: JSON.stringify([productJsonLd, breadcrumbJsonLd]),
+          __html: serializeJsonLd([productJsonLd, breadcrumbJsonLd]),
         }}
       />
       <nav className="breadcrumb" aria-label="Breadcrumb">

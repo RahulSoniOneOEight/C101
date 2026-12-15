@@ -16,6 +16,7 @@ import {
   uniqueMediaUrls,
   withVariantMediaMetadata,
 } from "../../../../lib/product-media";
+import { sortStudioVariants } from "../../../../lib/product-studio";
 
 type ImageRow = {
   sku?: string;
@@ -38,11 +39,90 @@ type ImageUpdateResult = {
   status: "updated" | "failed";
   product_id?: string;
   errors: string[];
+  /** True when a failure happened after media may already have been written. */
+  media_committed?: boolean;
 };
 
 const MAX_ROWS = 500;
 
 const clean = (value: unknown) => String(value ?? "").trim();
+
+async function resolveProductCover(
+  query: { graph: (input: any) => Promise<any> },
+  productId: string,
+  variantUpdates: Map<
+    string,
+    { variantId: string; productId: string; metadata: Record<string, unknown> }
+  >,
+): Promise<string | null> {
+  const { data: products } = await query.graph({
+    entity: "product",
+    fields: [
+      "id",
+      "thumbnail",
+      "options.title",
+      "options.metadata",
+      "options.values.value",
+    ],
+    filters: { id: productId },
+    pagination: { take: 1, skip: 0 },
+  });
+  const product = (products ?? [])[0] as
+    | {
+        id: string;
+        thumbnail?: string | null;
+        options?: Array<{
+          title?: string;
+          metadata?: Record<string, unknown> | null;
+          values?: Array<{ value?: string | null }>;
+        }>;
+      }
+    | undefined;
+  const { data: variantRows } = await query.graph({
+    entity: "variant",
+    fields: ["id", "title", "options.value", "options.option.title", "metadata"],
+    filters: { product_id: productId },
+    pagination: { take: 500, skip: 0 },
+  });
+  const optionRows = (product?.options ?? [])
+    .map((option) => ({
+      name: String(option.title ?? ""),
+      studio_order: Number(option.metadata?.studio_order ?? 0),
+      values: (option.values ?? [])
+        .map((value) => value?.value)
+        .filter((value): value is string => Boolean(value)),
+    }))
+    .filter((option) => option.name !== "__default__");
+  const variants = ((variantRows ?? []) as Array<{
+    id: string;
+    title?: string;
+    metadata?: Record<string, unknown> | null;
+    options?: Array<{ value?: string | null; option?: { title?: string | null } }>;
+  }>).map((variant) => {
+    const options: Record<string, string> = {};
+    for (const entry of variant.options ?? []) {
+      const name = entry?.option?.title;
+      const value = entry?.value;
+      if (!name || !value || name === "__default__" || value === "__default__") continue;
+      options[name] = value;
+    }
+    return {
+      id: variant.id,
+      title: variant.title ?? "",
+      options,
+      metadata:
+        variantUpdates.get(variant.id)?.metadata ??
+        ((variant.metadata ?? {}) as Record<string, unknown>),
+    };
+  });
+  const ordered = sortStudioVariants(variants, optionRows);
+  const thumbnail = product?.thumbnail ?? null;
+  for (const variant of ordered) {
+    const first = effectiveVariantImages(variant.metadata, { thumbnail })[0];
+    if (first) return first;
+  }
+  return null;
+}
 
 /**
  * Bulk media update for existing SKUs (up to 3 images + 1 video).
@@ -78,12 +158,35 @@ export async function POST(
     string,
     { variantId: string; productId: string; metadata: Record<string, unknown> }
   >();
+  const resultByVariantId = new Map<string, ImageUpdateResult>();
   const imageChangedProducts = new Set<string>();
+
+  // Duplicate SKU rows cannot be merged safely (one may be images, another video); reject
+  // every duplicate before any write instead of letting the last row overwrite the first.
+  const skuCounts = new Map<string, number>();
+  for (const row of rows) {
+    const sku = clean(row.sku);
+    if (!sku) continue;
+    skuCounts.set(sku, (skuCounts.get(sku) ?? 0) + 1);
+  }
+  const duplicateSkus = new Set(
+    [...skuCounts.entries()].filter(([, count]) => count > 1).map(([sku]) => sku),
+  );
 
   for (const [index, row] of rows.entries()) {
     const rowNumber = index + 2;
     const sku = clean(row.sku);
     const errors: string[] = [];
+
+    if (sku && duplicateSkus.has(sku)) {
+      results.push({
+        row: rowNumber,
+        sku,
+        status: "failed",
+        errors: [`SKU "${sku}" appears more than once in this file - keep one row per SKU`],
+      });
+      continue;
+    }
 
     const legacyImage = clean(row.image_url);
     const hasImagesInput = Array.isArray(row.images) || Boolean(legacyImage);
@@ -193,15 +296,20 @@ export async function POST(
       imageChangedProducts.add(variant.product_id);
     }
 
-    results.push({
+    const result: ImageUpdateResult = {
       row: rowNumber,
       sku,
       status: "updated",
       product_id: variant.product_id,
       errors: [],
-    });
+    };
+    resultByVariantId.set(variant.id, result);
+    results.push(result);
   }
 
+  const warnings: string[] = [];
+  const committedVariantIds = new Set<string>();
+  let writeError: string | null = null;
   if (variantUpdates.size > 0) {
     try {
       for (const update of variantUpdates.values()) {
@@ -211,51 +319,41 @@ export async function POST(
             update: { metadata: update.metadata },
           } as never,
         });
-      }
-      // Cover = image 1 of the first SKU (in creation order) that still has stored media.
-      const coverUpdates: Array<{ id: string; thumbnail: string | null }> = [];
-      for (const productId of imageChangedProducts) {
-        const { data: productVariants } = await query.graph({
-          entity: "variant",
-          fields: ["id", "product_id", "metadata", "created_at"],
-          filters: { product_id: productId },
-          pagination: { take: 500, skip: 0 },
-        });
-        const ordered = [...((productVariants ?? []) as Array<{
-          id: string;
-          metadata?: Record<string, unknown> | null;
-          created_at?: string | null;
-        }>)].sort((left, right) =>
-          String(left.created_at ?? "").localeCompare(String(right.created_at ?? "")),
-        );
-        let cover: string | null = null;
-        for (const productVariant of ordered) {
-          const meta =
-            variantUpdates.get(productVariant.id)?.metadata ??
-            ((productVariant.metadata ?? {}) as Record<string, unknown>);
-          const first = effectiveVariantImages(meta)[0];
-          if (first) {
-            cover = first;
-            break;
-          }
-        }
-        coverUpdates.push({ id: productId, thumbnail: cover });
-      }
-      if (coverUpdates.length > 0) {
-        await updateProductsWorkflow(req.scope).run({
-          input: { products: coverUpdates },
-        });
+        committedVariantIds.add(update.variantId);
       }
     } catch (error) {
-      res.status(500).json({
-        message: `Media update failed: ${(error as Error).message}`,
-        results: results.map((row) =>
-          row.status === "updated"
-            ? { ...row, status: "failed", errors: ["Update did not commit"] }
-            : row,
-        ),
-      } as never);
-      return;
+      writeError = (error as Error).message || String(error);
+    }
+
+    if (!writeError && imageChangedProducts.size > 0) {
+      try {
+        const coverUpdates: Array<{ id: string; thumbnail: string | null }> = [];
+        for (const productId of imageChangedProducts) {
+          coverUpdates.push({
+            id: productId,
+            thumbnail: await resolveProductCover(query, productId, variantUpdates),
+          });
+        }
+        if (coverUpdates.length > 0) {
+          await updateProductsWorkflow(req.scope).run({
+            input: { products: coverUpdates },
+          });
+        }
+      } catch (error) {
+        writeError = `Media saved, but the product cover could not be synced: ${(error as Error).message}`;
+      }
+    }
+  }
+
+  if (writeError) {
+    const message = writeError;
+    warnings.push(message);
+    for (const [variantId, result] of resultByVariantId) {
+      if (result.status === "updated" && !committedVariantIds.has(variantId)) {
+        result.status = "failed";
+        result.errors = [`Update did not commit cleanly: ${message}`];
+        result.media_committed = true;
+      }
     }
   }
 
@@ -263,5 +361,6 @@ export async function POST(
   res.json({
     totals: { rows: results.length, updated, failed: results.length - updated },
     results,
+    ...(warnings.length > 0 ? { warning: warnings.join(" ") } : {}),
   } as never);
 }

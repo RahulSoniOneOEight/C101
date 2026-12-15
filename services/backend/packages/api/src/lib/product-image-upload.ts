@@ -268,6 +268,32 @@ export function parseMp4DurationSeconds(buffer: Buffer): number | null {
   return null;
 }
 
+/** True when the MP4 moov box contains a track whose media handler is a video track. */
+export function hasPlayableVideoTrack(buffer: Buffer): boolean {
+  const moov = findBox(buffer, 0, buffer.length, "moov");
+  if (!moov) return false;
+  let offset = moov.start;
+  while (offset + 8 <= moov.end) {
+    const box = readBox(buffer, offset, moov.end);
+    if (!box) return false;
+    if (box.type === "trak") {
+      const mdia = findBox(buffer, box.start, box.end, "mdia");
+      if (mdia) {
+        const hdlr = findBox(buffer, mdia.start, mdia.end, "hdlr");
+        if (
+          hdlr &&
+          hdlr.end - hdlr.start >= 12 &&
+          buffer.subarray(hdlr.start + 8, hdlr.start + 12).toString("ascii") === "vide"
+        ) {
+          return true;
+        }
+      }
+    }
+    offset = box.end;
+  }
+  return false;
+}
+
 /** Validate one uploaded product video and return the exact payload to store. */
 export function validateProductVideo(
   input: IncomingProductImage,
@@ -279,6 +305,9 @@ export function validateProductVideo(
   const detected = detectVideoMime(buffer);
   if (!detected) {
     throw invalid("Only MP4 videos are accepted.");
+  }
+  if (!hasPlayableVideoTrack(buffer)) {
+    throw invalid("The MP4 does not contain a video track.");
   }
   const declared = clean(input.type).toLowerCase();
   if (declared && declared !== "application/octet-stream" && declared !== detected) {

@@ -92,25 +92,32 @@ export function withVariantMediaMetadata(
     videoDurationSeconds?: number | null;
   },
 ): Record<string, unknown> {
-  const next: Record<string, unknown> = { ...(previous ?? {}) };
-  delete next[VARIANT_IMAGE_KEY];
-  delete next[VARIANT_IMAGES_KEY];
-  delete next[VARIANT_VIDEO_KEY];
-  delete next[VARIANT_VIDEO_DURATION_KEY];
-  if (input.details) next[VARIANT_DETAILS_KEY] = input.details;
-  else delete next[VARIANT_DETAILS_KEY];
+  const base = previous ?? {};
+  const next: Record<string, unknown> = { ...base };
+  // Medusa's variant metadata update merges with the stored object and only deletes a key
+  // when the incoming value is the empty string. Send that deletion marker whenever a key
+  // existed before so REMOVE/clearing actually persists; omit absent keys on create.
+  const setOrClear = (key: string, value: unknown) => {
+    if (value !== null && value !== undefined && value !== "") {
+      next[key] = value;
+      return;
+    }
+    if (Object.prototype.hasOwnProperty.call(base, key)) next[key] = "";
+    else delete next[key];
+  };
+
+  setOrClear(VARIANT_DETAILS_KEY, input.details);
 
   const images = uniqueMediaUrls(input.images);
   next[VARIANT_IMAGES_KEY] = images;
-  if (images[0]) next[VARIANT_IMAGE_KEY] = images[0];
+  setOrClear(VARIANT_IMAGE_KEY, images[0] ?? null);
 
-  if (input.videoUrl) {
-    next[VARIANT_VIDEO_KEY] = input.videoUrl;
-    const duration = Number(input.videoDurationSeconds);
-    if (Number.isFinite(duration) && duration > 0) {
-      next[VARIANT_VIDEO_DURATION_KEY] = duration;
-    }
-  }
+  setOrClear(VARIANT_VIDEO_KEY, input.videoUrl);
+  const duration = Number(input.videoDurationSeconds);
+  setOrClear(
+    VARIANT_VIDEO_DURATION_KEY,
+    input.videoUrl && Number.isFinite(duration) && duration > 0 ? duration : null,
+  );
   return next;
 }
 

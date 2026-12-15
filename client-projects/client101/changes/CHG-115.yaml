@@ -1,0 +1,106 @@
+change_id: CHG-115
+revision: 1
+status: implemented-local-qc-awaiting-release-approval
+request: >-
+  Remediate findings from the independent OpenAI GPT QC audit of CHG-114/CHG-113:
+  JSON-LD script injection, Medusa metadata deletion semantics, video track validation,
+  duplicate SKU overwrite, unsafe bulk upload cleanup, cover ordering/fallback, export
+  completeness/readiness failure handling, gallery image recovery, legacy variant columns,
+  upload race guard and Flutter replay state.
+type: product-media-qc-remediation
+related:
+- CHG-114
+- CHG-113
+requested_by: human-requester
+requested_at_utc: '2026-12-15'
+approval_required: true
+implementation_authorized: true
+production_release_authorized: false
+
+lane: E
+environment: local-preview
+scope_lock:
+  allowed_paths:
+  - apps/web/lib/json-ld.ts
+  - apps/web/app/products/[id]/page.tsx
+  - apps/web/app/layout.tsx
+  - apps/web/app/components/product-image.tsx
+  - services/backend/packages/api/src/lib/product-media.ts
+  - services/backend/packages/api/src/lib/product-studio.ts
+  - services/backend/packages/api/src/lib/product-image-upload.ts
+  - services/backend/packages/api/src/lib/product-master-export.ts
+  - services/backend/packages/api/src/api/admin/buildkart/product-image-update/route.ts
+  - services/backend/packages/api/src/api/admin/buildkart/product-import/route.ts
+  - services/backend/packages/api/src/lib/__tests__/product-media.unit.spec.ts
+  - services/backend/packages/api/src/lib/__tests__/product-video-upload.unit.spec.ts
+  - services/backend/apps/admin/src/lib/product-image-cleanup.ts
+  - services/backend/apps/admin/src/routes/products/images/page.tsx
+  - services/backend/apps/admin/src/routes/products/import/page.tsx
+  - services/backend/apps/admin/src/routes/product-studio/studio-form.tsx
+  - services/backend/apps/admin/tests/product-image-upload-cleanup.test.ts
+  - apps/prototype_app/lib/screens/product_detail_screen.dart
+  - client-projects/client101/changes/CHG-115.yaml
+  - client-projects/client101/evidence/CHG-115/qc-remediation.md
+  - client-projects/client101/workflow/workflow-state.yaml
+
+outcome:
+  - JSON-LD serializer escapes <, >, &, U+2028 and U+2029 before inline script insertion (product PDP and layout), preventing script breakout via media URLs.
+  - ProductImage resets its failed flag when src changes so one broken gallery image cannot mask subsequent valid images.
+  - withVariantMediaMetadata emits Medusa's empty-string deletion markers for cleared details/legacy image/video/duration keys when previous metadata had them, and keeps create metadata clean.
+  - MP4 validation now requires a moov/trak/mdia/hdlr 'vide' track in addition to ftyp sniffing and mvhd duration <= 5.2s.
+  - Bulk media update rejects all duplicate SKU rows before writes; committed-row tracking returns accurate statuses with a top-level warning on partial failures; cover is recomputed using the shared Studio variant ordering and legacy thumbnail fallback.
+  - Admin images/import pages no longer discard uploads after the API request has started; uploads for failed apply rows with media_committed stay on disk.
+  - CHG-113 export paginates to exhaustion with an explicit error instead of silent truncation, and readiness batch failures are retried once then fail the export instead of writing false not-live statuses.
+  - Admin Studio disables variant add/duplicate/remove while an image/video upload is in flight (prevents index-based misattachment).
+  - Bulk Update product media page accepts legacy variant_image_url/variant_image_file as slot 2.
+  - Flutter video player restores the play overlay when playback completes or errors.
+
+requirements:
+- id: R1
+  name: Security hotfix
+  outcome: Stored XSS through JSON-LD is closed; inline JSON-LD escapes HTML-significant characters.
+  status: implemented-local-qc
+- id: R2
+  name: Media persistence
+  outcome: REMOVE/clearing of video, duration, details and legacy image keys persists through Medusa metadata merge.
+  status: implemented-local-qc
+- id: R3
+  name: Bulk safety
+  outcome: Duplicate SKU rows rejected; partial failures preserve committed media uploads and report accurate statuses; cover ordering consistent.
+  status: implemented-local-qc
+- id: R4
+  name: Validation and export
+  outcome: Uploaded MP4 requires video track; master export paginates to exhaustion and fails loudly on readiness lookup failure.
+  status: implemented-local-qc
+- id: R5
+  name: Storefront and app polish
+  outcome: Broken gallery image recovery, legacy variant columns on media update, upload race guard, Flutter replay overlay reset.
+  status: implemented-local-qc
+
+verification_plan:
+  - API TypeScript check and product media/export/import Jest suites.
+  - Admin cleanup bun test and admin/vendor production builds.
+  - Web TypeScript check and JSON-LD serializer malicious-input check.
+  - Flutter analyze and full Flutter test suite.
+  - Playwright harnesses on rebuilt admin/vendor bundles.
+  - Deploy requires explicit approval; production remains on release 1f360a77-media until approved.
+
+preview_result:
+  api_typecheck: pass
+  api_unit_tests: 74-pass-7-suites
+  admin_cleanup_tests: 8-pass
+  admin_build: pass
+  vendor_build: pass
+  web_typecheck: pass
+  json_ld_escape_check: pass
+  flutter_analyze: no-issues
+  flutter_tests: 331-pass
+  admin_harnesses: import-ui-8-of-8; import-upsert-6-of-6; media-update-4-of-4; studio-media-3-of-3
+  vendor_harness: 3-of-3
+residual_limitations:
+  - URL video inputs (seller URL-only / admin URL field) still are not fetched and probed server-side; closing that finding requires a product decision between SSRF-safe remote fetch validation, a trusted-host allowlist, or requiring managed uploads.
+  - Signed Android/iOS Flutter release remains a separate protected release step; Flutter web must be rebuilt with this hotfix when deployed.
+production_release:
+  status: not-deployed
+  reason: Awaiting explicit deploy approval; bundles medusa (API + admin + vendor dashboards), web, and Flutter web rebuild.
+evidence: client-projects/client101/evidence/CHG-115/qc-remediation.md
