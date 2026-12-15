@@ -1073,10 +1073,13 @@ active_changes:
     note: safe state restored; soft-deleted inventory levels and audit rows remain as history
 
 - change_id: CHG-113
-  status: implemented-local-qc-awaiting-release-approval
+  status: production-deployed-verified
   approval_required: true
   implementation_authorized: true
-  production_release_authorized: false
+  production_release_authorized: true
+  approved_by: human-requester
+  approved_at_utc: '2026-12-15'
+  approval_source: chat-approved-release
   scope: product-master-export-performance
   related: CHG-112
   lane: B
@@ -1091,13 +1094,25 @@ active_changes:
   files_changed:
     - services/backend/packages/api/src/lib/product-master-export.ts
     - services/backend/packages/api/src/lib/__tests__/product-master-export.unit.spec.ts
-  production_release: not-deployed
+  production_release:
+    status: deployed-verified
+    deployed_at_utc: '2026-12-15T08:39:00Z'
+    release_commit: 1f360a77
+    bundled_with: CHG-114
+    medusa_image: bazarbee-prod-medusa:1f360a77-media
+    medusa_image_id: sha256:2cf587d059c8c689370d3cb9d4d2dd2caa3eccd10983d90af3ee5338e3cb4380
+    env_backup: .env.bak-chg113-114-20261215T083636Z
+    checks: source-in-container-contains-buildMasterRows-and-READINESS_BATCH_SIZE; medusa-api-healthy; restarts-0
+    note: Live authenticated export timing not measured because operator session is gated.
 
 - change_id: CHG-114
-  status: implemented-local-qc-awaiting-release-approval
+  status: production-deployed-verified
   approval_required: true
   implementation_authorized: true
-  production_release_authorized: false
+  production_release_authorized: true
+  approved_by: human-requester
+  approved_at_utc: '2026-12-15'
+  approval_source: chat-approved-release
   scope: per-sku-product-media
   related: [CHG-112, CHG-113]
   lane: B
@@ -1167,5 +1182,21 @@ active_changes:
     - apps/prototype_app/lib/screens/product_detail_screen.dart
     - services/hosted/nginx.conf.template
   production_release:
-    status: not-deployed
-    reason: Awaiting explicit release approval; requires medusa/experience/web rebuilds, proxy restart and a new signed Flutter release.
+    status: deployed-verified
+    deployed_at_utc: '2026-12-15T08:39:00Z'
+    release_commit: 1f360a77
+    release_worktree: /opt/bazarbee-production/release-1f360a77
+    medusa_image: bazarbee-prod-medusa:1f360a77-media
+    medusa_image_id: sha256:2cf587d059c8c689370d3cb9d4d2dd2caa3eccd10983d90af3ee5338e3cb4380
+    experience_image: bazarbee-prod-experience-api:1f360a77-media
+    experience_image_id: sha256:891f43f4ac75d31e3015567d214499345ce68dc52544da3127a73d31f4eeae21
+    web_image: bazarbee-prod-web:1f360a77-media
+    web_image_id: sha256:2c65153f883ef2a3db66e5b32bcaa51f54d046a8c089faa039f11026f2182bc1
+    flutter_web_artifact: /opt/bazarbee-production/artifacts/flutter-1f360a77-20261215T083616Z
+    flutter_web_build_id: 1f360a77-media
+    flutter_main_js_sha256: 145c062d0b33b67c9488785d04b82c19465162df494aa07aeb39151690c73392
+    env_backup: .env.bak-chg113-114-20261215T083636Z
+    nginx_backup: nginx.conf.template.bak-chg114-20261215T083636Z
+    services_restarted: medusa-api, medusa-worker, experience-api, event-workers, web, flutter, proxy
+    checks: pin-guard-ok; compose-config-ok; nginx-syntax-ok; api-health-200; web-healthy; flutter-version-200; ops-root-302-access-gate; live-catalogue-variant-images-video-present; live-web-pdp-gallery-present; product-video-origin-route-401-auth-gate; restarts-0
+    note: Includes CHG-113. Signed Android release not rebuilt (google-services.json absent locally); Flutter web artifact deployed.

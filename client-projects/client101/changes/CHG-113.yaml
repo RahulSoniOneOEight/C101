@@ -1,6 +1,6 @@
 change_id: CHG-113
 revision: 1
-status: implemented-local-qc-awaiting-release-approval
+status: production-deployed-verified
 request: >-
   Make the "Download master" export faster; it took ~9.3 seconds for 102 SKUs.
 type: product-master-export-performance
@@ -10,7 +10,10 @@ requested_by: human-requester
 requested_at_utc: '2026-12-15'
 approval_required: true
 implementation_authorized: true
-production_release_authorized: false
+production_release_authorized: true
+approved_by: human-requester
+approved_at_utc: '2026-12-15'
+approval_source: chat-approved-release
 
 lane: B
 environment: local-preview
@@ -45,10 +48,17 @@ preview_result:
   prod_readonly_run_warm_ms: 1706
   csv_comparison: 102 rows x 35 columns; 34 columns identical; tags column same set with order-only difference in 62 rows
 production_release:
-  status: not-deployed
-  reason: Awaiting release approval; production still serves the per-product loader export (~9.3 s).
+  status: deployed-verified
+  deployed_at_utc: '2026-12-15T08:39:00Z'
+  release_commit: 1f360a77
+  bundled_with: CHG-114
+  medusa_image: bazarbee-prod-medusa:1f360a77-media
+  medusa_image_id: sha256:2cf587d059c8c689370d3cb9d4d2dd2caa3eccd10983d90af3ee5338e3cb4380
+  env_backup: .env.bak-chg113-114-20261215T083636Z
+  checks: source-in-container-contains-buildMasterRows-and-READINESS_BATCH_SIZE; medusa-api-healthy; restarts-0
+  note: Deployed in the same medusa image as CHG-114; live authenticated export timing not measured because operator session is gated.
 residual_limitations:
   - Tag order in the exported tags cell may differ from the previous build (set content identical; import treats tags as a set).
   - Readiness batching still requires one HTTP call per 50 products; ~1.7 s for 102 SKUs.
-  - No deploy yet.
+  - Live authenticated export timing after deploy was not measured (operator session is Cloudflare Access/TOTP gated).
 evidence: client-projects/client101/evidence/CHG-113/master-export-bulk-perf-qc.md

@@ -49,9 +49,18 @@ Measured live endpoint time before: **9,251 ms** for 102 rows / 35 columns.
 | DB queries | ~1,000+ | ~8 bulk queries |
 | Readiness HTTP calls | 102 | 3 (batched 50) |
 
+## Production deployment (2026-12-15)
+
+Approved via chat and deployed together with CHG-114 in
+`bazarbee-prod-medusa:1f360a77-media` (release commit `1f360a77`, image id
+`sha256:2cf587d059c8c689370d3cb9d4d2dd2caa3eccd10983d90af3ee5338e3cb4380`). Env backup:
+`.env.bak-chg113-114-20261215T083636Z`. Container source includes `buildMasterRows` and
+`READINESS_BATCH_SIZE`; medusa-api is healthy with 0 restarts. Live authenticated export timing
+was not measured because the operator session is Cloudflare Access/TOTP gated.
+
 ## Residual
 
-- Not deployed; production still runs the per-product loader (9.25 s) until release.
+- Deployed; live authenticated export timing not measured (operator session gated).
 - Tag order in the tags cell is query-order dependent; tag set content is identical.
 - Readiness batch API remains the largest remaining cost (~1.7 s); further gains would need a
   bulk readiness path server-side.

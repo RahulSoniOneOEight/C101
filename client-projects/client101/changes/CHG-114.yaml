@@ -1,6 +1,6 @@
 change_id: CHG-114
 revision: 1
-status: implemented-local-qc-awaiting-release-approval
+status: production-deployed-verified
 request: >-
   Add optional per-SKU media: up to 3 ordered images (image 1 is the cover/primary) and one
   short MP4 video of 5 seconds or shorter per SKU across Product Studio (admin), seller
@@ -14,7 +14,10 @@ requested_by: human-requester
 requested_at_utc: '2026-12-15'
 approval_required: true
 implementation_authorized: true
-production_release_authorized: false
+production_release_authorized: true
+approved_by: human-requester
+approved_at_utc: '2026-12-15'
+approval_source: chat-approved-release
 decisions:
   media_optional: true
   max_images_per_sku: 3
@@ -133,11 +136,27 @@ preview_result:
   admin_update_media_harness: 4-of-4-pass
   vendor_studio_harness: 3-of-3-pass
 production_release:
-  status: not-deployed
-  reason: Awaiting explicit release approval; requires medusa/experience/web/Flutter/nginx rebuild and signed Flutter release.
+  status: deployed-verified
+  deployed_at_utc: '2026-12-15T08:39:00Z'
+  release_commit: 1f360a77
+  release_worktree: /opt/bazarbee-production/release-1f360a77
+  medusa_image: bazarbee-prod-medusa:1f360a77-media
+  medusa_image_id: sha256:2cf587d059c8c689370d3cb9d4d2dd2caa3eccd10983d90af3ee5338e3cb4380
+  experience_image: bazarbee-prod-experience-api:1f360a77-media
+  experience_image_id: sha256:891f43f4ac75d31e3015567d214499345ce68dc52544da3127a73d31f4eeae21
+  web_image: bazarbee-prod-web:1f360a77-media
+  web_image_id: sha256:2c65153f883ef2a3db66e5b32bcaa51f54d046a8c089faa039f11026f2182bc1
+  flutter_web_artifact: /opt/bazarbee-production/artifacts/flutter-1f360a77-20261215T083616Z
+  flutter_web_build_id: 1f360a77-media
+  flutter_main_js_sha256: 145c062d0b33b67c9488785d04b82c19465162df494aa07aeb39151690c73392
+  env_backup: .env.bak-chg113-114-20261215T083636Z
+  nginx_backup: nginx.conf.template.bak-chg114-20261215T083636Z
+  services_restarted: medusa-api, medusa-worker, experience-api, event-workers, web, flutter, proxy
+  checks: pin-guard-ok; compose-config-ok; nginx-syntax-ok; api-health-200; web-healthy; flutter-version-200; ops-root-302-access-gate; live-catalogue-variant-images-video-present; live-web-pdp-gallery-present; product-video-origin-route-401-auth-gate; restarts-0
+  note: Includes CHG-113 export perf fix. Signed Android release not rebuilt (google-services.json not present locally); Flutter web artifact deployed.
 residual_limitations:
   - Video duration check is structural MP4 moov/mvhd parsing; malformed MP4s without mvhd are rejected with a clear error.
-  - Video upload requires a new signed Flutter/Android/iOS release for video_player plugin.
+  - Flutter web is deployed with video_player gallery support; a signed Android/iOS release still needs the protected signing/google-services upload step (google-services.json absent locally).
   - Live authenticated console UI click-through still gated by expired Cloudflare Access session; production-built bundles exercised via Playwright harnesses.
-  - Nginx template change requires proxy restart on deploy.
+  - Nginx template change was applied and proxy restarted during deploy.
 evidence: client-projects/client101/evidence/CHG-114/per-sku-media-qc.md

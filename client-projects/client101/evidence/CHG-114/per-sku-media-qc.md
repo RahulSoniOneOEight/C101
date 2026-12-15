@@ -1,6 +1,6 @@
 # CHG-114 - Per-SKU media (3 images + 1 short video) QC
 
-Date: 2026-12-15 - Lane B (UI + API, no schema migration) - Status: implemented locally, not deployed.
+Date: 2026-12-15 - Lane B (UI + API, no schema migration) - Status: production deployed and verified.
 
 ## Locked decisions
 
@@ -106,16 +106,59 @@ Date: 2026-12-15 - Lane B (UI + API, no schema migration) - Status: implemented 
   - `seller-product-studio-qc.mjs`: **3/3 pass** (create/edit + URL-only 2 image URLs + video
     URL saved, cover synced; zero page errors).
 
-## Residual / before release
+## Production deployment (2026-12-15)
 
-- No production deployment yet; needs explicit approval.
-- Deploy requires rebuilding medusa (admin+vendor dashboards bundled), experience-api, web, and
-  proxy restart for the nginx 25 MB video upload location; Flutter needs a new signed release
-  for the `video_player` plugin.
+Approved via chat. Release commit `1f360a77`; worktree
+`/opt/bazarbee-production/release-1f360a77`. Bundled CHG-113 (export perf) in the same medusa
+image.
+
+| Item | Value |
+|---|---|
+| Medusa image | `bazarbee-prod-medusa:1f360a77-media` (`sha256:2cf587d059c8c689370d3cb9d4d2dd2caa3eccd10983d90af3ee5338e3cb4380`) |
+| Experience API image | `bazarbee-prod-experience-api:1f360a77-media` (`sha256:891f43f4ac75d31e3015567d214499345ce68dc52544da3127a73d31f4eeae21`) |
+| Web image | `bazarbee-prod-web:1f360a77-media` (`sha256:2c65153f883ef2a3db66e5b32bcaa51f54d046a8c089faa039f11026f2182bc1`) |
+| Flutter web artifact | `/opt/bazarbee-production/artifacts/flutter-1f360a77-20261215T083616Z` (`build_id=1f360a77-media`, `main.dart.js` SHA-256 `145c062d0b33b67c9488785d04b82c19465162df494aa07aeb39151690c73392`, 4,042,717 bytes) |
+| Previous pins | medusa `9c9d2c55-bulk-upsert`, experience-api `cffbf866-invite`, web `1e95150b-pickup`, flutter `b3a5e0e4-pickup` |
+| Env backup | `.env.bak-chg113-114-20261215T083636Z` |
+| Nginx backup | `nginx.conf.template.bak-chg114-20261215T083636Z` |
+| Services restarted | medusa-api, medusa-worker, experience-api, event-workers, web, flutter, proxy |
+| Pin guard | OK for medusa/experience-api/web tags on `feat/product-media-upload (1f360a775)` |
+| Compose / nginx validation | `compose config --quiet` pass; `nginx -t` pass; `/admin/buildkart/product-video` present with `client_max_body_size 25m` |
+
+Live verification after rollout:
+
+- `https://api.gobazarbee.com/health` 200; `https://gobazarbee.com/` 200;
+  `https://app.gobazarbee.com/version.json` 200 (`build_id=1f360a77-media`);
+  `https://ops.gobazarbee.com/` 302 (Cloudflare Access gate intact).
+- Containers: medusa-api healthy, medusa-worker running, experience-api healthy,
+  event-workers running, web healthy, flutter healthy, proxy running; restart count 0.
+- Experience API live catalogue `/v1/products?channel=b2c` returns variants with `images: [...]`
+  and `video: null` (legacy product), no internal `metadata` key on variants; detail endpoint
+  returns the same projection.
+- Web PDP HTML contains `product-media-gallery` and `product-main-image`; single-image legacy
+  products correctly show no thumbnail strip.
+- Origin ops route `/admin/buildkart/product-video` with edge header returns 401 from the ops
+  auth gate (route exists, gate enforced).
+- Medusa container source includes `product-video/route.ts`, `uploadProductVideos`, and the
+  CHG-113 `buildMasterRows` / `READINESS_BATCH_SIZE` bulk export markers.
+- Flutter container serves `main.dart.js` SHA-256 matching the built artifact and
+  `version.json` build_id `1f360a77-media`.
+- No production data writes were performed.
+
+Rollback: restore `.env.bak-chg113-114-20261215T083636Z` and
+`nginx.conf.template.bak-chg114-20261215T083636Z`, then `docker compose -f
+docker-compose.production.yml --env-file .env up -d medusa-api medusa-worker experience-api
+event-workers web flutter` and `docker compose ... up -d --no-deps --force-recreate proxy`.
+
+## Residual
+
 - Video duration is read from MP4 `moov/mvhd` (no ffmpeg dependency); non-standard MP4s without
   mvhd are rejected. Browser `probeLocalVideoDuration` is best-effort UX only; server check is
   authoritative.
 - Live authenticated console click-through remains gated by expired Cloudflare Access session
   (no bypass); production-built bundle Playwright harnesses are the fallback.
-- CHG-113 export performance fix remains separately awaiting deploy approval; may ship in the
-  same release if approved.
+- Flutter web is deployed with the new gallery and video playback. A signed Android release was
+  not rebuilt locally because `google-services.json` is not present in this checkout; the
+  Flutter mobile release still needs the protected signing/upload step.
+- CHG-113 is deployed in the same medusa image; live authenticated export timing was not
+  measured because the operator session is gated.
