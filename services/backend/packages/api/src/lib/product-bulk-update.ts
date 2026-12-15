@@ -804,6 +804,61 @@ export async function setSellerStock(
 }
 
 /**
+ * Read-only preflight mirroring transferOfferToSeller's blocking conditions so Validate reports
+ * reserved stock / missing inventory item before Apply starts mutating anything.
+ */
+export async function preflightSellerTransfer(
+  scope: MedusaContainer,
+  input: { sku: string; fromSellerId: string; toSellerId: string },
+): Promise<string | null> {
+  const q = scope.resolve(ContainerRegistrationKeys.QUERY) as unknown as {
+    graph: (input: Record<string, unknown>) => Promise<{ data: any[] }>;
+  };
+  const { data: sellers } = await q.graph({
+    entity: "seller",
+    fields: ["id", "stock_locations.id"],
+    filters: { id: [input.fromSellerId, input.toSellerId] },
+    pagination: { take: 10, skip: 0 },
+  });
+  const locationOf = (sellerId: string) =>
+    ((sellers ?? []).find((seller: any) => seller.id === sellerId) as
+      | { stock_locations?: Array<{ id?: string }> }
+      | undefined)?.stock_locations?.[0]?.id ?? null;
+  const toLocationId = locationOf(input.toSellerId);
+  if (!toLocationId) {
+    return `The new seller has no stock location, so SKU "${input.sku}" cannot move to them.`;
+  }
+  const fromLocationId = locationOf(input.fromSellerId);
+  const { data: items } = await q.graph({
+    entity: "inventory_item",
+    fields: ["id"],
+    filters: { sku: input.sku },
+    pagination: { take: 1, skip: 0 },
+  });
+  const inventoryItemId = (items?.[0] as { id?: string } | undefined)?.id;
+  if (!inventoryItemId) {
+    return `No inventory item exists for SKU "${input.sku}".`;
+  }
+  const { data: levels } = await q.graph({
+    entity: "inventory_level",
+    fields: ["id", "location_id", "reserved_quantity"],
+    filters: { inventory_item_id: inventoryItemId },
+    pagination: { take: 10, skip: 0 },
+  });
+  const oldLevel = fromLocationId
+    ? (levels ?? []).find((level: any) => level.location_id === fromLocationId)
+    : undefined;
+  const newLevel = (levels ?? []).find((level: any) => level.location_id === toLocationId);
+  if (
+    Number(oldLevel?.reserved_quantity ?? 0) > 0 ||
+    Number(newLevel?.reserved_quantity ?? 0) > 0
+  ) {
+    return `SKU "${input.sku}" has reserved stock; it cannot change seller until reservations are cleared.`;
+  }
+  return null;
+}
+
+/**
  * Moves an existing offer (same offer id) to another seller:
  * offer seller, inventory-item seller link, stock level at the new seller's location and the
  * product's seller links. Reserved stock blocks the move instead of being silently dropped.

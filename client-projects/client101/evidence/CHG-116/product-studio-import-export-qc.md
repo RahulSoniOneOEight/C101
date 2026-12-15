@@ -96,6 +96,11 @@ Date: 2026-12-16 - Lane: E (production-bound) - Status: implemented locally, awa
       silently; seller ownership now trusts current `product_seller` links and only uses
       historical PRODUCT_ADD activity for unlinked legacy products.
 
+16. **Seller-move Validate preflight (Medium)**
+    - `preflightSellerTransfer` checks target stock location, inventory item and reserved stock
+      (old/new location) during Validate (and again before Apply mutation), mirroring
+      `transferOfferToSeller` so blocked moves fail before any write.
+
 ## Verification
 
 - API TypeScript check: exit 0.
@@ -118,7 +123,6 @@ Date: 2026-12-16 - Lane: E (production-bound) - Status: implemented locally, awa
 - Existing-SKU update is still a sequence of Medusa workflows (seller transfer, product save,
   pricing, stock) without a durable compensating transaction; a failure after transfer can leave
   partial ownership changes reported as failed.
-- Reserved-stock check for seller moves still happens only at apply time (not Validate).
 - Existing variant option-mapping changes without option-axis changes are still ignored by sync.
 - MP4 validation checks container metadata/video handler/duration, not full decode/playable
   sample validation.

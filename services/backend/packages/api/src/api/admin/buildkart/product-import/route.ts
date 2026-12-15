@@ -25,6 +25,7 @@ import {
   loadExistingUpdateSnapshot,
   parseGstFlag,
   planExistingSkuUpdate,
+  preflightSellerTransfer,
   setSellerStock,
   type UpdatePlanContext,
 } from "../../../../lib/product-bulk-update";
@@ -368,6 +369,14 @@ export async function POST(
       const plan = planExistingSkuUpdate(row, snapshot, context);
       for (const message of plan.errors) {
         if (!errors.includes(message)) errors.push(message);
+      }
+      if (plan.sellerChange && errors.length === 0) {
+        const transferProblem = await preflightSellerTransfer(req.scope, {
+          sku,
+          fromSellerId: plan.sellerChange.fromSellerId,
+          toSellerId: plan.sellerChange.toSellerId,
+        });
+        if (transferProblem) errors.push(transferProblem);
       }
       if (errors.length > 0) {
         results.push({ row: rowNumber, sku, status: "failed", action: "update", errors });

@@ -58,6 +58,7 @@ outcome:
   - Admin Studio disables Save while image/video upload/probing is in flight; deliberate channel deselection sends [] on create; option values must belong to declared axes.
   - Studio create rolls back (soft-delete) the product if a post-create step fails; missing shipping profile during offer provisioning throws instead of silently skipping.
   - Seller ownership uses current product_seller links; historical PRODUCT_ADD activity only grants access to genuinely unlinked legacy products.
+  - Seller-move validation now mirrors transfer blocking conditions (missing inventory item / stock location / reserved stock) during Validate preflight, not only at Apply.
 
 requirements:
 - id: R1
@@ -98,7 +99,6 @@ preview_result:
   vendor_studio_harness: 3-of-3-pass
 residual_limitations:
   - Existing-SKU multi-step updates (seller transfer, product save, pricing, stock) are still sequential without full compensating workflow; a mid-row failure can leave partial changes reported as failed.
-  - Seller-move validation still checks reserved inventory only at apply time (not during Validate preflight).
   - Option-axis definitions are validated and locked, but changing an existing variant's option mapping without changing axes is still not persisted/compared.
   - MP4 validation checks container metadata/video handler/duration, not full decode; real playable-file fixtures remain a future test improvement.
   - Specification/tag cell delimiters ('|', '=', ';') are not escaped; values containing them remain lossy on round-trip.
