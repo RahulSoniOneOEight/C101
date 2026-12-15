@@ -100,13 +100,48 @@ Date: 2026-12-16 - Lane: E (production-bound) - Status: implemented locally, awa
     - `preflightSellerTransfer` checks target stock location, inventory item and reserved stock
       (old/new location) during Validate (and again before Apply mutation), mirroring
       `transferOfferToSeller` so blocked moves fail before any write.
+    - `preflightSetSellerStock` checks seller stock location and inventory item during Validate
+      for non-transfer stock updates.
+
+17. **Existing-SKU partial-commit safety/reporting (High)**
+    - `applyPlannedSkuUpdate` preflights seller-transfer and stock dependencies before the first
+      write.
+    - Tracks completed steps; if a later step fails after a seller transfer, it attempts a
+      compensating reverse transfer restoring offer seller, links and original stock quantity.
+    - Throws a structured message via `formatPartialUpdateFailure`: failed step, original error,
+      rollback status, and remaining committed steps (or explicitly states none remained). Route
+      keeps `media_committed: true` on apply failures so uploads are retained.
+    - Unit test added for partial failure message formatting and rollback/no-commit text.
+
+18. **Variant option-mapping validation/persistence (Medium)**
+    - Option values are validated to belong to declared option axes.
+    - `syncVariants` loads current variant options (`options.value`, `options.option.title`),
+      compares via `variantOptionsEqual`, and sends `update.options` when mappings change.
+    - Locked/published products and imported catalogue products reject option assignment changes
+      with 409 while axes remain unchanged.
+    - `variantOptionsEqual` unit tests cover changed values, case normalization, and extra axes.
+
+19. **Reversible tag/specification CSV cells (Low)**
+    - New `product-csv-cells.ts` encodes tags with `\;` and specifications with `\=` / `\|`
+      (and `\\`), with legacy unescaped cells parsing exactly as before.
+    - Master export and both import paths use the shared encode/decode helpers.
+    - Unit tests round-trip names/values/units containing `=`, `|`, `;` and backslashes.
+
+20. **Playable-video sample validation (Medium)**
+    - `hasPlayableVideoTrack` now requires a video handler, recognized codec sample entry in
+      `stsd` (avc/hvc/dvh/vp/av1/mp4v), sample_count > 0 in `stsz`, chunk_count > 0 in
+      `stco`/`co64`, and non-empty `mdat` payload in addition to ftyp/mvhd duration checks.
+    - Applies to both uploaded MP4 validation and SSRF-safe URL video validation.
+    - Tests cover valid fixture, missing/audio track, bad codec, zero samples, empty mdat.
 
 ## Verification
 
 - API TypeScript check: exit 0.
-- Full API unit suite: **14 suites / 118 tests passed** (adds tests for guard helpers, delivery
-  note, exact channel/multiple channel resolution, B2B bounds/gaps, export round-trip rows,
-  offerless variant updates, stock overflow, URL validator deadline/cache).
+- Full API unit suite: **14 suites / 123 tests passed** (adds tests for guard helpers,
+  option mapping equality, delivery note, exact channel/multiple channel resolution, B2B
+  bounds/gaps, export round-trip rows, offerless variant updates, stock overflow, URL
+  validator deadline/cache, partial failure reporting, tag/spec escaping round-trip, and
+  playable-video sample table rejection).
 - Admin cleanup tests: **8 pass**.
 - Admin production build: pass. Vendor production build: pass. Web typecheck: pass.
 - Playwright harnesses on rebuilt bundles:
@@ -120,13 +155,12 @@ Date: 2026-12-16 - Lane: E (production-bound) - Status: implemented locally, awa
 
 ## Residual (not fixed in this bundle)
 
-- Existing-SKU update is still a sequence of Medusa workflows (seller transfer, product save,
-  pricing, stock) without a durable compensating transaction; a failure after transfer can leave
-  partial ownership changes reported as failed.
-- Existing variant option-mapping changes without option-axis changes are still ignored by sync.
-- MP4 validation checks container metadata/video handler/duration, not full decode/playable
-  sample validation.
-- Specifications/tags delimiters (`|`, `=`, `;`) are not escaped on round-trip.
+- Existing-SKU update still runs product/variant save, pricing and stock as separate Medusa
+  workflows; a failure inside the product/variant save step may leave internal partial product
+  writes. Seller transfer is compensated on later failure and the failure message reports the
+  failed step, rollback status and remaining committed steps.
+- MP4 validation is structural (container, video handler, codec sample entry, sample/chunk
+  tables, non-empty mdat, duration and size) and does not decode the codec bitstream.
 - Failed variant-write rows conservatively retain uploads (minor unused-upload retention).
 - Production is not deployed yet; requires explicit approval and medusa image rebuild (API +
   admin/vendor dashboards; web/experience/Flutter unchanged).

@@ -26,6 +26,7 @@ import {
   parseGstFlag,
   planExistingSkuUpdate,
   preflightSellerTransfer,
+  preflightSetSellerStock,
   setSellerStock,
   type UpdatePlanContext,
 } from "../../../../lib/product-bulk-update";
@@ -35,6 +36,7 @@ import {
   uniqueMediaUrls,
 } from "../../../../lib/product-media";
 import { validateProductVideoUrl } from "../../../../lib/product-video-url";
+import { decodeSpecificationsCell, decodeTagsCell } from "../../../../lib/product-csv-cells";
 import { hasPermission } from "../../../../lib/rbac";
 
 type ImportRow = {
@@ -105,19 +107,7 @@ const moneyMinor = (value: string) => {
 };
 
 function parseSpecs(raw: string) {
-  return raw
-    .split("|")
-    .map((entry) => entry.trim())
-    .filter(Boolean)
-    .map((entry) => {
-      const [name, value, unit] = entry.split("=");
-      return {
-        name: clean(name),
-        value: clean(value),
-        unit: clean(unit),
-      };
-    })
-    .filter((spec) => spec.name && spec.value);
+  return decodeSpecificationsCell(raw);
 }
 
 /**
@@ -377,6 +367,21 @@ export async function POST(
           toSellerId: plan.sellerChange.toSellerId,
         });
         if (transferProblem) errors.push(transferProblem);
+      } else if (
+        !plan.sellerChange &&
+        plan.stockQuantity !== null &&
+        plan.matchedOfferId &&
+        errors.length === 0
+      ) {
+        const stockSellerId =
+          snapshot.variantOffers.find((offer) => offer.offerId === plan.matchedOfferId)
+            ?.sellerId ??
+          snapshot.variants.find((variant) => variant.id === snapshot.variantId)?.sellerId ??
+          "";
+        if (stockSellerId) {
+          const stockProblem = await preflightSetSellerStock(req.scope, stockSellerId, sku);
+          if (stockProblem) errors.push(stockProblem);
+        }
       }
       if (errors.length > 0) {
         results.push({ row: rowNumber, sku, status: "failed", action: "update", errors });
@@ -640,12 +645,7 @@ export async function POST(
         // CSV import is admin-run and must set the same link explicitly, with an audit reason.
         seller_id: sellerId,
         seller_provision_reason: `CSV import (${sku})`,
-        tags: clean(row.tags)
-          ? clean(row.tags)
-              .split(";")
-              .map((tag) => tag.trim())
-              .filter(Boolean)
-          : [],
+        tags: clean(row.tags) ? decodeTagsCell(clean(row.tags)) : [],
         specifications: parseSpecs(clean(row.specifications)),
         variants: [
           {

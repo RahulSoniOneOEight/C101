@@ -12,7 +12,7 @@ function box(type: string, body: Buffer): Buffer {
   return buffer;
 }
 
-/** Builds a minimal MP4: ftyp + moov{mvhd, trak{vide}} boxes for sniffing/duration tests. */
+/** Builds a minimal MP4 with a playable video track description and sample tables. */
 function makeMp4(
   seconds: number,
   options: {
@@ -20,6 +20,9 @@ function makeMp4(
     version?: 0 | 1;
     timescale?: number;
     handler?: string | null;
+    codec?: string;
+    samples?: number;
+    emptyMdat?: boolean;
   } = {},
 ) {
   const brand = options.brand ?? "isom";
@@ -48,10 +51,23 @@ function makeMp4(
   if (handler !== null) {
     const hdlrBody = Buffer.alloc(24);
     hdlrBody.write(handler, 8, "ascii");
-    children.push(box("trak", box("mdia", box("hdlr", hdlrBody))));
+    const stsdHead = Buffer.alloc(8);
+    stsdHead.writeUInt32BE(1, 4); // entry count
+    const stsd = box(
+      "stsd",
+      Buffer.concat([stsdHead, box(options.codec ?? "avc1", Buffer.alloc(8))]),
+    );
+    const stszBody = Buffer.alloc(12);
+    stszBody.writeUInt32BE(4, 4); // sample size
+    stszBody.writeUInt32BE(options.samples ?? 1, 8);
+    const stcoBody = Buffer.alloc(8);
+    stcoBody.writeUInt32BE(1, 4); // chunk count
+    const stbl = box("stbl", Buffer.concat([stsd, box("stsz", stszBody), box("stco", stcoBody)]));
+    const mdia = box("mdia", Buffer.concat([box("hdlr", hdlrBody), box("minf", stbl)]));
+    children.push(box("trak", mdia));
   }
   const moov = box("moov", Buffer.concat(children));
-  const mdat = box("mdat", Buffer.alloc(0));
+  const mdat = box("mdat", options.emptyMdat ? Buffer.alloc(0) : Buffer.from([1, 2, 3, 4]));
   return Buffer.concat([ftyp, moov, mdat]);
 }
 
@@ -99,6 +115,13 @@ describe("product video upload validation", () => {
         }),
       ).toThrow(/does not contain a video track/);
     }
+  });
+
+  it("rejects metadata-only MP4s with no sample table codec, samples or media data", () => {
+    expect(hasPlayableVideoTrack(makeMp4(3, { codec: "text" }))).toBe(false);
+    expect(hasPlayableVideoTrack(makeMp4(3, { samples: 0 }))).toBe(false);
+    expect(hasPlayableVideoTrack(makeMp4(3, { emptyMdat: true }))).toBe(false);
+    expect(hasPlayableVideoTrack(makeMp4(3))).toBe(true);
   });
 
   it("rejects videos longer than 5.2 seconds", () => {

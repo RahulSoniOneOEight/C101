@@ -59,6 +59,10 @@ outcome:
   - Studio create rolls back (soft-delete) the product if a post-create step fails; missing shipping profile during offer provisioning throws instead of silently skipping.
   - Seller ownership uses current product_seller links; historical PRODUCT_ADD activity only grants access to genuinely unlinked legacy products.
   - Seller-move validation now mirrors transfer blocking conditions (missing inventory item / stock location / reserved stock) during Validate preflight, not only at Apply.
+  - Existing-SKU apply preflights all failure-prone dependencies before writes, compensates a completed seller transfer on later failure (restoring offer seller, links and original stock), and reports the failed step, rollback status and remaining committed steps via a structured error message.
+  - Variant option mappings are compared and persisted on updates; membership in declared axes is validated; saved/locked products reject option assignment changes.
+  - Tag/spec cells use backslash escaping for delimiters (; for tags, | and = for specs) with legacy unescaped cells still parsing identically.
+  - Playable MP4 validation now requires a known video sample entry codec in stsd, sample_count > 0 in stsz, chunk_count > 0 in stco/co64 and non-empty mdat media data (both upload and URL paths).
 
 requirements:
 - id: R1
@@ -87,7 +91,7 @@ verification_plan:
 
 preview_result:
   api_typecheck: pass
-  api_unit_tests: 118-pass-14-suites
+  api_unit_tests: 123-pass-14-suites
   admin_cleanup_tests: 8-pass
   admin_build: pass
   vendor_build: pass
@@ -98,10 +102,8 @@ preview_result:
   admin_studio_media_harness: 3-of-3-pass
   vendor_studio_harness: 3-of-3-pass
 residual_limitations:
-  - Existing-SKU multi-step updates (seller transfer, product save, pricing, stock) are still sequential without full compensating workflow; a mid-row failure can leave partial changes reported as failed.
-  - Option-axis definitions are validated and locked, but changing an existing variant's option mapping without changing axes is still not persisted/compared.
-  - MP4 validation checks container metadata/video handler/duration, not full decode; real playable-file fixtures remain a future test improvement.
-  - Specification/tag cell delimiters ('|', '=', ';') are not escaped; values containing them remain lossy on round-trip.
+  - Existing-SKU update still executes product/variant save, pricing and stock as separate Medusa workflows; a failure inside the product/variant save step may leave internal partial product writes. Seller transfer is compensated on later failure and failures are reported with the failed step, rollback status and remaining committed steps; review the product before retrying.
+  - MP4 validation is structural (container, handler, codec sample entry, sample/chunk tables, mdat payload, duration, size) and does not decode the codec bitstream.
   - Failed variant-write rows conservatively retain uploads (may leave unused uploads until manual cleanup).
 production_release:
   status: not-deployed

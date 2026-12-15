@@ -6,6 +6,7 @@ import {
   effectiveVariantImages,
   effectiveVariantVideo,
 } from "./product-media";
+import { encodeSpecificationsCell, encodeTagsCell } from "./product-csv-cells";
 
 /**
  * "Download master" CSV: one row per live SKU (per seller offer) in the same column shape the
@@ -88,15 +89,7 @@ function majorValue(value: unknown): string {
 export function specificationsCell(
   specs: Array<{ name?: string | null; value?: string | null; unit?: string | null }>,
 ): string {
-  return (specs ?? [])
-    .filter((spec) => String(spec.name ?? "").trim() && String(spec.value ?? "").trim())
-    .map((spec) => {
-      const name = String(spec.name ?? "").trim();
-      const value = String(spec.value ?? "").trim();
-      const unit = String(spec.unit ?? "").trim();
-      return unit ? `${name}=${value}=${unit}` : `${name}=${value}`;
-    })
-    .join("|");
+  return encodeSpecificationsCell(specs);
 }
 
 export function tiersCell(
@@ -433,10 +426,11 @@ export function buildMasterRows(data: MasterBulkData): Array<Record<string, stri
       hsn_code: meta.hsn_code ?? product.hs_code ?? "",
       unit_of_measure: meta.unit_of_measure ?? "",
       image_url: product.thumbnail ?? "",
-      tags: (product.tags ?? [])
-        .map((tag) => tag?.value)
-        .filter((value: unknown): value is string => Boolean(value))
-        .join(";"),
+      tags: encodeTagsCell(
+        (product.tags ?? [])
+          .map((tag) => tag?.value)
+          .filter((value: unknown): value is string => Boolean(value)),
+      ),
       specifications: specificationsCell(
         specificationsForProduct(product, attributesByProduct.get(product.id) ?? []),
       ),

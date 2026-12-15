@@ -12,7 +12,7 @@ function box(type: string, body: Buffer): Buffer {
   return buffer;
 }
 
-function makeMp4(seconds: number, handler = "vide"): Buffer {
+function makeMp4(seconds: number, handler = "vide", emptyMdat = false): Buffer {
   const ftypBody = Buffer.alloc(16);
   ftypBody.write("isom", 0, "ascii");
   ftypBody.write("isom", 8, "ascii");
@@ -22,14 +22,21 @@ function makeMp4(seconds: number, handler = "vide"): Buffer {
   mvhdBody.writeUInt32BE(Math.round(seconds * 1000), 16);
   const hdlrBody = Buffer.alloc(24);
   hdlrBody.write(handler, 8, "ascii");
-  const moov = box(
-    "moov",
-    Buffer.concat([
-      box("mvhd", mvhdBody),
-      box("trak", box("mdia", box("hdlr", hdlrBody))),
-    ]),
-  );
-  return Buffer.concat([box("ftyp", ftypBody), moov, box("mdat", Buffer.alloc(0))]);
+  const stsdHead = Buffer.alloc(8);
+  stsdHead.writeUInt32BE(1, 4);
+  const stsd = box("stsd", Buffer.concat([stsdHead, box("avc1", Buffer.alloc(8))]));
+  const stszBody = Buffer.alloc(12);
+  stszBody.writeUInt32BE(1, 8);
+  const stcoBody = Buffer.alloc(8);
+  stcoBody.writeUInt32BE(1, 4);
+  const stbl = box("stbl", Buffer.concat([stsd, box("stsz", stszBody), box("stco", stcoBody)]));
+  const mdia = box("mdia", Buffer.concat([box("hdlr", hdlrBody), box("minf", stbl)]));
+  const moov = box("moov", Buffer.concat([box("mvhd", mvhdBody), box("trak", mdia)]));
+  return Buffer.concat([
+    box("ftyp", ftypBody),
+    moov,
+    box("mdat", emptyMdat ? Buffer.alloc(0) : Buffer.from([1, 2, 3, 4])),
+  ]);
 }
 
 describe("SSRF-safe product video URL validation", () => {
@@ -92,5 +99,8 @@ describe("SSRF-safe product video URL validation", () => {
       /MP4/,
     );
     expect(() => validateRemoteVideoBuffer(Buffer.alloc(0))).toThrow(/empty/);
+    expect(() => validateRemoteVideoBuffer(makeMp4(4, "vide", true))).toThrow(
+      /video track/,
+    );
   });
 });

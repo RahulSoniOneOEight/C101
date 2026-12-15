@@ -268,28 +268,70 @@ export function parseMp4DurationSeconds(buffer: Buffer): number | null {
   return null;
 }
 
-/** True when the MP4 moov box contains a track whose media handler is a video track. */
+const VIDEO_SAMPLE_CODECS = /^(avc[1-4]|hvc1|hev1|dvh1|dvhe|mp4v|vp0[89]|av01)$/;
+
+/**
+ * True when the MP4 has a real video track: handler `vide`, a known video sample entry in stsd,
+ * at least one sample in stsz, at least one chunk in stco/co64, and non-empty mdat media data.
+ * This rejects metadata-only stub files that have a duration header but no video samples.
+ */
 export function hasPlayableVideoTrack(buffer: Buffer): boolean {
   const moov = findBox(buffer, 0, buffer.length, "moov");
   if (!moov) return false;
   let offset = moov.start;
+  let playableVideoTrack = false;
   while (offset + 8 <= moov.end) {
     const box = readBox(buffer, offset, moov.end);
     if (!box) return false;
     if (box.type === "trak") {
       const mdia = findBox(buffer, box.start, box.end, "mdia");
-      if (mdia) {
-        const hdlr = findBox(buffer, mdia.start, mdia.end, "hdlr");
-        if (
-          hdlr &&
-          hdlr.end - hdlr.start >= 12 &&
-          buffer.subarray(hdlr.start + 8, hdlr.start + 12).toString("ascii") === "vide"
-        ) {
-          return true;
+      const hdlr = mdia ? findBox(buffer, mdia.start, mdia.end, "hdlr") : null;
+      const handler =
+        hdlr && hdlr.end - hdlr.start >= 12
+          ? buffer.subarray(hdlr.start + 8, hdlr.start + 12).toString("ascii")
+          : "";
+      if (mdia && handler === "vide") {
+        const minf = findBox(buffer, mdia.start, mdia.end, "minf");
+        const stbl = minf ? findBox(buffer, minf.start, minf.end, "stbl") : null;
+        if (stbl) {
+          const stsd = findBox(buffer, stbl.start, stbl.end, "stsd");
+          const codec =
+            stsd && stsd.end - stsd.start >= 16 && buffer.readUInt32BE(stsd.start + 4) >= 1
+              ? buffer.subarray(stsd.start + 12, stsd.start + 16).toString("ascii")
+              : "";
+          const stsz = findBox(buffer, stbl.start, stbl.end, "stsz");
+          const sampleCount =
+            stsz && stsz.end - stsz.start >= 12
+              ? buffer.readUInt32BE(stsz.start + 8)
+              : 0;
+          const stco = findBox(buffer, stbl.start, stbl.end, "stco");
+          const co64 = stco ? null : findBox(buffer, stbl.start, stbl.end, "co64");
+          const chunkBox = stco ?? co64;
+          const chunkCount =
+            chunkBox && chunkBox.end - chunkBox.start >= 8
+              ? buffer.readUInt32BE(chunkBox.start + 4)
+              : 0;
+          if (
+            VIDEO_SAMPLE_CODECS.test(codec) &&
+            sampleCount > 0 &&
+            chunkCount > 0
+          ) {
+            playableVideoTrack = true;
+            break;
+          }
         }
       }
     }
     offset = box.end;
+  }
+  if (!playableVideoTrack) return false;
+
+  let top = 0;
+  while (top + 8 <= buffer.length) {
+    const box = readBox(buffer, top, buffer.length);
+    if (!box) break;
+    if (box.type === "mdat" && box.end > box.start) return true;
+    top = box.end;
   }
   return false;
 }

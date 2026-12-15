@@ -1,4 +1,5 @@
 import {
+  formatPartialUpdateFailure,
   parseGstFlag,
   parseSpecsCell,
   parseTagsCell,
@@ -7,6 +8,7 @@ import {
   type ExistingProductSnapshot,
   type UpdatePlanContext,
 } from "../product-bulk-update";
+import { encodeSpecificationsCell, encodeTagsCell } from "../product-csv-cells";
 
 function offer(overrides: Partial<ExistingOfferSnapshot> = {}): ExistingOfferSnapshot {
   return {
@@ -546,6 +548,31 @@ describe("bulk update planner — existing SKUs", () => {
   });
 });
 
+describe("formatPartialUpdateFailure", () => {
+  it("reports the failed step, rollback result and remaining committed steps", () => {
+    expect(
+      formatPartialUpdateFailure({
+        failedStep: "B2C pricing",
+        message: "price list locked",
+        committedSteps: ["product/variant fields"],
+        rollbackNote: "Seller transfer was rolled back.",
+      }),
+    ).toBe(
+      "Update failed during B2C pricing: price list locked. Seller transfer was rolled back. Partial changes committed: product/variant fields. Review the product before retrying.",
+    );
+  });
+
+  it("states when no earlier steps remained committed", () => {
+    expect(
+      formatPartialUpdateFailure({
+        failedStep: "seller transfer",
+        message: "reserved stock",
+        committedSteps: [],
+      }),
+    ).toContain("No earlier steps remained committed.");
+  });
+});
+
 describe("bulk update cell parsers", () => {
   it("parses GST inclusive flags and rejects nonsense", () => {
     expect(parseGstFlag("yes")).toEqual({ value: true, error: null });
@@ -561,5 +588,21 @@ describe("bulk update cell parsers", () => {
       { name: "Length", value: "3 m", unit: "" },
     ]);
     expect(parseTagsCell("plumbing; pipe ;")).toEqual(["plumbing", "pipe"]);
+  });
+
+  it("round-trips delimiters inside specifications and tags via escaping", () => {
+    const specs = [
+      { name: "Size=OD", value: "25|32", unit: "mm\\x" },
+      { name: "Material", value: "PPR", unit: "" },
+    ];
+    const encodedSpecs = encodeSpecificationsCell(specs);
+    expect(encodedSpecs).toContain("\\=");
+    expect(encodedSpecs).toContain("\\|");
+    expect(parseSpecsCell(encodedSpecs)).toEqual(specs);
+
+    const tags = ["hot;water", "class\\A", "plain"];
+    const encodedTags = encodeTagsCell(tags);
+    expect(encodedTags).toContain("hot\\;water");
+    expect(parseTagsCell(encodedTags)).toEqual(tags);
   });
 });

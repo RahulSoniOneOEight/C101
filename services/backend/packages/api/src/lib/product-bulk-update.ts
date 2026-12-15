@@ -38,6 +38,7 @@ import {
   isHttpUrl,
   uniqueMediaUrls,
 } from "./product-media";
+import { decodeSpecificationsCell, decodeTagsCell } from "./product-csv-cells";
 
 /**
  * Bulk-update-by-SKU for the admin CSV import.
@@ -173,26 +174,11 @@ export function parseGstFlag(raw: unknown): { value: boolean | null; error: stri
 
 /** "Name=Value=Unit|Name2=Value2" -> studio specifications. Mirrors the CSV import format. */
 export function parseSpecsCell(raw: string): Array<{ name: string; value: string; unit: string }> {
-  return raw
-    .split("|")
-    .map((entry) => entry.trim())
-    .filter(Boolean)
-    .map((entry) => {
-      const [name, value, unit] = entry.split("=");
-      return {
-        name: clean(name),
-        value: clean(value),
-        unit: clean(unit),
-      };
-    })
-    .filter((spec) => spec.name && spec.value);
+  return decodeSpecificationsCell(raw);
 }
 
 export function parseTagsCell(raw: string): string[] {
-  return raw
-    .split(";")
-    .map((tag) => tag.trim())
-    .filter(Boolean);
+  return decodeTagsCell(raw);
 }
 
 function baseInrPrice(prices: OfferPriceInput[]): OfferPriceInput | null {
@@ -803,6 +789,91 @@ export async function setSellerStock(
   }
 }
 
+/** Accurate error text for a bulk update that failed after zero or more committed steps. */
+export function formatPartialUpdateFailure(input: {
+  failedStep: string;
+  message: string;
+  committedSteps: string[];
+  rollbackNote?: string | null;
+}): string {
+  const committed = input.committedSteps.filter(Boolean);
+  const rollback = input.rollbackNote?.trim() ? ` ${input.rollbackNote.trim()}` : "";
+  const partial =
+    committed.length > 0
+      ? ` Partial changes committed: ${committed.join(", ")}.`
+      : " No earlier steps remained committed.";
+  return `Update failed during ${input.failedStep}: ${input.message}.${rollback}${partial} Review the product before retrying.`;
+}
+
+/** Read-only check that a non-transfer stock update has a seller location and inventory item. */
+export async function preflightSetSellerStock(
+  scope: MedusaContainer,
+  sellerId: string,
+  sku: string,
+): Promise<string | null> {
+  const q = scope.resolve(ContainerRegistrationKeys.QUERY) as unknown as {
+    graph: (input: Record<string, unknown>) => Promise<{ data: any[] }>;
+  };
+  const { data: sellers } = await q.graph({
+    entity: "seller",
+    fields: ["id", "stock_locations.id"],
+    filters: { id: sellerId },
+    pagination: { take: 1, skip: 0 },
+  });
+  const locationId =
+    ((sellers?.[0] as { stock_locations?: Array<{ id?: string }> } | undefined)
+      ?.stock_locations ?? [])[0]?.id ?? null;
+  if (!locationId) {
+    return "The seller has no stock location for this SKU.";
+  }
+  const { data: items } = await q.graph({
+    entity: "inventory_item",
+    fields: ["id"],
+    filters: { sku },
+    pagination: { take: 1, skip: 0 },
+  });
+  if (!(items?.[0] as { id?: string } | undefined)?.id) {
+    return `No inventory item exists for SKU "${sku}".`;
+  }
+  return null;
+}
+
+async function sellerStockAtLocation(
+  scope: MedusaContainer,
+  sellerId: string,
+  sku: string,
+): Promise<number | null> {
+  const q = scope.resolve(ContainerRegistrationKeys.QUERY) as unknown as {
+    graph: (input: Record<string, unknown>) => Promise<{ data: any[] }>;
+  };
+  const { data: sellers } = await q.graph({
+    entity: "seller",
+    fields: ["id", "stock_locations.id"],
+    filters: { id: sellerId },
+    pagination: { take: 1, skip: 0 },
+  });
+  const locationId =
+    ((sellers?.[0] as { stock_locations?: Array<{ id?: string }> } | undefined)
+      ?.stock_locations ?? [])[0]?.id ?? null;
+  if (!locationId) return null;
+  const { data: items } = await q.graph({
+    entity: "inventory_item",
+    fields: ["id"],
+    filters: { sku },
+    pagination: { take: 1, skip: 0 },
+  });
+  const itemId = (items?.[0] as { id?: string } | undefined)?.id;
+  if (!itemId) return null;
+  const { data: levels } = await q.graph({
+    entity: "inventory_level",
+    fields: ["stocked_quantity"],
+    filters: { inventory_item_id: itemId, location_id: locationId },
+    pagination: { take: 1, skip: 0 },
+  });
+  const stocked = (levels?.[0] as { stocked_quantity?: number } | undefined)?.stocked_quantity;
+  return stocked === undefined || stocked === null ? null : Number(stocked);
+}
+
 /**
  * Read-only preflight mirroring transferOfferToSeller's blocking conditions so Validate reports
  * reserved stock / missing inventory item before Apply starts mutating anything.
@@ -1050,88 +1121,151 @@ export async function applyPlannedSkuUpdate(
 ): Promise<{ productId: string }> {
   if (!plan.productInput) throw new StudioError(422, "The update plan is incomplete.");
 
-  let stockHandled = false;
-  if (plan.sellerChange) {
-    await transferOfferToSeller(scope, {
-      offerId: plan.sellerChange.offerId,
-      productId: snapshot.productId,
-      sku: snapshot.sku,
-      fromSellerId: plan.sellerChange.fromSellerId,
-      toSellerId: plan.sellerChange.toSellerId,
-      stockQuantity: plan.stockQuantity,
-    });
-    stockHandled = true;
-  }
-
-  // Reuse the Product Studio save path for product/variant presentation fields, tags, specs,
-  // categories, channels and its audit record. After a seller move the offer already belongs to
-  // the new seller, so ensureSellerOffers finds it and does not create a second offer.
-  const saved = await saveStudioProduct(
-    scope,
-    "admin",
-    actorId,
-    null,
-    snapshot.productId,
-    plan.productInput,
-  );
-
   const offerId = plan.matchedOfferId;
-  if (offerId) {
-    if (plan.b2cPricing) {
-      await updateOfferPricing(scope, offerId, plan.b2cPricing.prices, {
-        list_price_minor: plan.b2cPricing.listPriceMinor,
-        gst_inclusive: plan.b2cPricing.gstInclusive,
-        enforce_policy: true,
-      });
-    }
-    if (plan.b2bPricing) {
-      await saveB2bPricing(scope, offerId, plan.b2bPricing);
-    }
-  }
-
   const sellerIdForStock =
     plan.sellerChange?.toSellerId ??
     snapshot.variantOffers.find((offer) => offer.offerId === offerId)?.sellerId ??
     snapshot.variants.find((variant) => variant.id === snapshot.variantId)?.sellerId ??
     "";
-  if (!stockHandled && plan.stockQuantity !== null && sellerIdForStock) {
-    await setSellerStock(scope, sellerIdForStock, snapshot.sku, plan.stockQuantity);
-  }
 
+  // Preflight every failure-prone dependency before the first write. Remaining unexpected
+  // failures are still compensated/reported accurately below.
   if (plan.sellerChange) {
-    await recordProductAuditChangeWorkflow(scope).run({
-      input: {
-        actor_id: actorId,
-        changes: [
-          {
-            product_id: snapshot.productId,
-            internal_note: "SKU updated by bulk import",
-            actions: [
-              {
-                product_id: snapshot.productId,
-                action: ProductChangeActionType.UPDATE,
-                details: {
-                  source: "product_bulk_update",
-                  actor_role: "admin",
-                  sku: snapshot.sku,
-                  seller_change: {
-                    offer_id: plan.sellerChange.offerId,
-                    from_seller_id: plan.sellerChange.fromSellerId,
-                    to_seller_id: plan.sellerChange.toSellerId,
-                  },
-                  b2c_price_updated: Boolean(plan.b2cPricing),
-                  b2b_price_updated: Boolean(plan.b2bPricing),
-                  stock_quantity: plan.stockQuantity,
-                },
-              },
-            ],
-          },
-        ],
-      },
-    } as never);
+    const transferProblem = await preflightSellerTransfer(scope, {
+      sku: snapshot.sku,
+      fromSellerId: plan.sellerChange.fromSellerId,
+      toSellerId: plan.sellerChange.toSellerId,
+    });
+    if (transferProblem) throw new StudioError(409, transferProblem);
+  } else if (plan.stockQuantity !== null && sellerIdForStock) {
+    const stockProblem = await preflightSetSellerStock(scope, sellerIdForStock, snapshot.sku);
+    if (stockProblem) throw new StudioError(422, stockProblem);
   }
 
-  // Keep the channel update honest: saveStudioProduct already wrote sales_channel_ids, and the
-  // second update only runs when the caller passed an explicit list (handled inside the save path).
-  return { productId: saved.product.id };
+  const completedSteps: string[] = [];
+  let transferApplied = false;
+  let originalStock: number | null = null;
+  let currentStep = "seller transfer";
+  try {
+    if (plan.sellerChange) {
+      originalStock = await sellerStockAtLocation(
+        scope,
+        plan.sellerChange.fromSellerId,
+        snapshot.sku,
+      );
+      await transferOfferToSeller(scope, {
+        offerId: plan.sellerChange.offerId,
+        productId: snapshot.productId,
+        sku: snapshot.sku,
+        fromSellerId: plan.sellerChange.fromSellerId,
+        toSellerId: plan.sellerChange.toSellerId,
+        stockQuantity: plan.stockQuantity,
+      });
+      transferApplied = true;
+      completedSteps.push("seller transfer");
+    }
+
+    // Reuse the Product Studio save path for product/variant presentation fields, tags, specs,
+    // categories, channels and its audit record. After a seller move the offer already belongs to
+    // the new seller, so ensureSellerOffers finds it and does not create a second offer.
+    currentStep = "product/variant fields";
+    const saved = await saveStudioProduct(
+      scope,
+      "admin",
+      actorId,
+      null,
+      snapshot.productId,
+      plan.productInput,
+    );
+    completedSteps.push("product/variant fields");
+
+    if (offerId) {
+      if (plan.b2cPricing) {
+        currentStep = "B2C pricing";
+        await updateOfferPricing(scope, offerId, plan.b2cPricing.prices, {
+          list_price_minor: plan.b2cPricing.listPriceMinor,
+          gst_inclusive: plan.b2cPricing.gstInclusive,
+          enforce_policy: true,
+        });
+        completedSteps.push("B2C pricing");
+      }
+      if (plan.b2bPricing) {
+        currentStep = "B2B pricing";
+        await saveB2bPricing(scope, offerId, plan.b2bPricing);
+        completedSteps.push("B2B pricing");
+      }
+    }
+
+    if (!transferApplied && plan.stockQuantity !== null && sellerIdForStock) {
+      currentStep = "stock";
+      await setSellerStock(scope, sellerIdForStock, snapshot.sku, plan.stockQuantity);
+      completedSteps.push("stock");
+    }
+
+    if (plan.sellerChange) {
+      currentStep = "audit record";
+      await recordProductAuditChangeWorkflow(scope).run({
+        input: {
+          actor_id: actorId,
+          changes: [
+            {
+              product_id: snapshot.productId,
+              internal_note: "SKU updated by bulk import",
+              actions: [
+                {
+                  product_id: snapshot.productId,
+                  action: ProductChangeActionType.UPDATE,
+                  details: {
+                    source: "product_bulk_update",
+                    actor_role: "admin",
+                    sku: snapshot.sku,
+                    seller_change: {
+                      offer_id: plan.sellerChange.offerId,
+                      from_seller_id: plan.sellerChange.fromSellerId,
+                      to_seller_id: plan.sellerChange.toSellerId,
+                    },
+                    b2c_price_updated: Boolean(plan.b2cPricing),
+                    b2b_price_updated: Boolean(plan.b2bPricing),
+                    stock_quantity: plan.stockQuantity,
+                  },
+                },
+              ],
+            },
+          ],
+        },
+      } as never);
+      completedSteps.push("audit record");
+    }
+
+    return { productId: saved.product.id };
+  } catch (error) {
+    let rollbackNote = "";
+    let remainingCommitted = [...completedSteps];
+    if (transferApplied && plan.sellerChange) {
+      try {
+        await transferOfferToSeller(scope, {
+          offerId: plan.sellerChange.offerId,
+          productId: snapshot.productId,
+          sku: snapshot.sku,
+          fromSellerId: plan.sellerChange.toSellerId,
+          toSellerId: plan.sellerChange.fromSellerId,
+          stockQuantity: originalStock,
+        });
+        rollbackNote = "Seller transfer was rolled back.";
+        remainingCommitted = remainingCommitted.filter((step) => step !== "seller transfer");
+      } catch (rollbackError) {
+        rollbackNote = `Seller transfer rollback failed: ${(rollbackError as Error).message}.`;
+      }
+    }
+    const status = error instanceof StudioError ? error.statusCode : 500;
+    throw new StudioError(
+      status,
+      formatPartialUpdateFailure({
+        failedStep: currentStep,
+        message: (error as Error).message || String(error),
+        committedSteps: remainingCommitted,
+        rollbackNote,
+      }),
+    );
+  }
 }

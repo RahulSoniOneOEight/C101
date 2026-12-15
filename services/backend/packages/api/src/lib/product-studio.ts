@@ -26,6 +26,7 @@ import { recordSellerProductActivity } from "./seller-activity";
 import {
   importedVariantStructureMismatch,
   sellerProvisionReasonRequired,
+  variantOptionsEqual,
   vendorSellerAssignmentConflict,
 } from "./product-studio-guard";
 import {
@@ -634,10 +635,30 @@ async function syncVariants(
   const q = query(scope);
   const { data: currentVariants } = await q.graph({
     entity: "variant",
-    fields: ["id", "title", "sku", "ean", "upc", "barcode", "metadata"],
+    fields: [
+      "id",
+      "title",
+      "sku",
+      "ean",
+      "upc",
+      "barcode",
+      "metadata",
+      "options.value",
+      "options.option.title",
+    ],
     filters: { product_id: productId },
     pagination: { take: 500, skip: 0 },
   });
+  const currentOptionMap = (variant: any): Record<string, string> => {
+    const mapping: Record<string, string> = {};
+    for (const entry of variant?.options ?? []) {
+      const name = entry?.option?.title;
+      const value = entry?.value;
+      if (!name || !value || name === "__default__" || value === "__default__") continue;
+      mapping[String(name)] = String(value);
+    }
+    return mapping;
+  };
   const current = new Map<string, any>(
     (currentVariants ?? []).map((variant: any) => [variant.id, variant]),
   );
@@ -656,6 +677,9 @@ async function syncVariants(
       if ((previous?.[key] ?? null) !== (variant[key] ?? null)) {
         update[key] = variant[key];
       }
+    }
+    if (!variantOptionsEqual(currentOptionMap(previous), variant.options)) {
+      update.options = variant.options;
     }
     const previousMetadata = (previous?.metadata ?? {}) as Record<string, unknown>;
     const previousDetails = previousMetadata[VARIANT_DETAILS_KEY] ?? null;
@@ -1957,6 +1981,12 @@ export async function saveStudioProduct(
             "SKU changes are locked because this product is published or has offers.",
           );
         }
+        if (!variantOptionsEqual((previous as any)?.options, variant.options)) {
+          throw new StudioError(
+            409,
+            "Variant option assignments are locked because this product is published or has offers.",
+          );
+        }
       }
       if (optionsChanged) {
         throw new StudioError(
@@ -1976,7 +2006,7 @@ export async function saveStudioProduct(
     }
     const { data: currentVariants } = await q.graph({
       entity: "variant",
-      fields: ["id", "sku"],
+      fields: ["id", "sku", "options.value", "options.option.title"],
       filters: { product_id: productId },
       pagination: { take: 500, skip: 0 },
     });
@@ -1997,6 +2027,16 @@ export async function saveStudioProduct(
       const currentById = new Map<string, { id: string; sku?: string | null }>(
         (currentVariants ?? []).map((variant: any) => [variant.id, variant]),
       );
+      const optionMapOf = (variant: any): Record<string, string> => {
+        const mapping: Record<string, string> = {};
+        for (const entry of variant?.options ?? []) {
+          const name = entry?.option?.title;
+          const value = entry?.value;
+          if (!name || !value || name === "__default__" || value === "__default__") continue;
+          mapping[String(name)] = String(value);
+        }
+        return mapping;
+      };
       for (const variant of variants) {
         if (!variant.id) continue;
         const previous = currentById.get(variant.id);
@@ -2006,6 +2046,12 @@ export async function saveStudioProduct(
           throw new StudioError(
             409,
             "SKU changes are locked because this product is published or has offers.",
+          );
+        }
+        if (!variantOptionsEqual(optionMapOf(previous), variant.options)) {
+          throw new StudioError(
+            409,
+            "Variant option assignments are locked because this product is published or has offers.",
           );
         }
       }

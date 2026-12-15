@@ -1,8 +1,18 @@
 import {
   importedVariantStructureMismatch,
   sellerProvisionReasonRequired,
+  variantOptionsEqual,
   vendorSellerAssignmentConflict,
 } from "../product-studio-guard";
+
+describe("variantOptionsEqual", () => {
+  it("detects changed option mappings even when axes are unchanged", () => {
+    expect(variantOptionsEqual({ Size: "M" }, { Size: "L" })).toBe(false);
+    expect(variantOptionsEqual({ Size: "M" }, { Size: "m" })).toBe(true);
+    expect(variantOptionsEqual({ Size: "M" }, { Size: "M", Color: "Red" })).toBe(false);
+    expect(variantOptionsEqual({}, {})).toBe(true);
+  });
+});
 
 describe("vendorSellerAssignmentConflict", () => {
   it("rejects a vendor payload that assigns a variant to another seller", () => {

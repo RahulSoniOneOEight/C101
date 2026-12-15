@@ -42,3 +42,21 @@ export function importedVariantStructureMismatch(
   }
   return seen.size !== existing.size;
 }
+
+/** Canonical comparison of variant option mappings (axis title -> selected value). */
+export function variantOptionsEqual(
+  left: Record<string, string> | null | undefined,
+  right: Record<string, string> | null | undefined,
+): boolean {
+  const normalize = (value: Record<string, string> | null | undefined) =>
+    Object.entries(value ?? {})
+      .map(([name, optionValue]) => [
+        String(name).trim().toLowerCase(),
+        String(optionValue).trim().toLowerCase(),
+      ] as const)
+      .filter(([name, optionValue]) => Boolean(name && optionValue))
+      .sort(([leftName], [rightName]) => leftName.localeCompare(rightName))
+      .map(([name, optionValue]) => `${name}=${optionValue}`)
+      .join("|");
+  return normalize(left) === normalize(right);
+}
