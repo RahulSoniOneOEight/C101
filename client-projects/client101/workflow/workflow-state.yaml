@@ -1202,10 +1202,14 @@ active_changes:
     note: Includes CHG-113. Signed Android release not rebuilt (google-services.json absent locally); Flutter web artifact deployed.
 
 - change_id: CHG-115
-  status: implemented-local-qc-awaiting-release-approval
+  status: approved-pending-deploy
   approval_required: true
   implementation_authorized: true
-  production_release_authorized: false
+  production_release_authorized: true
+  approved_by: human-requester
+  approved_at_utc: '2026-12-15'
+  approval_source: chat-approved-chg-115
+  decision_url_video_validation: ssrf-safe-server-side-url-fetch-probe
   scope: product-media-qc-remediation
   related: [CHG-114, CHG-113]
   lane: E
@@ -1213,7 +1217,7 @@ active_changes:
   evidence: client-projects/client101/evidence/CHG-115/qc-remediation.md
   qc:
     api_typecheck: pass
-    api_unit_tests: 74-pass-7-suites
+    api_unit_tests: 78-pass-8-suites
     admin_cleanup_tests: 8-pass
     admin_build: pass
     vendor_build: pass
@@ -1223,8 +1227,6 @@ active_changes:
     flutter_tests: 331-pass
     admin_harnesses: import-ui-8-of-8; import-upsert-6-of-6; media-update-4-of-4; studio-media-3-of-3
     vendor_harness: 3-of-3
-  open_items:
-    - URL video inputs require a product decision on SSRF-safe remote probe vs trusted-host allowlist vs managed uploads.
   production_release:
-    status: not-deployed
-    reason: Awaiting explicit deploy approval; bundles medusa (API + admin + vendor), web, and Flutter web rebuild.
+    status: approved-pending-deploy
+    reason: Approved; requires medusa (API + admin + vendor), web, and Flutter web rebuild.

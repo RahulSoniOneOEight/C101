@@ -1,6 +1,6 @@
 # CHG-115 - QC remediation for CHG-114 / CHG-113
 
-Date: 2026-12-15 - Lane: E (production-bound) - Status: implemented locally, awaiting deploy approval.
+Date: 2026-12-15 - Lane: E (production-bound) - Status: approved for deploy (local QC pass).
 
 Source: independent OpenAI GPT (`gpt-6.3-astra`) QC audit of release `1f360a77` (verdict FAIL).
 The hotfix is committed locally; production still runs `1f360a77-media`.
@@ -61,12 +61,35 @@ The hotfix is committed locally; production still runs `1f360a77-media`.
 - Flutter `_SkuVideoPlayer` listens to controller updates and restores the play overlay on
   natural completion or error; full test suite re-run.
 
+### SSRF-safe URL video fetch/probe (High)
+- User decision: option 1 - implement SSRF-safe server-side URL fetch/probe.
+- New `services/backend/packages/api/src/lib/product-video-url.ts`:
+  - http/https only, embedded credentials rejected, hostname DNS answers resolved and every
+    answer checked; private, loopback, link-local (incl. 169.254.169.254), CGNAT,
+    multicast, reserved and IPv4-mapped addresses rejected; only global IPv6 2000::/3 allowed.
+  - Connection `lookup` pinned to a vetted resolved address (DNS rebinding guard).
+  - Up to 3 redirects, each target re-validated (protocol, credentials, DNS/IP).
+  - 10 s request timeout, 15 MB streaming cap (Content-Length pre-check + streaming abort),
+    `Accept-Encoding: identity`; non-200 rejected.
+  - Downloaded bytes validated with the same MP4 container, mandatory video-track, and
+    `moov/mvhd` duration <= 5.2 s checks as uploads; server-verified duration returned.
+  - Short 2-minute success cache avoids duplicate validate+apply fetch for the same URL.
+- Wiring:
+  - `product-studio.ts` `saveStudioProduct` validates new/changed URL videos before any
+    write (create and update) and replaces client-supplied duration; cached by URL.
+  - `product-import/route.ts` validates changed/new URL videos in update path before planning
+    and in create path; sets authoritative duration; validate mode catches bad URLs.
+  - `product-image-update/route.ts` validates URL videos before metadata update.
+- Tests: `product-video-url.unit.spec.ts` covers blocked/allowed IP ranges, mixed
+  public/private DNS rejection, non-http/credential/private-host rejection before fetch,
+  MP4 track/container/duration/size validation.
+
 ## Local verification
 
 - API TypeScript check: exit 0.
-- API Jest unit suites: **74 passed / 7 suites** (`product-media`, `product-video-upload`,
-  `product-image-upload`, `product-bulk-update`, `product-master-export`, `product-import-b2b`,
-  `product-import-channels`).
+- API Jest unit suites: **78 passed / 8 suites** (`product-video-url`, `product-media`,
+  `product-video-upload`, `product-image-upload`, `product-bulk-update`,
+  `product-master-export`, `product-import-b2b`, `product-import-channels`).
 - Admin cleanup tests: **8 pass** (`bun test tests/product-image-upload-cleanup.test.ts`).
 - Admin production build: exit 0.
 - Vendor production build: exit 0.
@@ -77,18 +100,8 @@ The hotfix is committed locally; production still runs `1f360a77-media`.
   - import UI 8/8; import upsert 6/6; update media page 4/4; admin Studio media 3/3; vendor
     Studio 3/3; zero page errors.
 
-## Open item requiring a product decision
-
-- URL video inputs are still accepted as `http(s)` URLs without server-side download/probe;
-  uploaded videos are fully validated. Closing this requires choosing between:
-  1. SSRF-safe server-side URL fetch/probe (DNS/IP allowlist checks, redirect limits, 15 MB
-     timeout/stream cap, MP4/track/duration parser), or
-  2. restricting URL videos to a managed media host, or
-  3. requiring uploads for video in admin and leaving seller URL-only videos as-is with a
-     documented risk acceptance.
-
 ## Deploy requirement
 
-Deploy needs a new medusa image (admin + vendor dashboards bundled), new web image, and
-rebuilt Flutter web artifact. No production changes made in this hotfix; awaiting explicit
-approval.
+Approved via chat (CHG-115 + SSRF-safe URL probe option). Deploy needs a new medusa image
+(API + admin + vendor dashboards bundled), new web image, and rebuilt Flutter web artifact.
+Production remained on `1f360a77-media` until this approved hotfix rollout.

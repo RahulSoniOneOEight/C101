@@ -33,6 +33,7 @@ import {
   isHttpUrl,
   withVariantMediaMetadata,
 } from "./product-media";
+import { validateProductVideoUrl } from "./product-video-url";
 
 export type StudioMode = "admin" | "vendor";
 
@@ -1631,6 +1632,47 @@ export async function loadStudioProduct(
   };
 }
 
+async function verifyVariantVideoUrls(
+  scope: MedusaContainer,
+  productId: string | null,
+  variants: NormalizedVariant[],
+): Promise<void> {
+  const previous = new Map<string, { url: string | null; durationSeconds: number | null }>();
+  if (productId) {
+    const { data: rows } = await query(scope).graph({
+      entity: "variant",
+      fields: ["id", "metadata"],
+      filters: { product_id: productId },
+      pagination: { take: 500, skip: 0 },
+    });
+    for (const row of rows ?? []) {
+      const id = String((row as { id?: unknown })?.id ?? "");
+      if (!id) continue;
+      previous.set(id, effectiveVariantVideo((row as { metadata?: Record<string, unknown> })?.metadata));
+    }
+  }
+  for (const variant of variants) {
+    if (!variant.videoUrl) {
+      variant.videoDurationSeconds = null;
+      continue;
+    }
+    const stored = variant.id ? previous.get(variant.id) : undefined;
+    if (stored && stored.url === variant.videoUrl && stored.durationSeconds) {
+      variant.videoDurationSeconds = stored.durationSeconds;
+      continue;
+    }
+    try {
+      const validated = await validateProductVideoUrl(variant.videoUrl);
+      variant.videoDurationSeconds = validated.durationSeconds;
+    } catch (error) {
+      throw new StudioError(
+        422,
+        `Variant ${variant.title || "Default"}: ${(error as Error).message}`,
+      );
+    }
+  }
+}
+
 export async function saveStudioProduct(
   scope: MedusaContainer,
   mode: StudioMode,
@@ -1663,6 +1705,10 @@ export async function saveStudioProduct(
   if (mode === "admin" && !productId && variants.some((variant) => !variant.sellerId)) {
     throw new StudioError(422, "Select a seller for every variant.");
   }
+
+  // URL videos get the same MP4/track/duration/size validation as uploaded files; the
+  // server-verified duration replaces any client-supplied value.
+  await verifyVariantVideoUrls(scope, productId, variants);
 
   // The product cover is always the first image of the first variant that has one.
   const coverImage = firstVariantImage(variants) ?? clean(input.thumbnail) ?? null;

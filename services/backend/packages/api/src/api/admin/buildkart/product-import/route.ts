@@ -35,6 +35,7 @@ import {
   isHttpUrl,
   uniqueMediaUrls,
 } from "../../../../lib/product-media";
+import { validateProductVideoUrl } from "../../../../lib/product-video-url";
 import { hasPermission } from "../../../../lib/rbac";
 
 type ImportRow = {
@@ -303,6 +304,22 @@ export async function POST(
           (offerRowsForSku ?? []).map((offer: any) => String(offer.seller_id)),
         ),
       };
+      const requestedVideoUrl = clean(row.video_url);
+      const currentVariantVideo =
+        snapshot.variants.find((variant) => variant.id === snapshot.variantId)?.videoUrl ?? null;
+      if (
+        requestedVideoUrl &&
+        requestedVideoUrl.toUpperCase() !== VIDEO_REMOVE_TOKEN &&
+        isHttpUrl(requestedVideoUrl) &&
+        requestedVideoUrl !== currentVariantVideo
+      ) {
+        try {
+          const validated = await validateProductVideoUrl(requestedVideoUrl);
+          row.video_duration_seconds = String(validated.durationSeconds);
+        } catch (error) {
+          errors.push((error as Error).message);
+        }
+      }
       const plan = planExistingSkuUpdate(row, snapshot, context);
       for (const message of plan.errors) {
         if (!errors.includes(message)) errors.push(message);
@@ -464,9 +481,12 @@ export async function POST(
         errors.push(`video_url must be an http(s) URL (or ${VIDEO_REMOVE_TOKEN} to clear it)`);
       } else {
         videoUrl = videoRaw;
-        const duration = Number(clean(row.video_duration_seconds));
-        videoDurationSeconds =
-          Number.isFinite(duration) && duration > 0 ? duration : null;
+        try {
+          const validated = await validateProductVideoUrl(videoRaw);
+          videoDurationSeconds = validated.durationSeconds;
+        } catch (error) {
+          errors.push((error as Error).message);
+        }
       }
     }
 

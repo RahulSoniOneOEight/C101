@@ -1,12 +1,12 @@
 change_id: CHG-115
 revision: 1
-status: implemented-local-qc-awaiting-release-approval
+status: approved-pending-deploy
 request: >-
   Remediate findings from the independent OpenAI GPT QC audit of CHG-114/CHG-113:
   JSON-LD script injection, Medusa metadata deletion semantics, video track validation,
   duplicate SKU overwrite, unsafe bulk upload cleanup, cover ordering/fallback, export
   completeness/readiness failure handling, gallery image recovery, legacy variant columns,
-  upload race guard and Flutter replay state.
+  upload race guard, Flutter replay state and SSRF-safe server-side validation of URL videos.
 type: product-media-qc-remediation
 related:
 - CHG-114
@@ -15,7 +15,11 @@ requested_by: human-requester
 requested_at_utc: '2026-12-15'
 approval_required: true
 implementation_authorized: true
-production_release_authorized: false
+production_release_authorized: true
+approved_by: human-requester
+approved_at_utc: '2026-12-15'
+approval_source: chat-approved-chg-115
+decision_url_video_validation: ssrf-safe-server-side-url-fetch-probe
 
 lane: E
 environment: local-preview
@@ -29,6 +33,8 @@ scope_lock:
   - services/backend/packages/api/src/lib/product-studio.ts
   - services/backend/packages/api/src/lib/product-image-upload.ts
   - services/backend/packages/api/src/lib/product-master-export.ts
+  - services/backend/packages/api/src/lib/product-video-url.ts
+  - services/backend/packages/api/src/lib/__tests__/product-video-url.unit.spec.ts
   - services/backend/packages/api/src/api/admin/buildkart/product-image-update/route.ts
   - services/backend/packages/api/src/api/admin/buildkart/product-import/route.ts
   - services/backend/packages/api/src/lib/__tests__/product-media.unit.spec.ts
@@ -54,6 +60,7 @@ outcome:
   - Admin Studio disables variant add/duplicate/remove while an image/video upload is in flight (prevents index-based misattachment).
   - Bulk Update product media page accepts legacy variant_image_url/variant_image_file as slot 2.
   - Flutter video player restores the play overlay when playback completes or errors.
+  - SSRF-safe URL video validation (`product-video-url.ts`): http/https only, credentials rejected, DNS resolved and all answers checked for private/loopback/link-local/CGNAT/reserved/multicast addresses, connection pinned to vetted IP, redirects limited to 3 with re-validation, 10 s timeout, 15 MB streaming cap, MP4/track/duration <= 5.2 s checks; wired into Studio save, bulk import validate/apply and bulk media update; server-verified duration replaces client input; 2-minute success cache.
 
 requirements:
 - id: R1
@@ -87,7 +94,7 @@ verification_plan:
 
 preview_result:
   api_typecheck: pass
-  api_unit_tests: 74-pass-7-suites
+  api_unit_tests: 78-pass-8-suites
   admin_cleanup_tests: 8-pass
   admin_build: pass
   vendor_build: pass
@@ -98,9 +105,9 @@ preview_result:
   admin_harnesses: import-ui-8-of-8; import-upsert-6-of-6; media-update-4-of-4; studio-media-3-of-3
   vendor_harness: 3-of-3
 residual_limitations:
-  - URL video inputs (seller URL-only / admin URL field) still are not fetched and probed server-side; closing that finding requires a product decision between SSRF-safe remote fetch validation, a trusted-host allowlist, or requiring managed uploads.
-  - Signed Android/iOS Flutter release remains a separate protected release step; Flutter web must be rebuilt with this hotfix when deployed.
+  - URL video validation fetches the remote URL at save/import time, so the host must be publicly resolvable and serve the MP4 directly without login/cookies; private-network hosts are intentionally blocked. The 2-minute success cache avoids duplicate validate+apply fetches.
+  - Signed Android/iOS Flutter release remains a separate protected release step; Flutter web is rebuilt with this hotfix.
 production_release:
-  status: not-deployed
-  reason: Awaiting explicit deploy approval; bundles medusa (API + admin + vendor dashboards), web, and Flutter web rebuild.
+  status: approved-pending-deploy
+  reason: Approved; requires medusa (API + admin + vendor), web, and Flutter web rebuild and rollout.
 evidence: client-projects/client101/evidence/CHG-115/qc-remediation.md

@@ -17,6 +17,7 @@ import {
   withVariantMediaMetadata,
 } from "../../../../lib/product-media";
 import { sortStudioVariants } from "../../../../lib/product-studio";
+import { validateProductVideoUrl } from "../../../../lib/product-video-url";
 
 type ImageRow = {
   sku?: string;
@@ -223,8 +224,12 @@ export async function POST(
         errors.push(`video_url must be an http(s) URL (or ${VIDEO_REMOVE_TOKEN} to clear it)`);
       } else {
         videoUrl = raw;
-        const duration = Number(row.video_duration_seconds);
-        videoDuration = Number.isFinite(duration) && duration > 0 ? duration : null;
+        try {
+          const validated = await validateProductVideoUrl(raw);
+          videoDuration = validated.durationSeconds;
+        } catch (error) {
+          errors.push((error as Error).message);
+        }
       }
     }
 
