@@ -108,6 +108,7 @@ export interface ExistingProductSnapshot {
   productType: string;
   hsnCode: string;
   unitOfMeasure: string;
+  deliveryNote?: string | null;
   thumbnail: string;
   tags: string[];
   specifications: Array<{ name: string; value: string; unit: string }>;
@@ -245,7 +246,22 @@ export function planExistingSkuUpdate(
   let targetOffer: ExistingOfferSnapshot | null = null;
   let sellerChange: PlannedSkuUpdate["sellerChange"] = null;
   if (offers.length === 0) {
-    errors.push(`SKU "${snapshot.sku}" has no seller offer to update`);
+    const offerBoundCellProvided = Boolean(
+      sellerRaw ||
+        clean(row.b2c_list_price) ||
+        clean(row.b2c_selling_price) ||
+        clean(row.b2c_gst_inclusive) ||
+        clean(row.b2b_list_price) ||
+        clean(row.b2b_selling_price) ||
+        clean(row.b2b_moq) ||
+        clean(row.b2b_tiers) ||
+        clean(row.stock_quantity),
+    );
+    // Offerless variants still round-trip descriptive/media edits from master export;
+    // only offer-bound cells need an existing seller offer.
+    if (offerBoundCellProvided) {
+      errors.push(`SKU "${snapshot.sku}" has no seller offer to update`);
+    }
   } else if (!sellerRaw) {
     if (offers.length === 1) targetOffer = offers[0];
     else
@@ -563,6 +579,9 @@ export function planExistingSkuUpdate(
     product_type: productType || null,
     hsn_code: hsnCode || null,
     unit_of_measure: unitOfMeasure || null,
+    ...(snapshot.deliveryNote !== undefined
+      ? { delivery_note: snapshot.deliveryNote }
+      : {}),
     thumbnail: coverImage,
     tags,
     specifications,
@@ -653,6 +672,10 @@ export async function loadExistingUpdateSnapshot(
     productType: product.product_type,
     hsnCode: product.hsn_code,
     unitOfMeasure: product.unit_of_measure,
+    deliveryNote:
+      typeof product.metadata?.delivery_note === "string"
+        ? product.metadata.delivery_note
+        : null,
     thumbnail: product.thumbnail,
     tags: product.tags,
     specifications: (product.specifications ?? []).map(

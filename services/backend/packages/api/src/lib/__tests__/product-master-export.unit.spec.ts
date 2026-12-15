@@ -87,6 +87,88 @@ describe("product master export formatting", () => {
     expect(csv).toContain("out of stock; missing price");
   });
 
+  it("round-trips exact channels, finite B2B tier bounds and unpriced offers", () => {
+    const data: MasterBulkData = {
+      products: [
+        {
+          id: "prod_a",
+          title: "Wiring Cable",
+          status: "published",
+          metadata: {},
+          categories: [{ id: "cat_1", name: "Electrical" }],
+          sales_channels: [
+            { id: "sc_custom", name: "Contractors" },
+            { id: "sc_b2b", name: "B2B Trade" },
+          ],
+        },
+        {
+          id: "prod_b",
+          title: "Unassigned Draft",
+          status: "draft",
+          metadata: {},
+          categories: [{ id: "cat_1", name: "Electrical" }],
+          sales_channels: [],
+        },
+      ],
+      attributes: [],
+      variants: [
+        { id: "v_a", product_id: "prod_a", title: "Default", sku: "CABLE-1", metadata: { buildkart_variant_details: "Copper" } },
+        { id: "v_b", product_id: "prod_b", title: "Default", sku: "DRAFT-1", metadata: { buildkart_variant_details: "Draft" } },
+      ],
+      offers: [
+        {
+          id: "offer_a",
+          seller_id: "sel_1",
+          variant_id: "v_a",
+          product_id: "prod_a",
+          sku: "CABLE-1",
+          metadata: { list_price_minor: 18000, gst_inclusive: true },
+          prices: [{ amount: 15000, currency_code: "inr", min_quantity: null }],
+        },
+        {
+          id: "offer_b",
+          seller_id: "sel_1",
+          variant_id: "v_b",
+          product_id: "prod_b",
+          sku: "DRAFT-1",
+          metadata: { list_price_minor: 9000, gst_inclusive: false },
+          prices: [],
+        },
+      ],
+      sellerNames: new Map([["sel_1", "Seller One"]]),
+      b2bLists: new Map([
+        [
+          "offer_a",
+          {
+            id: "pl_1",
+            title: "BuildKart B2B Studio offer_a",
+            metadata: { moq: 5, list_price_minor: 13000 },
+            prices: [
+              { amount: 120, currency_code: "inr", min_quantity: null },
+              { amount: 110, currency_code: "inr", min_quantity: 10, max_quantity: 20 },
+            ],
+          },
+        ],
+      ]),
+      stock: {
+        locationBySeller: new Map(),
+        itemBySku: new Map(),
+        levelByItemLocation: new Map(),
+      },
+      readiness: new Map(),
+    };
+    const rows = buildMasterRows(data);
+    const cable = rows.find((row) => row.variant_sku === "CABLE-1")!;
+    expect(cable.channel).toBe("Contractors;B2B Trade");
+    expect(cable.b2b_tiers).toBe("10:110:20");
+    expect(cable.b2c_gst_inclusive).toBe("yes");
+    const draft = rows.find((row) => row.variant_sku === "DRAFT-1")!;
+    expect(draft.channel).toBe("");
+    expect(draft.b2c_list_price).toBe("");
+    expect(draft.b2c_selling_price).toBe("");
+    expect(draft.b2c_gst_inclusive).toBe("");
+  });
+
   it("builds rows from bulk data with prices, B2B tiers, stock and readiness columns", () => {
     const data: MasterBulkData = {
       products: [
@@ -212,7 +294,7 @@ describe("product master export formatting", () => {
       b2b_moq: "10",
       b2b_tiers: "10:140|20:135",
       stock_quantity: "25",
-      channel: "b2c",
+      channel: "Default Sales Channel",
       product_status: "published",
       b2c_live: "yes",
       b2b_live: "no",

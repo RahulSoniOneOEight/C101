@@ -169,6 +169,7 @@ type OfferRow = {
     amount?: number | string | null;
     currency_code?: string | null;
     min_quantity?: number | null;
+    max_quantity?: number | null;
   }>;
 };
 
@@ -180,6 +181,7 @@ type PriceListRow = {
     amount?: number | string | null;
     currency_code?: string | null;
     min_quantity?: number | null;
+    max_quantity?: number | null;
   }>;
 };
 
@@ -213,24 +215,23 @@ async function graphAll(
   maxPages = 1000,
 ): Promise<any[]> {
   const rows: any[] = [];
-  let complete = false;
-  for (let page = 0; page < maxPages; page += 1) {
+  for (let page = 0; page <= maxPages; page += 1) {
     const { data } = await q.graph({
       entity,
       fields,
       pagination: { take: pageSize, skip: page * pageSize },
     });
     const batch = data ?? [];
-    rows.push(...batch);
-    if (batch.length < pageSize) {
-      complete = true;
-      break;
+    if (page === maxPages) {
+      if (batch.length > 0) {
+        throw new Error(
+          `${entity} exceeded ${pageSize * maxPages} rows; refusing to return an incomplete export.`,
+        );
+      }
+      return rows;
     }
-  }
-  if (!complete) {
-    throw new Error(
-      `${entity} exceeded ${pageSize * maxPages} rows; refusing to return an incomplete export.`,
-    );
+    rows.push(...batch);
+    if (batch.length < pageSize) return rows;
   }
   return rows;
 }
@@ -272,7 +273,7 @@ export async function loadReadinessByProduct(
   for (let i = 0; i < productIds.length; i += READINESS_BATCH_SIZE) {
     batches.push(productIds.slice(i, i + READINESS_BATCH_SIZE));
   }
-  const fetchBatch = async (ids: string[]): Promise<any[]> => {
+  const fetchBatch = async (ids: string[]): Promise<Map<string, any>> => {
     let lastError = "readiness request failed";
     for (let attempt = 0; attempt < 2; attempt += 1) {
       try {
@@ -281,7 +282,16 @@ export async function loadReadinessByProduct(
           body: { product_ids: ids },
         });
         if (response.status === 200) {
-          return Array.isArray(response.body.items) ? (response.body.items as any[]) : [];
+          const items = Array.isArray(response.body.items) ? (response.body.items as any[]) : [];
+          const byId = new Map<string, any>();
+          for (const item of items) {
+            if (!item?.product_id) continue;
+            byId.set(String(item.product_id), item);
+          }
+          const missing = ids.filter((id) => !byId.has(id));
+          if (missing.length === 0) return byId;
+          lastError = `missing ${missing.length} product readiness result(s)`;
+          continue;
         }
         lastError = `HTTP ${response.status}`;
       } catch (error) {
@@ -292,11 +302,15 @@ export async function loadReadinessByProduct(
       `Readiness lookup failed (${lastError}); master export was not generated so status columns cannot be trusted.`,
     );
   };
-  const responses = await Promise.all(batches.map((ids) => fetchBatch(ids)));
-  for (const items of responses) {
-    for (const item of items) {
-      if (!item?.product_id) continue;
-      result.set(String(item.product_id), (item.channels ?? {}) as ReadinessChannels);
+  // Bound concurrent batch requests so a large catalogue cannot fan out hundreds of calls.
+  const concurrency = 4;
+  for (let index = 0; index < batches.length; index += concurrency) {
+    const window = batches.slice(index, index + concurrency);
+    const responses = await Promise.all(window.map((ids) => fetchBatch(ids)));
+    for (const byId of responses) {
+      for (const [productId, item] of byId) {
+        result.set(productId, (item.channels ?? {}) as ReadinessChannels);
+      }
     }
   }
   return result;
@@ -307,11 +321,16 @@ function forReadinessError(error: unknown): string {
 }
 
 function channelCell(channelNames: string[]): string {
-  const names = channelNames.map((name) => String(name ?? ""));
-  const hasB2b = names.some((name) => /b2b/i.test(name));
-  if (!hasB2b) return "b2c";
-  const hasOther = names.some((name) => !/b2b/i.test(name));
-  return hasOther ? "both" : "b2b";
+  // Exact channel names keep custom/multiple assignments reversible on import; an
+  // unassigned product exports blank (not b2c) so re-import does not attach a channel.
+  const names = Array.from(
+    new Set(
+      channelNames
+        .map((name) => String(name ?? "").trim())
+        .filter(Boolean),
+    ),
+  );
+  return names.join(";");
 }
 
 function specificationsForProduct(
@@ -422,7 +441,7 @@ export function buildMasterRows(data: MasterBulkData): Array<Record<string, stri
         specificationsForProduct(product, attributesByProduct.get(product.id) ?? []),
       ),
       channel: channelCell(
-        (product.sales_channels ?? []).map((entry) => entry?.name ?? ""),
+        (product.sales_channels ?? []).map((entry) => entry?.name ?? entry?.id ?? ""),
       ),
       image_file_1: "",
       image_file_2: "",
@@ -481,24 +500,45 @@ export function buildMasterRows(data: MasterBulkData): Array<Record<string, stri
           const b2bBase = b2bPrices.find(
             (price) => price.min_quantity === null || price.min_quantity === undefined,
           );
-          const b2bTierRows = b2bPrices
-            .filter((price) => price.min_quantity !== null && price.min_quantity !== undefined)
-            .map((price) => ({
-              min: Number(price.min_quantity),
-              amount: majorValue(price.amount),
-            }))
-            .sort((a, b) => a.min - b.min);
-          const listMinorCandidate = Number(bmeta.list_price_minor);
-          b2bListPrice =
-            Number.isInteger(listMinorCandidate) && listMinorCandidate > 0
-              ? majorString(listMinorCandidate)
-              : "";
-          b2bSelling = b2bBase ? majorValue(b2bBase.amount) : "";
-          const moqCandidate = Number(bmeta.moq);
-          const moq =
-            Number.isInteger(moqCandidate) && moqCandidate > 0 ? moqCandidate : null;
-          b2bMoq = String(moq ?? 1);
-          b2bTiers = b2bTierRows.map((tier) => `${tier.min}:${tier.amount}`).join("|");
+          // Re-import requires a B2B selling price whenever any B2B column is filled;
+          // an incomplete price list must export blank rather than fail round-trip.
+          if (b2bBase) {
+            const b2bTierRows = b2bPrices
+              .filter((price) => price.min_quantity !== null && price.min_quantity !== undefined)
+              .map((price) => ({
+                min: Number(price.min_quantity),
+                max:
+                  price.max_quantity === null || price.max_quantity === undefined
+                    ? null
+                    : Number(price.max_quantity),
+                amount: majorValue(price.amount),
+              }))
+              .sort((a, b) => a.min - b.min);
+            const listMinorCandidate = Number(bmeta.list_price_minor);
+            b2bListPrice =
+              Number.isInteger(listMinorCandidate) && listMinorCandidate > 0
+                ? majorString(listMinorCandidate)
+                : "";
+            b2bSelling = majorValue(b2bBase.amount);
+            const moqCandidate = Number(bmeta.moq);
+            const moq =
+              Number.isInteger(moqCandidate) && moqCandidate > 0 ? moqCandidate : null;
+            b2bMoq = String(moq ?? 1);
+            b2bTiers = b2bTierRows
+              .map((tier, index) => {
+                const next = b2bTierRows[index + 1];
+                const implicitMax =
+                  next !== undefined ? next.min - 1 : null;
+                if (
+                  tier.max !== null &&
+                  tier.max !== implicitMax
+                ) {
+                  return `${tier.min}:${tier.amount}:${tier.max}`;
+                }
+                return `${tier.min}:${tier.amount}`;
+              })
+              .join("|");
+          }
         }
 
         const sellerLocation = data.stock.locationBySeller.get(offer.seller_id) ?? "";
@@ -513,9 +553,10 @@ export function buildMasterRows(data: MasterBulkData): Array<Record<string, stri
           ...baseCells,
           ...variantCells,
           seller: data.sellerNames.get(offer.seller_id) ?? offer.seller_id,
-          b2c_list_price: majorString(listMinor),
+          b2c_list_price: baseMinor === null ? "" : majorString(listMinor),
           b2c_selling_price: baseMinor === null ? "" : majorString(baseMinor),
-          b2c_gst_inclusive: ometa.gst_inclusive !== false ? "yes" : "no",
+          b2c_gst_inclusive:
+            baseMinor === null ? "" : ometa.gst_inclusive !== false ? "yes" : "no",
           b2b_list_price: b2bListPrice,
           b2b_selling_price: b2bSelling,
           b2b_moq: b2bMoq,
@@ -580,6 +621,7 @@ export async function buildProductMasterCsv(scope: MedusaContainer): Promise<str
         "prices.amount",
         "prices.currency_code",
         "prices.min_quantity",
+        "prices.max_quantity",
       ]),
     ]);
 

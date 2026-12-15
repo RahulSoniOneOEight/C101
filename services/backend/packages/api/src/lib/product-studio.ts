@@ -10,6 +10,7 @@ import {
   createProductVariantsWorkflow,
   deleteProductOptionsWorkflow,
   deleteProductVariantsWorkflow,
+  deleteProductsWorkflow,
   updateProductVariantsWorkflow,
   updateProductsWorkflow,
 } from "@medusajs/core-flows";
@@ -22,7 +23,11 @@ import {
 import { AttributeType, ProductChangeActionType } from "@mercurjs/types";
 import { experienceAdminFetch } from "./experience-admin";
 import { recordSellerProductActivity } from "./seller-activity";
-import { sellerProvisionReasonRequired } from "./product-studio-guard";
+import {
+  importedVariantStructureMismatch,
+  sellerProvisionReasonRequired,
+  vendorSellerAssignmentConflict,
+} from "./product-studio-guard";
 import {
   VARIANT_DETAILS_KEY,
   VARIANT_IMAGE_KEY,
@@ -377,6 +382,12 @@ function normalizeVariants(
 
   const combinations = new Set<string>();
   const skus = new Map<string, number>();
+  const optionValuesByName = new Map(
+    options.map((option) => [
+      option.name,
+      new Set(option.values.map((value) => value.toLowerCase())),
+    ]),
+  );
   return source.map((variant, index) => {
     const values = variant.options ?? {};
     const normalizedOptions: Record<string, string> = {};
@@ -386,6 +397,12 @@ function normalizeVariants(
         throw new StudioError(
           422,
           `Variant ${index + 1} is missing a value for "${name}".`,
+        );
+      }
+      if (!optionValuesByName.get(name)?.has(value.toLowerCase())) {
+        throw new StudioError(
+          422,
+          `Variant ${index + 1} has an unknown value "${value}" for "${name}".`,
         );
       }
       normalizedOptions[name] = value;
@@ -998,7 +1015,10 @@ async function ensureSellerOffers(
     shippingProfileId = profiles?.[0]?.id ?? null;
   }
   if (!shippingProfileId) {
-    return;
+    throw new StudioError(
+      422,
+      "No shipping profile is configured, so the seller offer could not be provisioned.",
+    );
   }
 
   await createOffersWorkflow(scope).run({
@@ -1043,14 +1063,34 @@ export async function sellerOwnedProductIds(
       },
     }),
   ]);
-
-  return Array.from(
+  const linkedIds = new Set(
+    (links ?? [])
+      .map((row: any) => String(row?.product_id ?? ""))
+      .filter(Boolean),
+  );
+  const actionIds = Array.from(
     new Set(
-      [...(links ?? []), ...(actions ?? [])]
-        .map((row) => row.product_id)
-        .filter((id): id is string => Boolean(id)),
+      (actions ?? [])
+        .map((row: any) => String(row?.product_id ?? ""))
+        .filter(Boolean),
     ),
   );
+  // Historical creator activity only counts for genuinely unlinked legacy products. Once a
+  // product is linked to current seller(s), removing the old seller's link must revoke access.
+  let unlinkedCreatorIds = actionIds;
+  if (actionIds.length > 0) {
+    const { data: anyLinks } = await q.graph({
+      entity: "product_seller",
+      fields: ["product_id"],
+      filters: { product_id: actionIds },
+      pagination: { take: 500, skip: 0 },
+    });
+    const currentlyLinked = new Set(
+      (anyLinks ?? []).map((row: any) => String(row?.product_id ?? "")),
+    );
+    unlinkedCreatorIds = actionIds.filter((id) => !currentlyLinked.has(id));
+  }
+  return Array.from(new Set([...linkedIds, ...unlinkedCreatorIds]));
 }
 
 export async function loadStudioMeta(
@@ -1691,6 +1731,17 @@ export async function saveStudioProduct(
   const options = normalizeOptions(input.options);
   const variants = normalizeVariants(options, input.variants);
   await validateSkuUniqueness(scope, productId ?? "", variants);
+  if (mode === "vendor") {
+    if (!sellerId) {
+      throw new StudioError(401, "Seller authentication required.");
+    }
+    if (variants.some((variant) => vendorSellerAssignmentConflict(variant.sellerId, sellerId))) {
+      throw new StudioError(403, "You can only manage offers for your own seller account.");
+    }
+    for (const variant of variants) {
+      variant.sellerId = sellerId;
+    }
+  }
   const requestedSellerId =
     mode === "admin" ? clean(input.seller_id) ?? null : sellerId;
   if (
@@ -1758,6 +1809,9 @@ export async function saveStudioProduct(
               product_type: clean(input.product_type),
               hsn_code: clean(input.hsn_code),
               unit_of_measure: clean(input.unit_of_measure),
+              ...(clean(input.delivery_note)
+                ? { delivery_note: clean(input.delivery_note) }
+                : {}),
             },
             seller_ids: requestedSellerId ? [requestedSellerId] : undefined,
           } as any,
@@ -1770,43 +1824,55 @@ export async function saveStudioProduct(
     if (!created?.id) {
       throw new StudioError(500, "Product draft was created without an id.");
     }
-    if (options.length === 0) {
-      await syncVariants(scope, created.id, variants);
-    } else {
-      await replaceOptionsAndVariants(scope, created.id, options, variants);
-    }
-    const sellerGroups = groupVariantsBySeller(variants, requestedSellerId);
-    for (const [seller, skus] of sellerGroups) {
-      await ensureSellerOffers(scope, seller, created.id, actorId, skus);
-      await provisionOfferStock(scope, seller, skus);
-    }
-    const saved = await loadStudioProduct(scope, mode, sellerId, created.id);
-    if (requestedSellerId) {
-      const offer = saved.product.offers?.find(
-        (row: { seller_id?: string }) => row.seller_id === requestedSellerId,
-      );
-      if (offer?.id) {
-        await recordSellerProductActivity({
-          sellerId: requestedSellerId,
-          offerId: offer.id,
-          productId: created.id,
-          actorUserId: actorId,
-          actorRole: mode === "admin" ? "admin" : "seller",
-          source: mode === "admin" ? "admin_console" : "seller_portal",
-          before: null,
-          after: {
-            title: saved.product.title,
-            status: saved.product.status,
-            thumbnail: saved.product.thumbnail,
-            metadata: saved.product.metadata,
-            variant_count: saved.product.variants?.length ?? 0,
-            offer_count: saved.product.offers?.length ?? 0,
-            seller_provision_reason: clean(input.seller_provision_reason),
-          },
-        });
+    try {
+      if (options.length === 0) {
+        await syncVariants(scope, created.id, variants);
+      } else {
+        await replaceOptionsAndVariants(scope, created.id, options, variants);
       }
+      const sellerGroups = groupVariantsBySeller(variants, requestedSellerId);
+      for (const [seller, skus] of sellerGroups) {
+        await ensureSellerOffers(scope, seller, created.id, actorId, skus);
+        await provisionOfferStock(scope, seller, skus);
+      }
+      const saved = await loadStudioProduct(scope, mode, sellerId, created.id);
+      if (requestedSellerId) {
+        const offer = saved.product.offers?.find(
+          (row: { seller_id?: string }) => row.seller_id === requestedSellerId,
+        );
+        if (offer?.id) {
+          await recordSellerProductActivity({
+            sellerId: requestedSellerId,
+            offerId: offer.id,
+            productId: created.id,
+            actorUserId: actorId,
+            actorRole: mode === "admin" ? "admin" : "seller",
+            source: mode === "admin" ? "admin_console" : "seller_portal",
+            before: null,
+            after: {
+              title: saved.product.title,
+              status: saved.product.status,
+              thumbnail: saved.product.thumbnail,
+              metadata: saved.product.metadata,
+              variant_count: saved.product.variants?.length ?? 0,
+              offer_count: saved.product.offers?.length ?? 0,
+              seller_provision_reason: clean(input.seller_provision_reason),
+            },
+          });
+        }
+      }
+      return saved;
+    } catch (error) {
+      // A failed post-create step must not leave a published half-built product behind.
+      try {
+        await deleteProductsWorkflow(scope).run({
+          input: { ids: [created.id] },
+        } as never);
+      } catch {
+        // Rollback is best-effort; still surface the original failure.
+      }
+      throw error;
     }
-    return saved;
   }
 
   const q = query(scope);
@@ -1914,18 +1980,10 @@ export async function saveStudioProduct(
       filters: { product_id: productId },
       pagination: { take: 500, skip: 0 },
     });
-    const currentIds = new Set(
-      (currentVariants ?? []).map((variant: any) => variant.id),
-    );
-    const desiredIds = new Set(
-      variants
-        .map((variant) => variant.id)
-        .filter((id): id is string => Boolean(id)),
-    );
-    if (
-      currentIds.size !== desiredIds.size ||
-      [...currentIds].some((id) => !desiredIds.has(id))
-    ) {
+    const currentIds = (currentVariants ?? [])
+      .map((variant: any) => String(variant?.id ?? ""))
+      .filter(Boolean);
+    if (importedVariantStructureMismatch(currentIds, variants)) {
       throw new StudioError(
         409,
         "Adding or removing variants for imported catalogue products is read-only in this slice.",
@@ -1972,7 +2030,12 @@ export async function saveStudioProduct(
     product_type: clean(input.product_type),
     hsn_code: clean(input.hsn_code),
     unit_of_measure: clean(input.unit_of_measure),
-    delivery_note: clean(input.delivery_note),
+    // Omitted delivery_note (seller portal and CSV updates that do not carry it) must not
+    // erase an existing note; explicit blank clears it.
+    delivery_note:
+      input.delivery_note === undefined
+        ? (current.metadata ?? {}).delivery_note ?? null
+        : clean(input.delivery_note),
   };
 
   await updateProductsWorkflow(scope).run({

@@ -44,15 +44,9 @@ export function resolveImportChannels(input: {
   channels?: SalesChannelOption[] | null;
   configuredStorefrontId?: string | null;
 }): ChannelResolution {
-  const requested = String(input.requested ?? "").trim().toLowerCase();
+  const requestedRaw = String(input.requested ?? "").trim();
+  const requested = requestedRaw.toLowerCase();
   const wanted = requested || "b2c";
-  if (!CHANNEL_CHOICES.has(wanted)) {
-    return {
-      ok: false,
-      error: `channel "${String(input.requested ?? "")}" is not recognised - use b2c, b2b or both`,
-    };
-  }
-
   // A disabled channel is invisible to the storefront, so choosing one would
   // reproduce the exact bug this resolver exists to prevent.
   const channels = (input.channels ?? []).filter(
@@ -64,6 +58,35 @@ export function resolveImportChannels(input: {
       ok: false,
       error:
         "no enabled sales channel is configured, so this product would be invisible on the storefront",
+    };
+  }
+  if (!CHANNEL_CHOICES.has(wanted)) {
+    // Master export writes exact channel names (joined by ';') so custom and multiple
+    // channel assignments survive a round-trip instead of collapsing to b2c.
+    const tokens = requestedRaw
+      .split(";")
+      .map((token) => token.trim())
+      .filter(Boolean);
+    const ids: string[] = [];
+    for (const token of tokens) {
+      const lower = token.toLowerCase();
+      const match = channels.find(
+        (channel) =>
+          String(channel.id ?? "").toLowerCase() === lower ||
+          String(channel.name ?? "").trim().toLowerCase() === lower,
+      );
+      if (!match) {
+        return {
+          ok: false,
+          error: `channel "${token}" is not recognised - use b2c, b2b or both`,
+        };
+      }
+      if (!ids.includes(match.id)) ids.push(match.id);
+    }
+    if (ids.length > 0) return { ok: true, ids };
+    return {
+      ok: false,
+      error: `channel "${requestedRaw}" is not recognised - use b2c, b2b or both`,
     };
   }
 
@@ -107,7 +130,14 @@ export function parseImportStock(raw: unknown): StockResolution {
       error: `stock_quantity "${text}" must be a whole number of 0 or more`,
     };
   }
-  return { value: Number(text), error: null };
+  const value = Number(text);
+  if (!Number.isSafeInteger(value)) {
+    return {
+      value: null,
+      error: `stock_quantity "${text}" is too large to store`,
+    };
+  }
+  return { value, error: null };
 }
 
 /**

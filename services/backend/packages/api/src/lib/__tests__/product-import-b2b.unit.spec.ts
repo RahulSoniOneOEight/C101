@@ -86,4 +86,15 @@ describe("parseImportB2bPricing", () => {
     expect(parseImportTiers("10").errors[0]).toContain("positive price");
     expect(parseImportTiers("10:95|").errors).toEqual([]);
   });
+
+  it("preserves explicit upper bounds and gaps with min:price:max", () => {
+    const parsed = parseImportTiers("10:105:20|25:100:30");
+    expect(parsed.errors).toEqual([]);
+    expect(parsed.tiers).toEqual([
+      { min_quantity: 10, max_quantity: 20, amount: 10500 },
+      { min_quantity: 25, max_quantity: 30, amount: 10000 },
+    ]);
+    expect(parseImportTiers("10:105:5").errors[0]).toContain("maximum");
+    expect(parseImportTiers("10:105:20:30").errors[0]).toContain("min:price");
+  });
 });

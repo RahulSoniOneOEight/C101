@@ -136,6 +136,35 @@ describe("bulk update planner — existing SKUs", () => {
     });
   });
 
+  it("allows descriptive updates for a variant with no seller offer but rejects pricing", () => {
+    const noOffer = snapshot({ variantOffers: [] });
+    const descriptive = planExistingSkuUpdate(
+      { variant_sku: "SKU-1", product_title: "Renamed", variant_description: "Updated details" },
+      noOffer,
+      ctx(),
+    );
+    expect(descriptive.errors).toEqual([]);
+    expect(descriptive.productInput).toMatchObject({ title: "Renamed" });
+    expect(descriptive.matchedOfferId).toBeNull();
+
+    const priced = planExistingSkuUpdate(
+      { variant_sku: "SKU-1", b2c_selling_price: "100" },
+      noOffer,
+      ctx(),
+    );
+    expect(priced.errors).toContain('SKU "SKU-1" has no seller offer to update');
+  });
+
+  it("preserves the delivery note on a blank-cell update", () => {
+    const plan = planExistingSkuUpdate(
+      { variant_sku: "SKU-1" },
+      { ...snapshot(), deliveryNote: "Deliver within 2 days" },
+      ctx(),
+    );
+    expect(plan.errors).toEqual([]);
+    expect(plan.productInput?.delivery_note).toBe("Deliver within 2 days");
+  });
+
   it("updates B2C prices while keeping extra price rows and existing list when only selling is sent", () => {
     const onlySelling = planExistingSkuUpdate(
       { variant_sku: "SKU-1", b2c_selling_price: "300" },

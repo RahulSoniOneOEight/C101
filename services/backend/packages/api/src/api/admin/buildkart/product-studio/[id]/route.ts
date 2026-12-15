@@ -38,7 +38,12 @@ export async function POST(
       (req.auth_context as { actor_id?: string } | undefined)?.actor_id ??
       "system";
     const input = (req.body ?? {}) as StudioSaveInput;
-    if (input.seller_id && !hasPermission(req, "acting-for-seller")) {
+    const assignsSeller = Boolean(
+      input.seller_id ||
+        (Array.isArray(input.variants) &&
+          input.variants.some((variant) => Boolean(variant?.seller_id))),
+    );
+    if (assignsSeller && !hasPermission(req, "acting-for-seller")) {
       res.status(403).json({ message: "Missing permission: acting-for-seller." } as never);
       return;
     }

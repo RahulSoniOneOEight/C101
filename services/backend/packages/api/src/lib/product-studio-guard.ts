@@ -9,3 +9,36 @@ export function sellerProvisionReasonRequired(
 ): boolean {
   return mode === "admin" && Boolean(sellerId?.trim());
 }
+
+/**
+ * Vendor saves must never provision or manage another seller's offers. A payload seller id is
+ * allowed only when it matches the authenticated seller; omitted ids inherit the authenticated
+ * seller server-side.
+ */
+export function vendorSellerAssignmentConflict(
+  assignedSellerId: string | null | undefined,
+  authenticatedSellerId: string,
+): boolean {
+  const assigned = String(assignedSellerId ?? "").trim();
+  return Boolean(assigned && assigned !== authenticatedSellerId);
+}
+
+/**
+ * Imported catalogue products may keep their presentation fields but cannot change the variant
+ * structure. Every submitted variant must be an existing variant, with no missing, extra, blank or
+ * duplicate ids (a new variant without an id used to slip past the set comparison).
+ */
+export function importedVariantStructureMismatch(
+  currentIds: string[],
+  variants: Array<{ id?: string | null }>,
+): boolean {
+  const existing = new Set(currentIds.filter(Boolean));
+  if (variants.length !== existing.size) return true;
+  const seen = new Set<string>();
+  for (const variant of variants) {
+    const id = String(variant.id ?? "").trim();
+    if (!id || !existing.has(id) || seen.has(id)) return true;
+    seen.add(id);
+  }
+  return seen.size !== existing.size;
+}

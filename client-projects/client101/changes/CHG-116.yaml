@@ -1,0 +1,109 @@
+change_id: CHG-116
+revision: 1
+status: implemented-local-qc-awaiting-release-approval
+request: >-
+  QC Product Studio, CSV import/update and master export end-to-end and fix any bugs.
+type: product-studio-import-export-qc
+related:
+- CHG-112
+- CHG-113
+- CHG-114
+- CHG-115
+requested_by: human-requester
+requested_at_utc: '2026-12-16'
+approval_required: true
+implementation_authorized: true
+production_release_authorized: false
+
+lane: E
+environment: local-preview
+scope_lock:
+  allowed_paths:
+  - services/backend/packages/api/src/lib/product-studio.ts
+  - services/backend/packages/api/src/lib/product-studio-guard.ts
+  - services/backend/packages/api/src/lib/product-bulk-update.ts
+  - services/backend/packages/api/src/lib/product-import-channels.ts
+  - services/backend/packages/api/src/lib/product-import-b2b.ts
+  - services/backend/packages/api/src/lib/product-master-export.ts
+  - services/backend/packages/api/src/lib/product-video-url.ts
+  - services/backend/packages/api/src/api/admin/buildkart/product-studio/route.ts
+  - services/backend/packages/api/src/api/admin/buildkart/product-studio/[id]/route.ts
+  - services/backend/packages/api/src/api/admin/buildkart/product-import/route.ts
+  - services/backend/packages/api/src/api/admin/buildkart/product-image-update/route.ts
+  - services/backend/apps/admin/src/routes/product-studio/studio-form.tsx
+  - services/backend/apps/admin/src/routes/products/import/page.tsx
+  - services/backend/packages/api/src/lib/__tests__/product-studio-guard.unit.spec.ts
+  - services/backend/packages/api/src/lib/__tests__/product-bulk-update.unit.spec.ts
+  - services/backend/packages/api/src/lib/__tests__/product-import-b2b.unit.spec.ts
+  - services/backend/packages/api/src/lib/__tests__/product-import-channels.unit.spec.ts
+  - services/backend/packages/api/src/lib/__tests__/product-master-export.unit.spec.ts
+  - client-projects/client101/changes/CHG-116.yaml
+  - client-projects/client101/evidence/CHG-116/product-studio-import-export-qc.md
+  - client-projects/client101/workflow/workflow-state.yaml
+
+outcome:
+  - Vendor Studio binds every variant seller assignment to the authenticated seller; conflicting payload seller ids are rejected with 403.
+  - Admin Studio API requires acting-for-seller permission when any variant-level seller assignment is present.
+  - Imported catalogue stock lock requires an exact one-to-one variant-id match: missing, extra, duplicate or id-less variants are rejected.
+  - Delivery note is persisted on create; omitted delivery_note on update (seller portal/CSV) preserves the existing note; bulk snapshot carries delivery_note.
+  - CSV create stock cell uses strict setSellerStock; explicit stock (including 0) must commit or the row fails and rolls back rather than reporting success with starter stock.
+  - Master import allows multiple rows for the same existing SKU when they target distinct seller offers (one row per SKU+seller); duplicate create rows and duplicate SKU+seller rows are rejected. Apply-phase create tracking catches same-batch duplicates.
+  - Master export writes exact sales channel names joined by ';' (blank when unassigned) and import resolves exact channel names/ids and multiple ';' tokens, preserving custom/multiple/unassigned channels.
+  - B2B tier CSV grammar accepts legacy min:price plus min:price:max; export appends :max when a tier has non-contiguous/finite upper bound; parse validates max and preserves gaps.
+  - Master export blanks B2C/B2B price columns when no base selling price exists, so unpriced offers round-trip; offerless variants can round-trip descriptive/media edits while pricing cells still require an offer.
+  - Apply only rows that passed Validate: UI sends approved_rows and skips uploading local files for failed rows; API rejects non-approved rows before any write/validation work.
+  - Master export preflight loads all categories/sellers/channels/product handles via pagination (no 500/200/50/2000 caps), readiness batches bounded to 4 concurrent requests and fail on missing product coverage, graph pagination handles exact boundary.
+  - URL video validation has an overall deadline across DNS + redirects and bounded cache eviction.
+  - Bulk media update syncs covers for products whose variant updates committed even if another variant write fails.
+  - Admin Studio disables Save while image/video upload/probing is in flight; deliberate channel deselection sends [] on create; option values must belong to declared axes.
+  - Studio create rolls back (soft-delete) the product if a post-create step fails; missing shipping profile during offer provisioning throws instead of silently skipping.
+  - Seller ownership uses current product_seller links; historical PRODUCT_ADD activity only grants access to genuinely unlinked legacy products.
+
+requirements:
+- id: R1
+  name: Product Studio authorization and safety
+  outcome: Vendor/admin seller assignment authorization hardened; structural locks exact; create compensation; upload/save guards; option membership.
+  status: implemented-local-qc
+- id: R2
+  name: CSV import correctness
+  outcome: Multi-seller rows, strict stock, approved-row apply, delivery-note preservation, paginated preflight.
+  status: implemented-local-qc
+- id: R3
+  name: Master export round-trip
+  outcome: Exact channels, B2B tier bounds, unpriced offers, readiness coverage/concurrency, pagination boundary.
+  status: implemented-local-qc
+- id: R4
+  name: Regression tests and harnesses
+  outcome: API unit suite 118 pass; builds pass; all Playwright harnesses pass.
+  status: pass
+
+verification_plan:
+  - Independent OpenAI GPT review of product studio/import/export (completed, FAIL findings triaged).
+  - API TypeScript check + full unit suites.
+  - Admin cleanup tests + admin/vendor production-mode builds + web typecheck.
+  - Playwright harnesses on rebuilt admin/vendor bundles.
+  - Production deploy requires explicit approval.
+
+preview_result:
+  api_typecheck: pass
+  api_unit_tests: 118-pass-14-suites
+  admin_cleanup_tests: 8-pass
+  admin_build: pass
+  vendor_build: pass
+  web_typecheck: pass
+  product_import_ui_harness: 8-of-8-pass
+  product_import_upsert_harness: 6-of-6-pass
+  update_media_harness: 4-of-4-pass
+  admin_studio_media_harness: 3-of-3-pass
+  vendor_studio_harness: 3-of-3-pass
+residual_limitations:
+  - Existing-SKU multi-step updates (seller transfer, product save, pricing, stock) are still sequential without full compensating workflow; a mid-row failure can leave partial changes reported as failed.
+  - Seller-move validation still checks reserved inventory only at apply time (not during Validate preflight).
+  - Option-axis definitions are validated and locked, but changing an existing variant's option mapping without changing axes is still not persisted/compared.
+  - MP4 validation checks container metadata/video handler/duration, not full decode; real playable-file fixtures remain a future test improvement.
+  - Specification/tag cell delimiters ('|', '=', ';') are not escaped; values containing them remain lossy on round-trip.
+  - Failed variant-write rows conservatively retain uploads (may leave unused uploads until manual cleanup).
+production_release:
+  status: not-deployed
+  reason: Awaiting explicit approval; requires medusa rebuild (API + admin/vendor dashboards). Web/experience/Flutter unchanged.
+evidence: client-projects/client101/evidence/CHG-116/product-studio-import-export-qc.md

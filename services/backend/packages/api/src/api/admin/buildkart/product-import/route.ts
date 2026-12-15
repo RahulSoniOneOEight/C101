@@ -3,10 +3,7 @@ import type {
   MedusaResponse,
 } from "@medusajs/framework/http";
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils";
-import {
-  deleteProductsWorkflow,
-  updateInventoryLevelsWorkflow,
-} from "@medusajs/core-flows";
+import { deleteProductsWorkflow } from "@medusajs/core-flows";
 import {
   StudioError,
   saveStudioProduct,
@@ -28,6 +25,7 @@ import {
   loadExistingUpdateSnapshot,
   parseGstFlag,
   planExistingSkuUpdate,
+  setSellerStock,
   type UpdatePlanContext,
 } from "../../../../lib/product-bulk-update";
 import {
@@ -82,6 +80,8 @@ type ImportRow = {
 type ImportBody = {
   mode?: "validate" | "apply";
   rows?: ImportRow[];
+  /** CSV row numbers (header = line 1) that passed Validate and may be applied. */
+  approved_rows?: number[];
 };
 
 type RowResult = {
@@ -149,24 +149,40 @@ export async function POST(
   }
 
   const query = req.scope.resolve(ContainerRegistrationKeys.QUERY);
-  const [{ data: categories }, { data: sellers }, { data: channels }] =
-    await Promise.all([
-      query.graph({
-        entity: "product_category",
-        fields: ["id", "name"],
-        pagination: { take: 500, skip: 0 },
-      }),
-      query.graph({
-        entity: "seller",
-        fields: ["id", "name", "stock_locations.id"],
-        pagination: { take: 200, skip: 0 },
-      }),
-      query.graph({
-        entity: "sales_channel",
-        fields: ["id", "name", "is_disabled"],
-        pagination: { take: 50, skip: 0 },
-      }),
-    ]);
+  const loadAll = async (
+    entity: string,
+    fields: string[],
+    pageSize = 500,
+  ): Promise<any[]> => {
+    const rows: any[] = [];
+    for (let page = 0; page < 1000; page += 1) {
+      const { data } = await query.graph({
+        entity,
+        fields,
+        pagination: { take: pageSize, skip: page * pageSize },
+      });
+      const batch = data ?? [];
+      rows.push(...batch);
+      if (batch.length < pageSize) return rows;
+    }
+    throw new StudioError(
+      500,
+      `Import preflight could not load all ${entity} rows; split the catalogue lookup before importing.`,
+    );
+  };
+  const approvedRows =
+    mode === "apply" && Array.isArray(body.approved_rows)
+      ? new Set(
+          body.approved_rows
+            .map((value) => Number(value))
+            .filter((value) => Number.isInteger(value) && value >= 2),
+        )
+      : null;
+  const [categories, sellers, channels] = await Promise.all([
+    loadAll("product_category", ["id", "name"]),
+    loadAll("seller", ["id", "name", "stock_locations.id"], 200),
+    loadAll("sales_channel", ["id", "name", "is_disabled"], 100),
+  ]);
 
   const categoryIdByName = new Map<string, string>(
     (categories ?? []).map((row: any) => [
@@ -195,16 +211,16 @@ export async function POST(
   const results: RowResult[] = [];
   // Validate used to mark both copies of a repeated SKU "ready"; apply then
   // failed the second one, so the button promised more than the file could make.
+  // Existing-SKU rows are handled per offer below: one row per SKU + seller is allowed
+  // (master export emits one row per seller offer), while create rows stay unique by SKU.
   const duplicateRows = new Set(duplicateSkuIndexes(rows));
+  const offerRowKeys = new Map<string, number>();
+  const createdSkus = new Set<string>();
 
   // Medusa derives the product handle from the title and rejects a duplicate. Titles that
   // differ only by punctuation ("2.5 µF" vs "25 µF") collide, which used to surface only
   // at apply. Check the same preview here, against the catalogue and within the file.
-  const { data: handleRows } = await query.graph({
-    entity: "product",
-    fields: ["id", "handle", "title"],
-    pagination: { take: 2000, skip: 0 },
-  });
+  const handleRows = await loadAll("product", ["id", "handle", "title"]);
   const handleOwners = new Map<string, { id: string; title: string }>(
     (handleRows ?? []).map((row: any) => [
       String(row.handle ?? "").toLowerCase(),
@@ -223,11 +239,18 @@ export async function POST(
     const sku = clean(row.variant_sku);
     const errors: string[] = [];
 
+    if (approvedRows && !approvedRows.has(rowNumber)) {
+      results.push({
+        row: rowNumber,
+        sku,
+        status: "failed",
+        errors: ["Row was not validated as ready - run Validate again before importing."],
+      });
+      continue;
+    }
     if (!sku) errors.push("variant_sku is required");
-    if (duplicateRows.has(index)) {
-      errors.push(
-        `SKU "${sku}" appears more than once in this file - keep one row per SKU`,
-      );
+    if (sku && createdSkus.has(sku)) {
+      errors.push(`SKU "${sku}" appears more than once in this file - keep one row per SKU`);
     }
 
     // Existing live variant -> update the SKU in place instead of rejecting it.
@@ -244,6 +267,28 @@ export async function POST(
     if (existingVariant?.id && existingVariant.product_id) {
       const variantId = String(existingVariant.id);
       const productId = String(existingVariant.product_id);
+      const sellerRaw = clean(row.seller);
+      const sellerKey = sellerRaw
+        ? sellerIdByName.get(sellerRaw.toLowerCase()) ??
+          sellerIdByLowerId.get(sellerRaw.toLowerCase()) ??
+          sellerRaw.toLowerCase()
+        : "*";
+      const compositeKey = `${sku.toLowerCase()}||${sellerKey}`;
+      const duplicateRow = offerRowKeys.get(compositeKey);
+      if (duplicateRow) {
+        results.push({
+          row: rowNumber,
+          sku,
+          status: "failed",
+          action: "update",
+          errors: [
+            ...errors,
+            `SKU "${sku}" appears more than once in this file for the same seller (row ${duplicateRow}) - keep one row per SKU and seller`,
+          ],
+        });
+        continue;
+      }
+      offerRowKeys.set(compositeKey, rowNumber);
       let snapshot: Awaited<ReturnType<typeof loadExistingUpdateSnapshot>> | null = null;
       try {
         snapshot = await loadExistingUpdateSnapshot(req.scope, {
@@ -363,6 +408,9 @@ export async function POST(
         errors: [...errors, `SKU "${sku}" already exists - edit that product in the studio`],
       });
       continue;
+    }
+    if (duplicateRows.has(index)) {
+      errors.push(`SKU "${sku}" appears more than once in this file - keep one row per SKU`);
     }
 
     const title = clean(row.product_title);
@@ -652,54 +700,12 @@ export async function POST(
       }
 
       if (stock.value !== null) {
-        const requestedStock = stock.value;
-        try {
-          const { data: sellerRows } = await query.graph({
-            entity: "seller",
-            fields: ["id", "stock_locations.id"],
-            filters: { id: sellerId },
-            pagination: { take: 1, skip: 0 },
-          });
-          const locationId =
-            ((sellerRows?.[0] as { stock_locations?: Array<{ id?: string }> })
-              ?.stock_locations ?? [])[0]?.id ?? null;
-          const { data: items } = await query.graph({
-            entity: "inventory_item",
-            fields: ["id"],
-            filters: { sku },
-            pagination: { take: 1, skip: 0 },
-          });
-          const inventoryItemId = (items?.[0] as { id?: string } | undefined)?.id;
-          if (locationId && inventoryItemId) {
-            const { data: levels } = await query.graph({
-              entity: "inventory_level",
-              fields: ["id"],
-              filters: {
-                inventory_item_id: inventoryItemId,
-                location_id: locationId,
-              },
-              pagination: { take: 1, skip: 0 },
-            });
-            const levelId = (levels?.[0] as { id?: string } | undefined)?.id;
-            if (levelId) {
-              await updateInventoryLevelsWorkflow(req.scope).run({
-                input: {
-                  updates: [
-                    {
-                      inventory_item_id: inventoryItemId,
-                      location_id: locationId,
-                      stocked_quantity: requestedStock,
-                    },
-                  ],
-                } as never,
-              });
-            }
-          }
-        } catch (stockError) {
-          console.warn("[product-import] stock override skipped:", (stockError as Error).message);
-        }
+        // An explicit stock cell (including 0) must be committed; otherwise the row must fail
+        // and roll back instead of silently reporting success with the starter stock.
+        await setSellerStock(req.scope, sellerId!, sku, stock.value);
       }
 
+      createdSkus.add(sku);
       results.push({
         row: rowNumber,
         sku,

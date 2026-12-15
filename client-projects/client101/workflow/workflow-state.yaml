@@ -1243,3 +1243,29 @@ active_changes:
     env_backup: .env.bak-chg115-20261215T171618Z
     services_restarted: medusa-api, medusa-worker, web, flutter
     checks: pin-guard-ok; compose-config-ok; api-health-200; app-home-200; flutter-version-200; medusa-api-healthy; web-healthy; flutter-healthy; restarts-0; live-pdp-gallery-present; live-pdp-jsonld-parse-ok; source-markers-present
+
+- change_id: CHG-116
+  status: implemented-local-qc-awaiting-release-approval
+  approval_required: true
+  implementation_authorized: true
+  production_release_authorized: false
+  scope: product-studio-import-export-qc
+  related: [CHG-112, CHG-113, CHG-114, CHG-115]
+  lane: E
+  proposal: client-projects/client101/changes/CHG-116.yaml
+  evidence: client-projects/client101/evidence/CHG-116/product-studio-import-export-qc.md
+  qc:
+    api_typecheck: pass
+    api_unit_tests: 118-pass-14-suites
+    admin_cleanup_tests: 8-pass
+    admin_build: pass
+    vendor_build: pass
+    web_typecheck: pass
+    product_import_ui_harness: 8-of-8-pass
+    product_import_upsert_harness: 6-of-6-pass
+    update_media_harness: 4-of-4-pass
+    admin_studio_media_harness: 3-of-3-pass
+    vendor_studio_harness: 3-of-3-pass
+  production_release:
+    status: not-deployed
+    reason: Awaiting explicit approval; requires medusa rebuild (API + admin/vendor dashboards).

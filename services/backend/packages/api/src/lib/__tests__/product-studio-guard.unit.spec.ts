@@ -1,4 +1,48 @@
-import { sellerProvisionReasonRequired } from "../product-studio-guard";
+import {
+  importedVariantStructureMismatch,
+  sellerProvisionReasonRequired,
+  vendorSellerAssignmentConflict,
+} from "../product-studio-guard";
+
+describe("vendorSellerAssignmentConflict", () => {
+  it("rejects a vendor payload that assigns a variant to another seller", () => {
+    expect(vendorSellerAssignmentConflict("sel_other", "sel_auth")).toBe(true);
+  });
+
+  it("allows the authenticated seller or an omitted seller id", () => {
+    expect(vendorSellerAssignmentConflict("sel_auth", "sel_auth")).toBe(false);
+    expect(vendorSellerAssignmentConflict("", "sel_auth")).toBe(false);
+    expect(vendorSellerAssignmentConflict(null, "sel_auth")).toBe(false);
+  });
+});
+
+describe("importedVariantStructureMismatch", () => {
+  it("rejects adding a new id-less variant to an imported locked product", () => {
+    expect(
+      importedVariantStructureMismatch(["var_1"], [{ id: "var_1" }, { id: null }]),
+    ).toBe(true);
+  });
+
+  it("rejects duplicates, missing ids and swapped ids", () => {
+    expect(
+      importedVariantStructureMismatch(
+        ["var_1", "var_2"],
+        [{ id: "var_1" }, { id: "var_1" }],
+      ),
+    ).toBe(true);
+    expect(importedVariantStructureMismatch(["var_1"], [{ id: null }])).toBe(true);
+    expect(importedVariantStructureMismatch(["var_1"], [{ id: "var_2" }])).toBe(true);
+  });
+
+  it("accepts an exact one-to-one existing variant set regardless of order", () => {
+    expect(
+      importedVariantStructureMismatch(
+        ["var_1", "var_2"],
+        [{ id: "var_2" }, { id: "var_1" }],
+      ),
+    ).toBe(false);
+  });
+});
 
 describe("sellerProvisionReasonRequired", () => {
   it("requires a reason when an admin provisions a seller's offer", () => {

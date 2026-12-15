@@ -51,7 +51,7 @@ const clean = (value: unknown) => String(value ?? "").trim();
 async function resolveProductCover(
   query: { graph: (input: any) => Promise<any> },
   productId: string,
-  variantUpdates: Map<
+  committedUpdates: Map<
     string,
     { variantId: string; productId: string; metadata: Record<string, unknown> }
   >,
@@ -112,7 +112,7 @@ async function resolveProductCover(
       title: variant.title ?? "",
       options,
       metadata:
-        variantUpdates.get(variant.id)?.metadata ??
+        committedUpdates.get(variant.id)?.metadata ??
         ((variant.metadata ?? {}) as Record<string, unknown>),
     };
   });
@@ -314,7 +314,12 @@ export async function POST(
 
   const warnings: string[] = [];
   const committedVariantIds = new Set<string>();
+  const committedUpdates = new Map<
+    string,
+    { variantId: string; productId: string; metadata: Record<string, unknown> }
+  >();
   let writeError: string | null = null;
+  let coverError: string | null = null;
   if (variantUpdates.size > 0) {
     try {
       for (const update of variantUpdates.values()) {
@@ -325,18 +330,25 @@ export async function POST(
           } as never,
         });
         committedVariantIds.add(update.variantId);
+        committedUpdates.set(update.variantId, update);
       }
     } catch (error) {
       writeError = (error as Error).message || String(error);
     }
 
-    if (!writeError && imageChangedProducts.size > 0) {
+    // Sync covers for products that actually committed image variants, even if a later
+    // variant write failed in another row.
+    if (imageChangedProducts.size > 0) {
       try {
         const coverUpdates: Array<{ id: string; thumbnail: string | null }> = [];
         for (const productId of imageChangedProducts) {
+          const hasCommitted = [...committedUpdates.values()].some(
+            (update) => update.productId === productId,
+          );
+          if (!hasCommitted) continue;
           coverUpdates.push({
             id: productId,
-            thumbnail: await resolveProductCover(query, productId, variantUpdates),
+            thumbnail: await resolveProductCover(query, productId, committedUpdates),
           });
         }
         if (coverUpdates.length > 0) {
@@ -345,18 +357,19 @@ export async function POST(
           });
         }
       } catch (error) {
-        writeError = `Media saved, but the product cover could not be synced: ${(error as Error).message}`;
+        coverError = `Media saved, but the product cover could not be synced: ${(error as Error).message}`;
       }
     }
   }
 
-  if (writeError) {
-    const message = writeError;
-    warnings.push(message);
+  if (writeError) warnings.push(writeError);
+  if (coverError) warnings.push(coverError);
+  const failureMessage = [writeError, coverError].filter(Boolean).join(" ");
+  if (failureMessage) {
     for (const [variantId, result] of resultByVariantId) {
       if (result.status === "updated" && !committedVariantIds.has(variantId)) {
         result.status = "failed";
-        result.errors = [`Update did not commit cleanly: ${message}`];
+        result.errors = [`Update did not commit cleanly: ${failureMessage}`];
         result.media_committed = true;
       }
     }

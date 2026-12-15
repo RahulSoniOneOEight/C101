@@ -1719,6 +1719,7 @@ export function ProductStudioForm({
     Array<{ id: string; name: string }>
   >([]);
   const [selectedChannelIds, setSelectedChannelIds] = useState<string[]>([]);
+  const [channelsTouched, setChannelsTouched] = useState(false);
   const [bulkScope, setBulkScope] = useState<"b2c" | "b2b">("b2c");
   const [bulkSelected, setBulkSelected] = useState<string[]>([]);
   const [pendingFix, setPendingFix] = useState<ReadinessIssue | null>(null);
@@ -2271,20 +2272,20 @@ export function ProductStudioForm({
   const uploadVariantVideo = async (file: File | undefined, variantIndex: number) => {
     if (!file) return;
     setMediaUploadError(null);
-    const problem = checkLocalVideo(file);
-    if (problem) {
-      setMediaUploadError(problem);
-      return;
-    }
-    const probed = await probeLocalVideoDuration(file);
-    if (probed !== null && probed > MAX_PRODUCT_VIDEO_SECONDS) {
-      setMediaUploadError(
-        `${file.name}: videos must be 5 seconds or shorter (this file is ${probed.toFixed(1)}s).`,
-      );
-      return;
-    }
     setVideoUploading(`video:${variantIndex}`);
     try {
+      const problem = checkLocalVideo(file);
+      if (problem) {
+        setMediaUploadError(problem);
+        return;
+      }
+      const probed = await probeLocalVideoDuration(file);
+      if (probed !== null && probed > MAX_PRODUCT_VIDEO_SECONDS) {
+        setMediaUploadError(
+          `${file.name}: videos must be 5 seconds or shorter (this file is ${probed.toFixed(1)}s).`,
+        );
+        return;
+      }
       const uploaded = await uploadProductVideo(file);
       setVariants((current) =>
         current.map((variant, position) =>
@@ -2602,6 +2603,13 @@ export function ProductStudioForm({
   };
 
   const save = async () => {
+    if (imageUploading !== null || videoUploading !== null) {
+      setNotice({
+        kind: "error",
+        text: "Wait for the media upload to finish before saving.",
+      });
+      return;
+    }
     if (!form.title.trim()) {
       setNotice({ kind: "error", text: "Enter a product title before saving." });
       return;
@@ -2670,7 +2678,7 @@ export function ProductStudioForm({
           : {}),
         // On create an untouched list means "use the deployment default"; only an explicit
         // selection (or an edit) is sent as-is, so a product is never published to no channel.
-        ...(selectedChannelIds.length > 0 || productId
+        ...(selectedChannelIds.length > 0 || productId || channelsTouched
           ? { sales_channel_ids: selectedChannelIds }
           : {}),
         tags,
@@ -2860,6 +2868,7 @@ export function ProductStudioForm({
     }
   };
 
+  const mediaUploading = imageUploading !== null || videoUploading !== null;
   const previewTitle = form.title.trim() || "Untitled product";
   const previewCategory =
     meta.data?.categories.find((category) => category.id === form.category_id)
@@ -2883,7 +2892,7 @@ export function ProductStudioForm({
         onSave: save,
         saving,
         dirty,
-        canSave: Boolean(form.title.trim()),
+        canSave: Boolean(form.title.trim()) && !mediaUploading,
         isNew: !productId,
       }}
     >
@@ -3154,6 +3163,7 @@ export function ProductStudioForm({
                               checked={checked}
                               disabled={disabled}
                               onChange={(event) => {
+                                setChannelsTouched(true);
                                 setSelectedChannelIds((current) =>
                                   event.target.checked
                                     ? [...current, channel.id]
@@ -4015,6 +4025,7 @@ export function ProductStudioForm({
                           isLoading={saving}
                           disabled={
                             saving ||
+                            mediaUploading ||
                             !variant.title.trim() ||
                             !variant.sku.trim() ||
                             (mode === "admin" && !variant.seller_id)
@@ -5267,6 +5278,7 @@ export function ProductStudioForm({
               disabled={
                 !form.title.trim() ||
                 saving ||
+                mediaUploading ||
                 !dirty ||
                 (!productId && createBlockers.length > 0)
               }

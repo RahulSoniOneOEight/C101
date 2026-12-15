@@ -221,11 +221,34 @@ export default function ProductImportPage() {
     };
     let requestStarted = false;
     try {
+      const approvedRowNumbers =
+        mode === "apply" && result?.mode === "validate"
+          ? new Set(
+              result.results
+                .filter((row) => row.status === "ready")
+                .map((row) => row.row),
+            )
+          : null;
+      if (mode === "apply" && (!approvedRowNumbers || approvedRowNumbers.size === 0)) {
+        throw new Error("Run Validate and fix failed rows before importing.");
+      }
       const payload = rows.map((row) => ({ ...row }));
 
       // Resolve local image/video references before the server sees the rows.
       for (const [index, row] of payload.entries()) {
         const rowNumber = index + 2;
+        const rowApproved =
+          mode !== "apply" || approvedRowNumbers === null || approvedRowNumbers.has(rowNumber);
+        if (mode === "apply" && !rowApproved) {
+          // Rows that failed Validate are not applied; leave their local files untouched.
+          delete row.image_file;
+          delete row.variant_image_file;
+          delete row.image_file_1;
+          delete row.image_file_2;
+          delete row.image_file_3;
+          delete row.video_file;
+          continue;
+        }
         const targets = [
           { column: "image_file_1", urlColumn: "image_url_1" },
           { column: "image_file_2", urlColumn: "image_url_2" },
@@ -254,7 +277,7 @@ export default function ProductImportPage() {
           const problem = checkLocalImage(file);
           if (problem) throw new Error(`Row ${rowNumber}: ${problem}`);
 
-          if (mode === "apply") {
+          if (mode === "apply" && rowApproved) {
             let uploaded = uploadedByKey.get(key);
             if (!uploaded) {
               uploaded = await uploadProductImage(file);
@@ -285,7 +308,7 @@ export default function ProductImportPage() {
               `Row ${rowNumber}: ${file.name} is ${probed.toFixed(1)}s; videos must be 5 seconds or shorter.`,
             );
           }
-          if (mode === "apply") {
+          if (mode === "apply" && rowApproved) {
             let uploaded = uploadedByKey.get(key);
             if (!uploaded) {
               const video = await uploadProductVideo(file);
@@ -313,7 +336,13 @@ export default function ProductImportPage() {
         method: "POST",
         credentials: "include",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ mode, rows: payload }),
+        body: JSON.stringify({
+          mode,
+          rows: payload,
+          ...(mode === "apply" && approvedRowNumbers
+            ? { approved_rows: Array.from(approvedRowNumbers) }
+            : {}),
+        }),
       });
       const body = (await response.json().catch(() => ({}))) as
         | ImportResponse

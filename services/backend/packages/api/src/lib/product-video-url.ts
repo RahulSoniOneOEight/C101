@@ -28,11 +28,41 @@ export type LookupAll = (hostname: string) => Promise<LookupAddress[]>;
 const MAX_REDIRECTS = 3;
 const REQUEST_TIMEOUT_MS = 10_000;
 const SUCCESS_CACHE_MS = 2 * 60 * 1000;
+const MAX_CACHE_ENTRIES = 200;
 
 const validatedCache = new Map<string, { durationSeconds: number; expiresAt: number }>();
 
 export function clearProductVideoUrlCache(): void {
   validatedCache.clear();
+}
+
+function cacheSuccess(url: string, durationSeconds: number): void {
+  const now = Date.now();
+  for (const [key, entry] of validatedCache) {
+    if (entry.expiresAt <= now) validatedCache.delete(key);
+  }
+  while (validatedCache.size >= MAX_CACHE_ENTRIES) {
+    const oldest = validatedCache.keys().next().value;
+    if (oldest === undefined) break;
+    validatedCache.delete(oldest);
+  }
+  validatedCache.set(url, { durationSeconds, expiresAt: now + SUCCESS_CACHE_MS });
+}
+
+function withTimeout<T>(promise: Promise<T>, ms: number, message: string): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(message)), Math.max(1, ms));
+    promise.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (error) => {
+        clearTimeout(timer);
+        reject(error);
+      },
+    );
+  });
 }
 
 function ipv4Blocked(octets: number[]): boolean {
@@ -253,10 +283,22 @@ export async function validateProductVideoUrl(
 
   const timeoutMs = options.timeoutMs ?? REQUEST_TIMEOUT_MS;
   const lookupAll = options.lookupAll ?? defaultLookupAll;
+  // One overall deadline covers DNS + every redirect hop, not just each socket.
+  const deadline = Date.now() + timeoutMs * (MAX_REDIRECTS + 1);
   let current = url;
   for (let redirects = 0; redirects <= MAX_REDIRECTS; redirects += 1) {
-    const addresses = await resolveSafeAddresses(current.hostname, lookupAll);
-    const result = await fetchOnce(current, addresses, timeoutMs);
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) throw new Error("Video URL request timed out.");
+    const addresses = await withTimeout(
+      resolveSafeAddresses(current.hostname, lookupAll),
+      remaining,
+      "Video URL request timed out.",
+    );
+    const result = await fetchOnce(
+      current,
+      addresses,
+      Math.max(1, Math.min(timeoutMs, deadline - Date.now())),
+    );
     if (result.status >= 300 && result.status < 400) {
       const location = result.headers.location;
       if (!location) {
@@ -281,10 +323,7 @@ export async function validateProductVideoUrl(
       continue;
     }
     const { durationSeconds } = validateRemoteVideoBuffer(result.buffer);
-    validatedCache.set(trimmed, {
-      durationSeconds,
-      expiresAt: Date.now() + SUCCESS_CACHE_MS,
-    });
+    cacheSuccess(trimmed, durationSeconds);
     return { url: trimmed, durationSeconds };
   }
   throw new Error("Video URL redirected too many times.");

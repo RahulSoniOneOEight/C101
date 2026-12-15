@@ -78,6 +78,39 @@ describe("resolveImportChannels", () => {
     if (!result.ok) expect(result.error).toContain("not recognised");
   });
 
+  it("resolves exact channel names and multiple exact names for master round-trips", () => {
+    const channels = [
+      { id: "sc_default", name: "Default Sales Channel" },
+      { id: "sc_custom", name: "Contractors" },
+      { id: "sc_b2b", name: "B2B Trade" },
+    ];
+    expect(
+      resolveImportChannels({ requested: "Contractors", channels }),
+    ).toEqual({ ok: true, ids: ["sc_custom"] });
+    expect(
+      resolveImportChannels({
+        requested: "Contractors; B2B Trade",
+        channels,
+      }),
+    ).toEqual({ ok: true, ids: ["sc_custom", "sc_b2b"] });
+    expect(
+      resolveImportChannels({ requested: "sc_custom", channels }),
+    ).toEqual({ ok: true, ids: ["sc_custom"] });
+  });
+
+  it("rejects a disabled or unknown exact channel name", () => {
+    const channels = [
+      { id: "sc_off", name: "Old Channel", is_disabled: true },
+      { id: "sc_on", name: "Contractors" },
+    ];
+    expect(
+      resolveImportChannels({ requested: "Old Channel", channels }).ok,
+    ).toBe(false);
+    expect(
+      resolveImportChannels({ requested: "Contractors; Missing", channels }).ok,
+    ).toBe(false);
+  });
+
   it("rejects a deployment with no sales channel", () => {
     const result = resolveImportChannels({ requested: "b2c", channels: [] });
     expect(result.ok).toBe(false);
@@ -133,6 +166,7 @@ describe("parseImportStock", () => {
     // Number() alone would read these as 1000 and 16.
     expect(parseImportStock("1e3").error).toContain("whole number");
     expect(parseImportStock("0x10").error).toContain("whole number");
+    expect(parseImportStock("999999999999999999999999").error).toContain("too large");
   });
 });
 

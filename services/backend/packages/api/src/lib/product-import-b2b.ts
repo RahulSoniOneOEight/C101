@@ -19,15 +19,27 @@ const moneyMinor = (value: string) => {
   return Number.isFinite(amount) && amount > 0 ? Math.round(amount * 100) : null;
 };
 
-/** "5:950|10:900" -> tiers with computed ranges; malformed entries are errors, never silently dropped. */
+/**
+ * "5:950|10:900" -> contiguous tiers; "10:950:20" carries an explicit finite upper bound
+ * so master export/import preserves gaps and capped final tiers. Malformed entries are errors.
+ */
 export function parseImportTiers(raw: string): {
   tiers: B2bTierInput[];
   errors: string[];
 } {
-  const tiers: B2bTierInput[] = [];
+  const parsed: Array<{
+    min_quantity: number;
+    max_quantity: number | null | undefined;
+    amount: number;
+  }> = [];
   const errors: string[] = [];
   for (const entry of raw.split("|").map((value) => value.trim()).filter(Boolean)) {
-    const [minRaw, amountRaw] = entry.split(":");
+    const parts = entry.split(":");
+    if (parts.length > 3) {
+      errors.push(`B2B tier "${entry}" must use min:price or min:price:max.`);
+      continue;
+    }
+    const [minRaw, amountRaw, maxRaw] = parts;
     const min = Number(clean(minRaw));
     const amount = Number(clean(amountRaw));
     if (!Number.isInteger(min) || min < 2) {
@@ -38,12 +50,32 @@ export function parseImportTiers(raw: string): {
       errors.push(`B2B tier "${entry}" must have a positive price.`);
       continue;
     }
-    tiers.push({ min_quantity: min, max_quantity: null, amount: Math.round(amount * 100) });
+    let max: number | null | undefined;
+    if (parts.length === 3) {
+      const rawMax = clean(maxRaw);
+      max = rawMax ? Number(rawMax) : null;
+      if (max !== null && (!Number.isInteger(max) || max < min)) {
+        errors.push(`B2B tier "${entry}" maximum must be a whole number at least ${min}.`);
+        continue;
+      }
+    }
+    parsed.push({
+      min_quantity: min,
+      max_quantity: max,
+      amount: Math.round(amount * 100),
+    });
   }
-  tiers.sort((left, right) => left.min_quantity - right.min_quantity);
-  tiers.forEach((tier, index, all) => {
-    tier.max_quantity = index < all.length - 1 ? all[index + 1].min_quantity - 1 : null;
-  });
+  parsed.sort((left, right) => left.min_quantity - right.min_quantity);
+  const tiers: B2bTierInput[] = parsed.map((tier, index, all) => ({
+    min_quantity: tier.min_quantity,
+    max_quantity:
+      tier.max_quantity === undefined
+        ? index < all.length - 1
+          ? all[index + 1].min_quantity - 1
+          : null
+        : tier.max_quantity,
+    amount: tier.amount,
+  }));
   return { tiers, errors };
 }
 
