@@ -209,10 +209,13 @@ function CreateCategoryForm() {
         <div className="mx-auto flex w-full max-w-[720px] flex-col gap-6 px-4 py-8 sm:px-6 sm:py-10">
           <div>
             <Heading level="h2">
-              {isChild ? `New subcategory of ${selectedParent?.name ?? "…"}` : "New category"}
+              {isChild ? `New subcategory of ${selectedParent?.name ?? "…"}` : "New top-level category"}
             </Heading>
+            <Text size="small" className="mt-1 text-ui-fg-base" data-testid="category-create-steps">
+              1. Name the category · 2. Check the URL handle · 3. Choose top level or a parent category
+            </Text>
             <Text size="small" className="mt-1 text-ui-fg-subtle">
-              Choose the parent here. Categories have two levels; reorder them separately in Edit ranking.
+              Categories have two levels. You can reorder them later in Edit ranking.
             </Text>
           </div>
           {tree.isPending ? (
@@ -236,33 +239,6 @@ function CreateCategoryForm() {
                   </Button>
                 </div>
               ) : null}
-              <div className="flex flex-col gap-2">
-                <Label htmlFor="category-parent">Parent category</Label>
-                <Select
-                  value={isChild ? parentId : ROOT_PARENT}
-                  onValueChange={(value) => {
-                    setParentId(value);
-                    setFailure(null);
-                    setServerConflict(null);
-                  }}
-                  disabled={create.isPending || tree.isFetching}
-                >
-                  <Select.Trigger id="category-parent" data-testid="category-parent">
-                    <Select.Value placeholder="Choose a parent" />
-                  </Select.Trigger>
-                  <Select.Content>
-                    <Select.Item value={ROOT_PARENT}>None — top-level category</Select.Item>
-                    {roots.map((category) => (
-                      <Select.Item key={category.id} value={category.id}>
-                        {category.name}
-                      </Select.Item>
-                    ))}
-                  </Select.Content>
-                </Select>
-                <Text size="small" className="text-ui-fg-subtle">
-                  Only top-level categories can be parents; storefront aisles have two levels.
-                </Text>
-              </div>
               <div className="flex flex-col gap-2">
                 <Label htmlFor="category-name">
                   Name <span aria-hidden="true">*</span>
@@ -313,7 +289,8 @@ function CreateCategoryForm() {
                   </Text>
                 ) : (
                   <Text id="category-handle-hint" size="small" className="text-ui-fg-subtle">
-                    Suggested from the name. Existing links may rely on this handle later.
+                    Suggested from the name. This becomes the storefront URL path; changing it later can
+                    break existing links.
                   </Text>
                 )}
                 {conflict ? (
@@ -324,6 +301,34 @@ function CreateCategoryForm() {
                     </Link>
                   </Text>
                 ) : null}
+              </div>
+              <div className="flex flex-col gap-2">
+                <Label htmlFor="category-parent">Parent category</Label>
+                <Select
+                  value={isChild ? parentId : ROOT_PARENT}
+                  onValueChange={(value) => {
+                    setParentId(value);
+                    setFailure(null);
+                    setServerConflict(null);
+                  }}
+                  disabled={create.isPending || tree.isFetching}
+                >
+                  <Select.Trigger id="category-parent" data-testid="category-parent">
+                    <Select.Value placeholder="Choose a parent" />
+                  </Select.Trigger>
+                  <Select.Content>
+                    <Select.Item value={ROOT_PARENT}>Top-level category (no parent)</Select.Item>
+                    {roots.map((category) => (
+                      <Select.Item key={category.id} value={category.id}>
+                        {category.name}
+                      </Select.Item>
+                    ))}
+                  </Select.Content>
+                </Select>
+                <Text size="small" className="text-ui-fg-subtle">
+                  Keep this as a top-level category for a main aisle, or choose a category to make this a
+                  subcategory under it. Only top-level categories can be parents.
+                </Text>
               </div>
               <div className="flex flex-col gap-2">
                 <Label htmlFor="category-description">Description (optional)</Label>

@@ -25,6 +25,7 @@ import { loadFinancialReports } from "./tryton/financial-reports.js";
 import { loadStockValuation } from "./tryton/stock-valuation.js";
 import {
   exportFinancialReports,
+  exportGstReturns,
   exportStockValuation,
 } from "./tryton/report-exports.js";
 import { TrytonErp } from "./tryton/erp.js";
@@ -55,6 +56,14 @@ import { FinanceConfigStore } from "./store/finance-config-store.js";
 import { DEFAULT_TCS_RATE_BPS, formatRatePercent } from "./finance/tax-config.js";
 import { buildJournalPosting } from "./finance/journal-entry.js";
 import { buildAgeingReport, parseTrytonMinor, type AgeingSourceLine, type AgeingKind } from "./finance/ageing.js";
+import {
+  buildGstReturns,
+  ordersFromOrderGroups,
+  resolveStateCode,
+  type GstOrderGroupInput,
+  type GstProductInfo,
+  type GstReturnsReport,
+} from "./finance/gst-returns.js";
 import {
   generatePickupOtp,
   hashPickupOtp,
@@ -4474,6 +4483,77 @@ function parseCheckoutFields(
 
 /** Fallback until sellers supply a product-level GST rate. */
 const DEFAULT_GST_RATE_PERCENT = 18;
+/** Default GST state for the marketplace seller of record (Rajasthan / 08). */
+const DEFAULT_GST_SELLER_STATE = "08";
+
+/**
+ * GST returns pack loader (Phase 1.1): completed order groups for the period from the sales
+ * register, enriched with product HSN/GST metadata from the store catalogue.
+ */
+async function loadGstReturnsPack(input: {
+  period: string;
+  sellerState?: string | null;
+}): Promise<{ report: GstReturnsReport; orderGroupsScanned: number; productLookups: number }> {
+  const refs = await correlation.list(1000);
+  const groups: GstOrderGroupInput[] = [];
+  const productIds = new Set<string>();
+  for (const ref of refs) {
+    const group = ref.medusa_order_group;
+    if (!group || typeof group !== "object") continue;
+    const record = group as Record<string, unknown>;
+    const groupCreated = typeof record.created_at === "string" ? record.created_at : "";
+    const rawCreated: unknown = ref.created_at;
+    const refCreated =
+      rawCreated instanceof Date ? rawCreated.toISOString() : String(rawCreated ?? "");
+    const createdAt = groupCreated || refCreated;
+    if (createdAt.slice(0, 7) !== input.period) continue;
+    const candidate = { ...record, created_at: createdAt } as GstOrderGroupInput;
+    groups.push(candidate);
+    if (Array.isArray(candidate.lines)) {
+      for (const line of candidate.lines as Array<Record<string, unknown>>) {
+        if (typeof line.product_id === "string" && line.product_id) productIds.add(line.product_id);
+      }
+    }
+  }
+  const productInfo = new Map<string, GstProductInfo>();
+  let productLookups = 0;
+  for (const productId of productIds) {
+    try {
+      const product = await medusa.getProduct(productId);
+      productLookups += 1;
+      const meta = (product.metadata ?? {}) as Record<string, unknown>;
+      const info: GstProductInfo = {
+        hsn: typeof meta.hsn_code === "string" ? meta.hsn_code : null,
+        gstRate:
+          typeof meta.gst_rate === "number" || typeof meta.gst_rate === "string"
+            ? meta.gst_rate
+            : null,
+        uom: typeof meta.unit_of_measure === "string" ? meta.unit_of_measure : null,
+        title: product.title,
+      };
+      productInfo.set(productId, info);
+      for (const variant of product.variants ?? []) {
+        if (variant.sku) productInfo.set(variant.sku, info);
+      }
+    } catch {
+      // Catalogue lookup unavailable: fall back to defaults and warnings for this product.
+    }
+  }
+  const sellerStateCode =
+    resolveStateCode(input.sellerState) ??
+    resolveStateCode(process.env.BAZARBEE_SELLER_STATE_CODE) ??
+    DEFAULT_GST_SELLER_STATE;
+  const built = ordersFromOrderGroups(groups, productInfo, {
+    period: input.period,
+    sellerStateCode,
+  });
+  const report = buildGstReturns(built.orders, {
+    period: input.period,
+    sellerStateCode,
+    warnings: built.warnings,
+  });
+  return { report, orderGroupsScanned: groups.length, productLookups };
+}
 
 async function productGstRate(
   productId: unknown,
@@ -8633,6 +8713,60 @@ ${input.body}
       });
     } catch (error) {
       return problem(502, "ageing-report-failed", (error as Error).message);
+    }
+  }
+
+  // GST returns pack (Phase 1.1): outward supplies register, HSN summary, GSTR-3B working.
+  if (url.pathname === "/v1/admin/finance/gst/returns" && req.method === "GET") {
+    const operator = await requireAnyRole(req, ["super_admin", "finance_operator"]);
+    if ("response" in operator) return operator.response;
+    const period = (url.searchParams.get("period") ?? currentPeriod()).slice(0, 7);
+    if (!/^\d{4}-\d{2}$/.test(period)) {
+      return problem(400, "invalid-period", "period must be YYYY-MM.");
+    }
+    const sellerState = url.searchParams.get("seller_state")?.trim() || undefined;
+    if (sellerState && !resolveStateCode(sellerState)) {
+      return problem(400, "invalid-seller-state", "seller_state must be a GST state code or name.");
+    }
+    try {
+      const loaded = await loadGstReturnsPack({ period, sellerState });
+      return json({
+        ...loaded.report,
+        source: "sales_register",
+        order_groups_scanned: loaded.orderGroupsScanned,
+        product_lookups: loaded.productLookups,
+        test_data: config.environment !== "production",
+        correlation_id: cid,
+      });
+    } catch (error) {
+      return problem(502, "gst-returns-failed", (error as Error).message);
+    }
+  }
+
+  if (url.pathname === "/v1/admin/finance/gst/returns/export" && req.method === "GET") {
+    const operator = await requireAnyRole(req, ["super_admin", "finance_operator"]);
+    if ("response" in operator) return operator.response;
+    const period = (url.searchParams.get("period") ?? currentPeriod()).slice(0, 7);
+    if (!/^\d{4}-\d{2}$/.test(period)) {
+      return problem(400, "invalid-period", "period must be YYYY-MM.");
+    }
+    const sellerState = url.searchParams.get("seller_state")?.trim() || undefined;
+    if (sellerState && !resolveStateCode(sellerState)) {
+      return problem(400, "invalid-seller-state", "seller_state must be a GST state code or name.");
+    }
+    const rawFormat = (url.searchParams.get("format") ?? "xlsx").trim().toLowerCase();
+    const format =
+      rawFormat === "xlsx" || rawFormat === "csv" || rawFormat === "hsn-csv" || rawFormat === "tax-csv"
+        ? rawFormat
+        : null;
+    if (!format) {
+      return problem(400, "invalid-format", "format must be xlsx, csv, hsn-csv or tax-csv.");
+    }
+    try {
+      const loaded = await loadGstReturnsPack({ period, sellerState });
+      return attachment(await exportGstReturns(loaded.report, format));
+    } catch (error) {
+      return problem(502, "gst-returns-export-failed", (error as Error).message);
     }
   }
 

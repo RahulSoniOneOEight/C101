@@ -2,9 +2,9 @@ import { SquaresPlus } from "@medusajs/icons";
 import type { RouteConfig } from "@mercurjs/dashboard-sdk";
 import { Navigate } from "react-router-dom";
 
-// Merchandising is the storefront composition surface: Banners, Storefront layouts and
-// Bought together. The individual content types live under Editorial, so this group
-// holds exactly the three composition editors.
+// Merchandising is the storefront composition surface: Banners, Storefront layouts,
+// Bought together and Job prompts. Category presentation lives under Catalog with the
+// Categories module; individual editorial content types live under Editorial.
 // eslint-disable-next-line react-refresh/only-export-components
 export const config: RouteConfig = {
   label: "Merchandising",

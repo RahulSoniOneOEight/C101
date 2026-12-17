@@ -3,6 +3,12 @@ import { PDFDocument, StandardFonts, rgb } from "pdf-lib";
 
 import type { FinancialReports } from "./financial-reports.js";
 import type { StockValuationReport } from "./stock-valuation.js";
+import {
+  gstHsnCsv,
+  gstOutwardCsv,
+  gstTaxSummaryCsv,
+  type GstReturnsReport,
+} from "../finance/gst-returns.js";
 
 const XLSX_CONTENT_TYPE =
   "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
@@ -549,5 +555,219 @@ export async function exportStockValuation(
     body: new Uint8Array(buffer as ArrayBuffer),
     contentType: XLSX_CONTENT_TYPE,
     filename: `${base}.xlsx`,
+  };
+}
+
+const CSV_CONTENT_TYPE = "text/csv; charset=utf-8";
+
+function gstWorkbook(report: GstReturnsReport): ExcelJS.Workbook {
+  const workbook = new ExcelJS.Workbook();
+  workbook.creator = "BazarBee finance";
+  workbook.created = new Date();
+
+  const register = workbook.addWorksheet("Outward Supplies");
+  register.columns = [
+    { header: "GSTIN", key: "gstin", width: 18 },
+    { header: "Buyer", key: "buyer", width: 26 },
+    { header: "Invoice No", key: "invoice", width: 20 },
+    { header: "Invoice Date", key: "date", width: 13 },
+    { header: "Type", key: "type", width: 8 },
+    { header: "POS", key: "pos", width: 8 },
+    { header: "Inter-state", key: "inter", width: 11 },
+    { header: "SKU", key: "sku", width: 26 },
+    { header: "Description", key: "desc", width: 32 },
+    { header: "HSN/SAC", key: "hsn", width: 12 },
+    { header: "UOM", key: "uom", width: 8 },
+    { header: "Qty", key: "qty", width: 8 },
+    { header: "Rate %", key: "rate", width: 8 },
+    { header: "Invoice Value (INR)", key: "gross", width: 16 },
+    { header: "Taxable (INR)", key: "taxable", width: 14 },
+    { header: "CGST (INR)", key: "cgst", width: 12 },
+    { header: "SGST (INR)", key: "sgst", width: 12 },
+    { header: "IGST (INR)", key: "igst", width: 12 },
+    { header: "Cess (INR)", key: "cess", width: 10 },
+    { header: "Total Tax (INR)", key: "tax", width: 14 },
+  ];
+  for (const doc of report.documents) {
+    for (const line of doc.lines) {
+      register.addRow({
+        gstin: doc.gstin ?? "",
+        buyer: doc.buyerName ?? "",
+        invoice: doc.orderRef,
+        date: doc.invoiceDate,
+        type: doc.supplyType,
+        pos: doc.placeOfSupplyCode,
+        inter: doc.interState ? "Y" : "N",
+        sku: line.sku,
+        desc: line.title,
+        hsn: line.hsn,
+        uom: line.uom,
+        qty: line.quantity,
+        rate: line.ratePercent,
+        gross: amount(line.grossMinor),
+        taxable: amount(line.taxableMinor),
+        cgst: amount(line.cgstMinor),
+        sgst: amount(line.sgstMinor),
+        igst: amount(line.igstMinor),
+        cess: amount(line.cessMinor),
+        tax: amount(line.taxMinor),
+      });
+    }
+  }
+  register.addRow({
+    invoice: "Total",
+    gross: amount(report.totals.grossMinor),
+    taxable: amount(report.totals.taxableMinor),
+    cgst: amount(report.totals.cgstMinor),
+    sgst: amount(report.totals.sgstMinor),
+    igst: amount(report.totals.igstMinor),
+    cess: amount(report.totals.cessMinor),
+    tax: amount(report.totals.taxMinor),
+  });
+  register.getRow(register.rowCount).font = { bold: true };
+  for (const col of ["gross", "taxable", "cgst", "sgst", "igst", "cess", "tax"]) {
+    register.getColumn(col).numFmt = "#,##0.00";
+  }
+  styleHeader(register);
+
+  const hsn = workbook.addWorksheet("HSN Summary");
+  hsn.columns = [
+    { header: "HSN/SAC", key: "hsn", width: 14 },
+    { header: "UOM", key: "uom", width: 8 },
+    { header: "Rate %", key: "rate", width: 8 },
+    { header: "Quantity", key: "qty", width: 12 },
+    { header: "Lines", key: "lines", width: 8 },
+    { header: "Taxable (INR)", key: "taxable", width: 16 },
+    { header: "CGST (INR)", key: "cgst", width: 12 },
+    { header: "SGST (INR)", key: "sgst", width: 12 },
+    { header: "IGST (INR)", key: "igst", width: 12 },
+    { header: "Cess (INR)", key: "cess", width: 10 },
+    { header: "Total Tax (INR)", key: "tax", width: 14 },
+    { header: "Gross Value (INR)", key: "gross", width: 16 },
+  ];
+  for (const row of report.hsnSummary) {
+    hsn.addRow({
+      hsn: row.hsn,
+      uom: row.uom,
+      rate: row.ratePercent,
+      qty: row.quantity,
+      lines: row.lineCount,
+      taxable: amount(row.taxableMinor),
+      cgst: amount(row.cgstMinor),
+      sgst: amount(row.sgstMinor),
+      igst: amount(row.igstMinor),
+      cess: amount(row.cessMinor),
+      tax: amount(row.taxMinor),
+      gross: amount(row.grossMinor),
+    });
+  }
+  const hsnTotals = report.hsnSummary.reduce(
+    (sum, row) => {
+      sum.taxable += row.taxableMinor;
+      sum.cgst += row.cgstMinor;
+      sum.sgst += row.sgstMinor;
+      sum.igst += row.igstMinor;
+      sum.cess += row.cessMinor;
+      sum.tax += row.taxMinor;
+      sum.gross += row.grossMinor;
+      return sum;
+    },
+    { taxable: 0, cgst: 0, sgst: 0, igst: 0, cess: 0, tax: 0, gross: 0 },
+  );
+  hsn.addRow({
+    hsn: "Total",
+    taxable: amount(hsnTotals.taxable),
+    cgst: amount(hsnTotals.cgst),
+    sgst: amount(hsnTotals.sgst),
+    igst: amount(hsnTotals.igst),
+    cess: amount(hsnTotals.cess),
+    tax: amount(hsnTotals.tax),
+    gross: amount(hsnTotals.gross),
+  });
+  hsn.getRow(hsn.rowCount).font = { bold: true };
+  for (const col of ["taxable", "cgst", "sgst", "igst", "cess", "tax", "gross"]) {
+    hsn.getColumn(col).numFmt = "#,##0.00";
+  }
+  styleHeader(hsn);
+
+  const tax = workbook.addWorksheet("Tax Summary (3B)");
+  tax.columns = [
+    { header: "Section", key: "section", width: 46 },
+    { header: "Rate %", key: "rate", width: 8 },
+    { header: "Lines", key: "lines", width: 8 },
+    { header: "Taxable (INR)", key: "taxable", width: 16 },
+    { header: "CGST (INR)", key: "cgst", width: 12 },
+    { header: "SGST (INR)", key: "sgst", width: 12 },
+    { header: "IGST (INR)", key: "igst", width: 12 },
+    { header: "Cess (INR)", key: "cess", width: 10 },
+    { header: "Total Tax (INR)", key: "tax", width: 14 },
+    { header: "Gross Value (INR)", key: "gross", width: 16 },
+  ];
+  for (const row of report.taxSummary.byRate) {
+    tax.addRow({
+      section: report.taxSummary.section,
+      rate: row.ratePercent,
+      lines: row.lineCount,
+      taxable: amount(row.taxableMinor),
+      cgst: amount(row.cgstMinor),
+      sgst: amount(row.sgstMinor),
+      igst: amount(row.igstMinor),
+      cess: amount(row.cessMinor),
+      tax: amount(row.taxMinor),
+      gross: amount(row.grossMinor),
+    });
+  }
+  const taxTotals = report.taxSummary.totals;
+  tax.addRow({
+    section: "Total",
+    lines: report.totals.lineCount,
+    taxable: amount(taxTotals.taxableMinor),
+    cgst: amount(taxTotals.cgstMinor),
+    sgst: amount(taxTotals.sgstMinor),
+    igst: amount(taxTotals.igstMinor),
+    cess: amount(taxTotals.cessMinor),
+    tax: amount(taxTotals.taxMinor),
+    gross: amount(taxTotals.grossMinor),
+  });
+  tax.getRow(tax.rowCount).font = { bold: true };
+  for (const col of ["taxable", "cgst", "sgst", "igst", "cess", "tax", "gross"]) {
+    tax.getColumn(col).numFmt = "#,##0.00";
+  }
+  styleHeader(tax);
+
+  return workbook;
+}
+
+export async function exportGstReturns(
+  report: GstReturnsReport,
+  format: "xlsx" | "csv" | "hsn-csv" | "tax-csv",
+): Promise<ReportExport> {
+  if (format === "csv") {
+    return {
+      body: new TextEncoder().encode(gstOutwardCsv(report)),
+      contentType: CSV_CONTENT_TYPE,
+      filename: `gstr1-outward-supplies-${report.period}.csv`,
+    };
+  }
+  if (format === "hsn-csv") {
+    return {
+      body: new TextEncoder().encode(gstHsnCsv(report)),
+      contentType: CSV_CONTENT_TYPE,
+      filename: `gstr1-hsn-summary-${report.period}.csv`,
+    };
+  }
+  if (format === "tax-csv") {
+    return {
+      body: new TextEncoder().encode(gstTaxSummaryCsv(report)),
+      contentType: CSV_CONTENT_TYPE,
+      filename: `gstr3b-outward-tax-${report.period}.csv`,
+    };
+  }
+  const workbook = gstWorkbook(report);
+  const buffer = await workbook.xlsx.writeBuffer();
+  return {
+    body: new Uint8Array(buffer as ArrayBuffer),
+    contentType: XLSX_CONTENT_TYPE,
+    filename: `gst-returns-${report.period}.xlsx`,
   };
 }

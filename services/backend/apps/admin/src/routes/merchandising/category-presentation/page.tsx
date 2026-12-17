@@ -4,16 +4,15 @@ import { ContentPropertyPage } from "../../content/content-property-page";
 /**
  * Category presentation — per-aisle label, supporting copy, description, icon, hero alt and banners.
  *
- * It lives under Merchandising with the other storefront-composition surfaces (Banners, Storefront
- * layouts, Job prompts) rather than under Editorial. Editorial holds things that are written once
- * and read as content (product editorial, collections, help articles); this page decorates the
- * catalogue that Merchandising composes, and editors look for it where the tiles are managed.
+ * Categories are managed in one place: it belongs under Catalog (Catalogue), alongside Categories
+ * and Collections, not under Merchandising. The URL path stays `/merchandising/category-presentation`
+ * so existing bookmarks, content-model links and CMS editors keep working.
  */
 // eslint-disable-next-line react-refresh/only-export-components
 export const config: RouteConfig = {
   label: "Category presentation",
-  rank: 5,
-  nested: "/merchandising",
+  rank: 6,
+  nested: "/products",
 };
 
 export default function CategoryPresentationPage() {
