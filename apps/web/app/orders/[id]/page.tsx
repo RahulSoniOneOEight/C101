@@ -98,6 +98,52 @@ export default async function OrderDetailPage({
               {order.pickup.address_note ??
                 "The seller will share the exact pickup address after order confirmation."}
             </p>
+            {order.pickup_status ? (
+              <div className="status-block">
+                <div className="card-row">
+                  <strong>
+                    {order.pickup_status === "ready_for_pickup"
+                      ? "Ready for pickup"
+                      : order.pickup_status === "collected"
+                        ? "Collected"
+                        : order.pickup_status === "cancelled"
+                          ? "Pickup cancelled"
+                          : "Awaiting pickup"}
+                  </strong>
+                </div>
+                {order.pickup_status === "awaiting_pickup" ? (
+                  <p className="muted">
+                    The seller is preparing your order. We will email your 6-digit collection code
+                    when it is ready.
+                  </p>
+                ) : null}
+                {order.pickup_status === "ready_for_pickup" ? (
+                  <p className="muted">
+                    Show the 6-digit collection code emailed to {order.pickup_otp_sent_to ?? "your email"} to the
+                    seller at pickup
+                    {order.pickup_otp_expires_at
+                      ? ` (valid until ${new Date(order.pickup_otp_expires_at).toLocaleString("en-IN", {
+                          dateStyle: "medium",
+                          timeStyle: "short",
+                        })})`
+                      : ""}
+                    . Do not share the code before you collect.
+                  </p>
+                ) : null}
+                {order.pickup_status === "collected" ? (
+                  <p className="muted">
+                    Collected
+                    {order.pickup_collected_at
+                      ? ` on ${new Date(order.pickup_collected_at).toLocaleString("en-IN", {
+                          dateStyle: "medium",
+                          timeStyle: "short",
+                        })}`
+                      : ""}
+                    . Thank you.
+                  </p>
+                ) : null}
+              </div>
+            ) : null}
             <p className="muted">
               Payment: {order.payment_method === "pay_at_pickup"
                 ? "cash or UPI at pickup"

@@ -50,6 +50,17 @@ import {
 import { GuestCheckoutStore } from "./store/guest-checkout-store.js";
 import { CodStore, currentPeriod, type CodOrderDue } from "./store/cod-store.js";
 import { PickupStore, type PickupResolution } from "./store/pickup-store.js";
+import { PickupOrderStore, type PickupOrder, type PickupOrderSeed } from "./store/pickup-order-store.js";
+import {
+  generatePickupOtp,
+  hashPickupOtp,
+  maskBuyerEmail,
+  pickupActionProblem,
+  verifyPickupOtp,
+  PICKUP_OTP_TTL_MS,
+  PICKUP_OTP_MAX_ATTEMPTS,
+} from "./pickup/lifecycle.js";
+import { buildPickupReadyEmail } from "./email/pickup-ready.js";
 import { buildPickupImport } from "./pickup/importer.js";
 import { decidePickup, type PickupDecision } from "./pickup/coverage-mode.js";
 import {
@@ -230,6 +241,7 @@ const correlation = new CorrelationStore(config.experienceDatabaseUrl);
 const guestCheckout = new GuestCheckoutStore(config.experienceDatabaseUrl);
 const codStore = new CodStore(config.experienceDatabaseUrl);
 const pickupStore = new PickupStore(config.experienceDatabaseUrl);
+const pickupOrderStore = new PickupOrderStore(config.experienceDatabaseUrl);
 const events = new EventStore(config.experienceDatabaseUrl);
 const reservations = new ReservationStore(config.experienceDatabaseUrl);
 const inventoryRequests = new InventoryRequestStore(config.experienceDatabaseUrl);
@@ -3647,6 +3659,154 @@ async function syncPickupShippingAddress(
       ...(address.phone ? { phone: address.phone } : {}),
     },
   });
+}
+
+/** Build the pickup lifecycle seed for a pickup order from its correlation snapshot. */
+function pickupOrderSeedFromCorrelation(record: CorrelationRecord): PickupOrderSeed | null {
+  const group = record.medusa_order_group;
+  if (!record.medusa_order_group_id || !group || typeof group !== "object") return null;
+  if (group.fulfilment_mode !== "pickup") return null;
+  const pickup =
+    group.pickup && typeof group.pickup === "object" && !Array.isArray(group.pickup)
+      ? (group.pickup as Record<string, unknown>)
+      : null;
+  const lines = Array.isArray(group.lines) ? (group.lines as Array<Record<string, unknown>>) : [];
+  const sellerId =
+    (typeof pickup?.seller_id === "string" && pickup.seller_id) ||
+    (lines.find((line) => typeof line.seller_id === "string")?.seller_id as string | undefined) ||
+    null;
+  if (!sellerId) return null;
+  const guest = group.guest_contact as { email?: string; mobile?: string } | undefined;
+  const address =
+    group.shipping_address && typeof group.shipping_address === "object"
+      ? (group.shipping_address as Record<string, unknown>)
+      : null;
+  const buyerName =
+    [address?.first_name, address?.last_name]
+      .filter((part): part is string => typeof part === "string" && part.trim().length > 0)
+      .join(" ")
+      .trim() || null;
+  const amounts =
+    group.amounts && typeof group.amounts === "object"
+      ? (group.amounts as { total?: unknown })
+      : null;
+  const totalMinor = Number(amounts?.total ?? 0);
+  return {
+    orderGroupId: record.medusa_order_group_id,
+    orderId: record.medusa_order_group_id,
+    orderNumber: typeof group.customer_reference === "string" ? group.customer_reference : null,
+    sellerId,
+    buyerName,
+    buyerEmail: typeof guest?.email === "string" ? guest.email : null,
+    buyerPhone:
+      typeof guest?.mobile === "string"
+        ? guest.mobile
+        : typeof address?.phone === "string"
+          ? address.phone
+          : null,
+    totalMinor: Number.isFinite(totalMinor) ? totalMinor : 0,
+    currency: (typeof group.currency_code === "string" ? group.currency_code : "inr").toUpperCase(),
+    pickup,
+    items: lines.map((line) => ({
+      title: line.title ?? "",
+      sku: line.sku ?? null,
+      quantity: line.quantity ?? 0,
+      unit_price: line.unit_price ?? null,
+    })),
+  };
+}
+
+/** Buyer email for pickup notifications: guest contact first, then the signed-in customer. */
+async function resolvePickupBuyerEmail(
+  record: CorrelationRecord,
+  seed: PickupOrderSeed,
+): Promise<string | null> {
+  if (seed.buyerEmail) return seed.buyerEmail;
+  if (record.owner_user_id && customerIdentity) {
+    const person = await customerIdentity.get(record.owner_user_id).catch(() => null);
+    if (person?.email) return person.email;
+  }
+  return null;
+}
+
+function formatPickupAmount(minor: number, currency: string): string {
+  const amount = Math.max(0, Number(minor) || 0) / 100;
+  try {
+    return new Intl.NumberFormat("en-IN", {
+      style: "currency",
+      currency: (currency || "INR").toUpperCase(),
+      minimumFractionDigits: amount % 1 === 0 ? 0 : 2,
+      maximumFractionDigits: 2,
+    }).format(amount);
+  } catch {
+    return `${currency} ${amount.toFixed(2)}`;
+  }
+}
+
+/** Email the collection code to the buyer. Returns a warning string when the send did not happen. */
+async function sendPickupReadyEmail(
+  order: PickupOrder,
+  otp: string,
+  expiresAt: string,
+): Promise<string | null> {
+  const email = (order.buyerEmail ?? "").trim();
+  if (!email) {
+    return "No buyer email is stored for this order; share the code with the buyer directly.";
+  }
+  if (!emailSender) {
+    return "Email delivery is not configured; share the code with the buyer directly.";
+  }
+  const point = order.pickup ?? {};
+  const message = buildPickupReadyEmail({
+    orderNumber: order.orderNumber ?? order.orderGroupId,
+    buyerName: order.buyerName,
+    sellerName: typeof point.seller_name === "string" ? point.seller_name : null,
+    pointName: typeof point.point_name === "string" ? point.point_name : null,
+    city: typeof point.city === "string" ? point.city : "the pickup city",
+    state: typeof point.state === "string" ? point.state : "",
+    postalCode: typeof point.postal_code === "string" ? point.postal_code : "",
+    hours: typeof point.hours === "string" ? point.hours : "seller hours",
+    otp,
+    otpExpiresAt: expiresAt,
+    amountText: formatPickupAmount(order.totalMinor, order.currency),
+    orderUrl: null,
+  });
+  try {
+    await emailSender.send({ to: email, ...message });
+    return null;
+  } catch (error) {
+    console.error("[pickup] ready email failed:", (error as Error).message);
+    return "The pickup code email could not be sent. Share the code with the buyer directly.";
+  }
+}
+
+/** Buyer-facing pickup lifecycle fields merged into the customer order view. */
+async function pickupLifecycleForRecord(
+  record: CorrelationRecord,
+  group: Record<string, unknown> | null,
+): Promise<Record<string, unknown>> {
+  const fallbackStatus =
+    typeof group?.pickup_status === "string" ? group.pickup_status : null;
+  const seed = pickupOrderSeedFromCorrelation(record);
+  if (!seed) {
+    return {
+      pickup_status: fallbackStatus,
+      pickup_ready_at: null,
+      pickup_collected_at: null,
+      pickup_otp_expires_at: null,
+      pickup_otp_sent_to: null,
+    };
+  }
+  await pickupOrderStore.ensure(seed).catch(() => undefined);
+  const order = await pickupOrderStore.get(seed.orderGroupId).catch(() => null);
+  const ready = order?.status === "ready_for_pickup";
+  return {
+    pickup_status: order?.status ?? fallbackStatus ?? "awaiting_pickup",
+    pickup_ready_at: order?.readyAt ?? null,
+    pickup_collected_at: order?.collectedAt ?? null,
+    pickup_otp_expires_at: ready ? order?.otpExpiresAt ?? null : null,
+    pickup_otp_sent_to: ready ? maskBuyerEmail(order?.buyerEmail) : null,
+  };
 }
 
 /**
@@ -11102,6 +11262,198 @@ ${input.body}
     }
   }
 
+  // Seller pickup queue: every pickup order of this seller, backfilled from the order snapshots.
+  if (url.pathname === "/v1/seller/pickup/orders" && req.method === "GET") {
+    const seller = await requireSeller(req);
+    if ("response" in seller) return seller.response;
+    const sellerId = seller.authorization.sellerId!;
+    const records = await correlation.list(500);
+    for (const record of records) {
+      const seed = pickupOrderSeedFromCorrelation(record);
+      if (seed && seed.sellerId === sellerId) await pickupOrderStore.ensure(seed);
+    }
+    const items = await pickupOrderStore.listForSeller(sellerId);
+    return json({
+      items,
+      seller_id: sellerId,
+      test_data: config.environment !== "production",
+      correlation_id: cid,
+    });
+  }
+
+  // Seller pickup lifecycle: ready (issue/re-issue collection code + email buyer) and collect (OTP).
+  const sellerPickupAction = url.pathname.match(
+    /^\/v1\/seller\/pickup\/orders\/([^/]+)\/(ready|collect)$/,
+  );
+  if (sellerPickupAction && req.method === "POST") {
+    const seller = await requireSeller(req);
+    if ("response" in seller) return seller.response;
+    const sellerId = seller.authorization.sellerId!;
+    const orderGroupId = decodeURIComponent(sellerPickupAction[1]);
+    const action = sellerPickupAction[2] as "ready" | "collect";
+
+    let existing = await pickupOrderStore.get(orderGroupId);
+    let correlationRecord: CorrelationRecord | null = null;
+    if (!existing || existing.sellerId !== sellerId) {
+      // A fresh pickup order may not be in the queue yet: backfill from its correlation snapshot.
+      const records = await correlation.list(500);
+      correlationRecord = records.find((record) => record.medusa_order_group_id === orderGroupId) ?? null;
+      const seed = correlationRecord ? pickupOrderSeedFromCorrelation(correlationRecord) : null;
+      if (seed && seed.sellerId === sellerId) {
+        await pickupOrderStore.ensure(seed);
+        existing = await pickupOrderStore.get(orderGroupId);
+      }
+    }
+    if (!existing || existing.sellerId !== sellerId) {
+      return problem(404, "pickup-order-not-found", "Pickup order not found for this seller.");
+    }
+
+    let body: Record<string, unknown> = {};
+    try {
+      body = (await req.json()) as Record<string, unknown>;
+    } catch {
+      body = {};
+    }
+
+    if (action === "ready") {
+      const refusal = pickupActionProblem({ status: existing.status }, "ready");
+      if (refusal) return problem(refusal.status, refusal.code, refusal.message);
+      const otp = generatePickupOtp();
+      const expiresAt = new Date(Date.now() + PICKUP_OTP_TTL_MS).toISOString();
+      const updated = await pickupOrderStore.markReady({
+        orderGroupId,
+        sellerId,
+        otpHash: hashPickupOtp(orderGroupId, otp),
+        otpExpiresAt: expiresAt,
+      });
+      if (!updated) {
+        return problem(409, "invalid-transition", "This pickup order can no longer be marked ready.");
+      }
+      let emailTarget = updated.buyerEmail;
+      if (!emailTarget && !correlationRecord) {
+        const records = await correlation.list(500);
+        correlationRecord = records.find((record) => record.medusa_order_group_id === orderGroupId) ?? null;
+      }
+      if (!emailTarget && correlationRecord) {
+        const seed = pickupOrderSeedFromCorrelation(correlationRecord);
+        if (seed) emailTarget = await resolvePickupBuyerEmail(correlationRecord, seed);
+      }
+      const emailWarning = await sendPickupReadyEmail(
+        { ...updated, buyerEmail: emailTarget },
+        otp,
+        expiresAt,
+      );
+      return json({
+        order: updated,
+        code_issued: true,
+        code_expires_at: expiresAt,
+        email_sent: emailWarning === null,
+        email_warning: emailWarning,
+        seller_id: sellerId,
+        test_data: config.environment !== "production",
+        correlation_id: cid,
+      });
+    }
+
+    // action === "collect"
+    const paymentMethod =
+      body.payment_method === "upi" ? "upi" : body.payment_method === "cash" ? "cash" : null;
+    const otp = typeof body.otp === "string" ? body.otp.replace(/\D/g, "").slice(0, 6) : "";
+    const refusal = pickupActionProblem(
+      {
+        status: existing.status,
+        otpExpiresAt: existing.otpExpiresAt,
+        otpAttempts: existing.otpAttempts,
+      },
+      "collect",
+      { paymentMethod },
+    );
+    if (refusal) return problem(refusal.status, refusal.code, refusal.message);
+    const secret = await pickupOrderStore.getSecret(orderGroupId, sellerId);
+    if (!secret?.otpHash) {
+      return problem(409, "otp-missing", "No live collection code for this order. Send a new code first.");
+    }
+    if (!verifyPickupOtp(orderGroupId, otp, secret.otpHash)) {
+      const attempts = await pickupOrderStore.recordOtpFailure(orderGroupId, sellerId);
+      const left = Math.max(0, PICKUP_OTP_MAX_ATTEMPTS - attempts);
+      return problem(
+        400,
+        "invalid-otp",
+        left > 0
+          ? `That code does not match. ${left} attempt${left === 1 ? "" : "s"} left.`
+          : "That code does not match and this order is now locked. Send a new code to the buyer.",
+      );
+    }
+    const collected = await pickupOrderStore.markCollected({
+      orderGroupId,
+      sellerId,
+      method: paymentMethod!,
+      collectedBy: seller.user.id ?? null,
+    });
+    if (!collected) {
+      return problem(409, "invalid-transition", "This pickup order was already collected.");
+    }
+
+    // Record the cash/UPI collection against the COD ledger so dues and receipts stay truthful.
+    let codRecorded = false;
+    let codWarning: string | null = null;
+    try {
+      const record =
+        correlationRecord ?? (await correlation.getByOrderGroup(orderGroupId));
+      if (record && record.payment_evidence?.payment_mode === "cod") {
+        const expectedMinor = Number(record.payment_evidence?.expected_minor ?? collected.totalMinor);
+        const group = record.medusa_order_group ?? {};
+        const buyerScope =
+          record.owner_user_id ??
+          `guest:${String((group.guest_contact as { email?: string } | undefined)?.email ?? "")}`;
+        const collection = await codStore.ensureCollection({
+          orderGroupId,
+          checkoutRef: record.checkout_ref,
+          buyerScope,
+          expectedMinor,
+        });
+        const updatedCollection = await codStore.recordCollection({
+          orderGroupId,
+          status: "collected",
+          collectedMinor: collected.totalMinor,
+          collectorKind: "seller",
+          collectorUserId: seller.user.id ?? null,
+          proofRef: `pickup:${orderGroupId}`,
+          reason: null,
+          actorRoles: seller.authorization.roles,
+          eventType: "cod.pickup_collected",
+        });
+        codRecorded = true;
+        const policy = await codStore.getPolicy(sellerId);
+        if (policy) {
+          await postCodDues({
+            orderGroupId,
+            record,
+            sellerId,
+            policy,
+            status: "collected",
+            period: updatedCollection.collected_at ?? new Date().toISOString(),
+          });
+        }
+        void collection;
+      }
+    } catch (error) {
+      codWarning = (error as Error).message;
+      console.error("[pickup] cod recording failed:", codWarning);
+    }
+
+    return json({
+      order: collected,
+      collected: true,
+      payment_method: paymentMethod,
+      cod_recorded: codRecorded,
+      cod_warning: codWarning,
+      seller_id: sellerId,
+      test_data: config.environment !== "production",
+      correlation_id: cid,
+    });
+  }
+
   // Seller COD cash capture. The seller records what was actually collected at delivery.
   const sellerCod = url.pathname.match(/^\/v1\/seller\/shipments\/([^/]+)\/cod$/);
   if (sellerCod) {
@@ -14580,8 +14932,13 @@ ${input.body}
     const eligibility = await orderEligibility(orderId, authenticated.user.id, ref);
     const relatedReturns = (await returns.listForUser(authenticated.user.id, 50))
       .filter((item) => item.orderId === orderId);
+    const pickupLifecycle = await pickupLifecycleForRecord(
+      ref,
+      (ref.medusa_order_group as Record<string, unknown> | null) ?? null,
+    );
     return json({
       order_id: orderId,
+      ...pickupLifecycle,
       medusa_order_group_id: orderGroup,
       status: orderGroup ? "confirmed" : "not_started",
       ...orderMoneySummary(ref),

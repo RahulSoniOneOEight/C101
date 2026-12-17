@@ -528,6 +528,11 @@ export interface CustomerOrderSummary {
   payment_mode: string;
   payment_method?: string | null;
   fulfilment_mode?: "delivery" | "pickup";
+  pickup_status?: "awaiting_pickup" | "ready_for_pickup" | "collected" | "cancelled" | null;
+  pickup_ready_at?: string | null;
+  pickup_collected_at?: string | null;
+  pickup_otp_expires_at?: string | null;
+  pickup_otp_sent_to?: string | null;
   pickup?: {
     city?: string;
     state?: string;
