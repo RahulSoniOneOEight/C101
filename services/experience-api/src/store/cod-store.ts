@@ -57,8 +57,8 @@ export interface CodDuesReceipt {
 
 export interface CodApproval {
   id: string;
-  action_type: "cash_correction" | "commission_override";
-  order_group_id: string;
+  action_type: "cash_correction" | "commission_override" | "dues_receipt";
+  order_group_id: string | null;
   seller_id: string | null;
   payload: Record<string, unknown>;
   requested_by: string;
@@ -273,8 +273,8 @@ export class CodStore {
 
       CREATE TABLE IF NOT EXISTS cod_action_approval (
         id             text PRIMARY KEY,
-        action_type    text NOT NULL CHECK (action_type IN ('cash_correction','commission_override')),
-        order_group_id text NOT NULL,
+        action_type    text NOT NULL CHECK (action_type IN ('cash_correction','commission_override','dues_receipt')),
+        order_group_id text,
         seller_id      text,
         payload        jsonb NOT NULL,
         requested_by   text NOT NULL,
@@ -295,6 +295,19 @@ export class CodStore {
       CREATE INDEX IF NOT EXISTS cod_action_approval_status_idx ON cod_action_approval (status, requested_at DESC);
 
       ALTER TABLE cod_order_due ADD COLUMN IF NOT EXISTS tcs_default_rate boolean NOT NULL DEFAULT false;
+      ALTER TABLE cod_action_approval ALTER COLUMN order_group_id DROP NOT NULL;
+      DO $$
+      BEGIN
+        IF NOT EXISTS (
+          SELECT 1 FROM pg_constraint
+           WHERE conname = 'cod_action_approval_action_type_check'
+             AND pg_get_constraintdef(oid) LIKE '%dues_receipt%'
+        ) THEN
+          ALTER TABLE cod_action_approval DROP CONSTRAINT IF EXISTS cod_action_approval_action_type_check;
+          ALTER TABLE cod_action_approval ADD CONSTRAINT cod_action_approval_action_type_check
+            CHECK (action_type IN ('cash_correction','commission_override','dues_receipt'));
+        END IF;
+      END $$;
     `);
   }
 
@@ -967,7 +980,7 @@ export class CodStore {
 
   async createApproval(input: {
     actionType: CodApproval["action_type"];
-    orderGroupId: string;
+    orderGroupId?: string | null;
     sellerId?: string | null;
     payload: Record<string, unknown>;
     requestedBy: string;
@@ -981,7 +994,7 @@ export class CodStore {
       [
         `codap_${randomUUID()}`,
         input.actionType,
-        input.orderGroupId,
+        input.orderGroupId ?? null,
         input.sellerId ?? null,
         JSON.stringify(input.payload),
         input.requestedBy,

@@ -17,7 +17,15 @@ import {
 import { SimulatedPaymentAdapter } from "./payment/simulated-adapter.js";
 import type { Money, SimulatorOutcome } from "./payment/types.js";
 import { TrytonClient } from "./tryton/client.js";
-import { listBankStatements, matchBankStatement, StatementNotDraftError, StatementNotFoundError } from "./tryton/bank-matching.js";
+import {
+  listBankStatements,
+  matchBankStatement,
+  matchBankStatementLine,
+  suggestBankStatementMatches,
+  StatementLineMatchError,
+  StatementNotDraftError,
+  StatementNotFoundError,
+} from "./tryton/bank-matching.js";
 import { BankStatementParseError, importBankStatement } from "./tryton/bank-statement-import.js";
 import { loadCodReconciliation } from "./tryton/reconciliation.js";
 import { loadBankReconciliation } from "./tryton/bank-reconciliation.js";
@@ -28,6 +36,7 @@ import {
   exportGstReturns,
   exportStockValuation,
 } from "./tryton/report-exports.js";
+import { buildCodStatementPdf } from "./tryton/cod-statement-pdf.js";
 import { TrytonErp, type SupplierPaymentResult } from "./tryton/erp.js";
 import {
   INDIA_COMPANY,
@@ -55,6 +64,10 @@ import { PickupOrderStore, type PickupOrder, type PickupOrderSeed } from "./stor
 import { FinanceConfigStore } from "./store/finance-config-store.js";
 import { DEFAULT_TCS_RATE_BPS, formatRatePercent, indiaDate } from "./finance/tax-config.js";
 import { buildJournalPosting } from "./finance/journal-entry.js";
+import {
+  parseReceiptApprovalThreshold,
+  receiptRequiresApproval,
+} from "./finance/cod-approvals.js";
 import {
   buildAgeingReport,
   parseTrytonDate,
@@ -4233,6 +4246,10 @@ const BAZARBEE_GST_RATE_BPS = 1800;
 const COD_CASH_APPROVAL_THRESHOLD_MINOR = Number(
   process.env.COD_CASH_APPROVAL_THRESHOLD_MINOR ?? "5000000",
 );
+/** Settlement receipts at or above this value require a second finance operator (0 = all). */
+const COD_RECEIPT_APPROVAL_THRESHOLD_MINOR = parseReceiptApprovalThreshold(
+  process.env.COD_RECEIPT_APPROVAL_THRESHOLD_MINOR,
+);
 
 /**
  * Enforce the seller policy and daily caps before a COD session exists. Every rule is evaluated
@@ -8277,6 +8294,27 @@ ${input.body}
         `Receipt exceeds the outstanding balance (${balance} minor units).`,
       );
     }
+    if (receiptRequiresApproval(amountMinor, COD_RECEIPT_APPROVAL_THRESHOLD_MINOR)) {
+      const approval = await codStore.createApproval({
+        actionType: "dues_receipt",
+        orderGroupId: null,
+        sellerId,
+        payload: { seller_id: sellerId, period, amount_minor: amountMinor, reference, note },
+        requestedBy: operator.user.id,
+      });
+      return json(
+        {
+          requires_approval: true,
+          approval,
+          threshold_minor: COD_RECEIPT_APPROVAL_THRESHOLD_MINOR,
+          message: `Receipt requires a second finance operator's approval (amount at or above ${COD_RECEIPT_APPROVAL_THRESHOLD_MINOR} minor units).`,
+          receipts: await codStore.listReceipts({ sellerId, period }),
+          test_data: config.environment !== "production",
+          correlation_id: cid,
+        },
+        202,
+      );
+    }
     const receipt = await codStore.addReceipt({
       sellerId,
       period,
@@ -8325,6 +8363,7 @@ ${input.body}
     return json({
       approvals: await codStore.listApprovals("pending"),
       cash_threshold_minor: COD_CASH_APPROVAL_THRESHOLD_MINOR,
+      receipt_threshold_minor: COD_RECEIPT_APPROVAL_THRESHOLD_MINOR,
       test_data: config.environment !== "production",
       correlation_id: cid,
     });
@@ -8375,8 +8414,12 @@ ${input.body}
     try {
       let result: Record<string, unknown> = {};
       if (approval.action_type === "cash_correction") {
+        const orderGroupId = approval.order_group_id ?? "";
+        if (!orderGroupId) {
+          return problem(409, "missing-order", "This approval has no order group.");
+        }
         const payload = approval.payload;
-        const record = await correlation.getByOrderGroup(approval.order_group_id);
+        const record = await correlation.getByOrderGroup(orderGroupId);
         if (!record || record.payment_evidence?.payment_mode !== "cod") {
           return problem(409, "not-a-cod-order", "This order is not cash on delivery.");
         }
@@ -8386,13 +8429,13 @@ ${input.body}
           record.owner_user_id ??
           `guest:${String((group.guest_contact as { email?: string } | undefined)?.email ?? "")}`;
         await codStore.ensureCollection({
-          orderGroupId: approval.order_group_id,
+          orderGroupId,
           checkoutRef: record.checkout_ref,
           buyerScope,
           expectedMinor,
         });
         const updated = await codStore.recordCollection({
-          orderGroupId: approval.order_group_id,
+          orderGroupId,
           status:
             payload.status === "short" || payload.status === "refused"
               ? payload.status
@@ -8423,7 +8466,7 @@ ${input.body}
           const policy = await codStore.getPolicy(sellerId);
           if (!policy) continue;
           await postCodDues({
-            orderGroupId: approval.order_group_id,
+            orderGroupId,
             record,
             sellerId,
             policy,
@@ -8432,30 +8475,82 @@ ${input.body}
           });
         }
         result = { collection: updated };
-      } else {
+      } else if (approval.action_type === "commission_override") {
+        const orderGroupId = approval.order_group_id ?? "";
+        if (!orderGroupId) {
+          return problem(409, "missing-order", "This approval has no order group.");
+        }
         const payload = approval.payload;
         const sellerId = approval.seller_id ?? "";
-        const record = await correlation.getByOrderGroup(approval.order_group_id);
+        const record = await correlation.getByOrderGroup(orderGroupId);
         if (!record) return problem(404, "order-not-found", "That order group does not exist.");
         const commission = await codStore.setOrderCommission({
-          orderGroupId: approval.order_group_id,
+          orderGroupId,
           sellerId,
           commissionBps: Number(payload.commission_bps ?? 0),
           reason: typeof payload.reason === "string" ? payload.reason : "Approved override",
           actorUserId: operator.user.id,
         });
-        const collection = await codStore.getCollectionByOrderGroup(approval.order_group_id);
+        const collection = await codStore.getCollectionByOrderGroup(orderGroupId);
         const policy = await codStore.getPolicy(sellerId);
         if (collection && collection.status !== "pending" && policy) {
           await postCodDues({
-            orderGroupId: approval.order_group_id,
+            orderGroupId,
             record,
             sellerId,
             policy,
             status: collection.status,
           });
         }
-        result = { commission, due: await codStore.getOrderDue(approval.order_group_id, sellerId) };
+        result = { commission, due: await codStore.getOrderDue(orderGroupId, sellerId) };
+      } else {
+        // dues_receipt: approved settlement receipt against a seller's period statement.
+        const payload = approval.payload;
+        const sellerId =
+          typeof payload.seller_id === "string" ? payload.seller_id : approval.seller_id ?? "";
+        const period = typeof payload.period === "string" ? payload.period.slice(0, 7) : "";
+        const amountMinor = Math.round(Number(payload.amount_minor ?? 0));
+        const reference =
+          typeof payload.reference === "string" ? payload.reference.trim().slice(0, 200) : "";
+        const note =
+          typeof payload.note === "string" && payload.note.trim()
+            ? payload.note.trim().slice(0, 500)
+            : null;
+        const invalid = (message: string) =>
+          Object.assign(new Error(message), { code: "receipt-invalid" });
+        if (!sellerId) throw invalid("seller_id is required on the receipt approval.");
+        if (!/^\d{4}-\d{2}$/.test(period)) throw invalid("Period must be YYYY-MM.");
+        if (!Number.isInteger(amountMinor) || amountMinor <= 0) {
+          throw invalid("Amount must be a positive integer.");
+        }
+        if (!reference) throw invalid("A receipt reference is required.");
+        if (await codStore.isPeriodClosed(period)) {
+          throw invalid(`COD dues for ${period} are closed; receipts can no longer be added.`);
+        }
+        const dues = await codStore.listOrderDues({ sellerId, period, limit: 5000 });
+        const dueMinor = dues.reduce((total, due) => total + due.amount_due_minor, 0);
+        const carryMinor = await codStore.carryForwardMinor(sellerId, period);
+        const alreadyPaid = await codStore.receiptTotal(sellerId, period);
+        const balance = Math.max(0, dueMinor + carryMinor - alreadyPaid);
+        if (balance === 0) throw invalid("There is no outstanding dues balance.");
+        if (amountMinor > balance) {
+          throw invalid(`Receipt exceeds the outstanding balance (${balance} minor units).`);
+        }
+        const receipt = await codStore.addReceipt({
+          sellerId,
+          period,
+          amountMinor,
+          reference,
+          note,
+          actorUserId: operator.user.id,
+        });
+        result = {
+          receipt,
+          seller_id: sellerId,
+          period,
+          requested_by: approval.requested_by,
+          approved_from_approval: approval.id,
+        };
       }
       return json({
         approval: await codStore.markApprovalExecuted(approval.id, result),
@@ -8466,7 +8561,9 @@ ${input.body}
       });
     } catch (error) {
       const code = (error as { code?: string }).code;
-      if (code === "version-conflict") return problem(409, code, (error as Error).message);
+      if (code === "version-conflict" || code === "receipt-invalid") {
+        return problem(409, code, (error as Error).message);
+      }
       if (code === "amount-mismatch" || code === "invalid-transition" || code === "not-found") {
         return problem(400, code, (error as Error).message);
       }
@@ -8664,6 +8761,39 @@ ${input.body}
       test_data: config.environment !== "production",
       correlation_id: cid,
     });
+  }
+
+  // Server-side PDF of one seller's COD dues statement for a period.
+  if (url.pathname === "/v1/admin/cod/settlement-statements/pdf" && req.method === "GET") {
+    const operator = await requireAnyRole(req, ["super_admin", "finance_operator"]);
+    if ("response" in operator) return operator.response;
+    const period = (url.searchParams.get("period") ?? currentPeriod()).slice(0, 7);
+    if (!/^\d{4}-\d{2}$/.test(period)) {
+      return problem(400, "invalid-period", "period must be YYYY-MM.");
+    }
+    const sellerId = url.searchParams.get("seller_id")?.trim() || "";
+    if (!sellerId) return problem(400, "seller-required", "seller_id is required.");
+    try {
+      const lines = await codStore.listOrderDues({ sellerId, period, limit: 5000 });
+      const statements = await buildStatementsFromLines(lines, period);
+      const statement = statements.find((item) => item.seller_id === sellerId);
+      if (!statement) {
+        return problem(
+          404,
+          "statement-not-found",
+          `No COD dues statement for ${sellerId} in ${period}.`,
+        );
+      }
+      const pdf = await buildCodStatementPdf(statement);
+      const safeSeller = sellerId.replace(/[^A-Za-z0-9_-]/g, "_").slice(0, 40);
+      return attachment({
+        body: pdf,
+        contentType: "application/pdf",
+        filename: `bazarbee-cod-statement-${safeSeller}-${period}.pdf`,
+      });
+    } catch (error) {
+      return problem(502, "cod-statement-pdf-failed", (error as Error).message);
+    }
   }
 
   // Post the current period's COD dues and receipts to the Tryton outbox.
@@ -12686,6 +12816,115 @@ ${input.body}
         return problem(409, "bank-statement-not-draft", error.message);
       }
       return problem(502, "bank-statement-match-failed", (error as Error).message);
+    }
+  }
+
+  // Advisory rule-window suggestions for draft bank statement lines (never writes).
+  const bankSuggestions = /^\/v1\/admin\/finance\/bank-statements\/(\d+)\/suggestions$/.exec(
+    url.pathname,
+  );
+  if (bankSuggestions && req.method === "GET") {
+    const operator = await requireAnyRole(req, ["super_admin", "finance_operator"]);
+    if ("response" in operator) return operator.response;
+    const statementId = Number(bankSuggestions[1]);
+    const integerParam = (name: string, min: number, max: number): number | undefined => {
+      const raw = url.searchParams.get(name);
+      if (raw === null || raw.trim() === "") return undefined;
+      const value = Number(raw);
+      if (!Number.isInteger(value) || value < min || value > max) {
+        throw new Error(`${name} must be an integer between ${min} and ${max}`);
+      }
+      return value;
+    };
+    let lookbackDays: number | undefined;
+    let futureDays: number | undefined;
+    let toleranceMinor: number | undefined;
+    try {
+      lookbackDays = integerParam("lookback_days", 1, 365);
+      futureDays = integerParam("future_days", 0, 30);
+      toleranceMinor = integerParam("tolerance_minor", 0, 1_000_000);
+    } catch (error) {
+      return problem(400, "invalid-suggestion-options", (error as Error).message);
+    }
+    const companyRaw = url.searchParams.get("company_id");
+    let companyId = 0;
+    if (companyRaw !== null && companyRaw.trim() !== "") {
+      companyId = Number(companyRaw);
+      if (!Number.isSafeInteger(companyId) || companyId <= 0) {
+        return problem(400, "invalid-company-id", "company_id must be a positive integer.");
+      }
+    }
+    const suggestionClient = trytonCompanies.clientForId(companyId);
+    if (companyId > 0) {
+      suggestionClient.setContext({ company: companyId, companies: [companyId] });
+    }
+    try {
+      const result = await suggestBankStatementMatches(suggestionClient, statementId, {
+        ...(lookbackDays === undefined ? {} : { lookbackDays }),
+        ...(futureDays === undefined ? {} : { futureDays }),
+        ...(toleranceMinor === undefined ? {} : { toleranceMinor: BigInt(toleranceMinor) }),
+      });
+      return json({
+        ...result,
+        test_data: config.environment !== "production",
+        correlation_id: cid,
+      });
+    } catch (error) {
+      if (error instanceof StatementNotFoundError) {
+        return problem(404, "bank-statement-not-found", error.message);
+      }
+      if (error instanceof StatementNotDraftError) {
+        return problem(409, "bank-statement-not-draft", error.message);
+      }
+      return problem(502, "bank-statement-suggestions-failed", (error as Error).message);
+    }
+  }
+
+  // Accept a suggested / manual invoice for one draft statement line (writes related_to).
+  const bankMatchLine = /^\/v1\/admin\/finance\/bank-statements\/(\d+)\/match-line$/.exec(
+    url.pathname,
+  );
+  if (bankMatchLine && req.method === "POST") {
+    const operator = await requireAnyRole(req, ["super_admin", "finance_operator"]);
+    if ("response" in operator) return operator.response;
+    let body: Record<string, unknown> = {};
+    try {
+      body = (await req.json()) as Record<string, unknown>;
+    } catch {
+      return problem(400, "invalid-request-body", "Expected a JSON body.");
+    }
+    const statementId = Number(bankMatchLine[1]);
+    const lineId = Number(body.line_id);
+    const invoiceId = Number(body.invoice_id);
+    if (!Number.isSafeInteger(lineId) || lineId <= 0) {
+      return problem(400, "invalid-line-id", "line_id must be a positive integer.");
+    }
+    if (!Number.isSafeInteger(invoiceId) || invoiceId <= 0) {
+      return problem(400, "invalid-invoice-id", "invoice_id must be a positive integer.");
+    }
+    const companyId = Number(body.company_id ?? 0);
+    const lineClient = trytonCompanies.clientForId(companyId);
+    if (Number.isSafeInteger(companyId) && companyId > 0) {
+      lineClient.setContext({ company: companyId, companies: [companyId] });
+    }
+    try {
+      const result = await matchBankStatementLine(lineClient, statementId, lineId, invoiceId);
+      return json({
+        ...result,
+        test_data: config.environment !== "production",
+        correlation_id: cid,
+      });
+    } catch (error) {
+      if (error instanceof StatementNotFoundError) {
+        return problem(404, "bank-statement-not-found", error.message);
+      }
+      if (error instanceof StatementNotDraftError) {
+        return problem(409, "bank-statement-not-draft", error.message);
+      }
+      if (error instanceof StatementLineMatchError) {
+        return problem(error.status, error.code, error.message);
+      }
+      return problem(502, "bank-statement-match-line-failed", (error as Error).message);
     }
   }
 

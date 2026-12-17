@@ -1,12 +1,16 @@
 import { describe, expect, test } from "bun:test";
 
 import {
+  StatementLineMatchError,
   StatementNotDraftError,
   chooseInvoice,
   decimalToMinor,
   formatMinor,
   listBankStatements,
   matchBankStatement,
+  matchBankStatementLine,
+  suggestBankStatementMatches,
+  suggestInvoiceCandidates,
   type InvoiceCandidate,
   type TrytonStatementRpc,
 } from "./bank-matching";
@@ -274,5 +278,149 @@ describe("bank statement matching", () => {
     const choice = chooseInvoice(-10000n, "", candidates);
     expect(choice.candidate?.id).toBe(1);
     expect(choice.reason).toBe("exact_amount");
+  });
+});
+
+describe("bank rule-window suggestions", () => {
+  const candidate = (overrides: Partial<InvoiceCandidate> = {}): InvoiceCandidate => ({
+    id: 1,
+    number: "INV-0001",
+    partyId: 5,
+    accountId: 20,
+    currencyId: 1,
+    amountToPayMinor: 10000n,
+    invoiceDate: "2026-12-05",
+    ...overrides,
+  });
+
+  test("ranks exact+reference, reference+tolerance, exact, reference and tolerance rules", () => {
+    const suggestions = suggestInvoiceCandidates({
+      amountMinor: -10000n,
+      description: "NEFT payment INV-0002",
+      lineDate: "2026-12-10",
+      toleranceMinor: 100n,
+      candidates: [
+        candidate({ id: 1, number: "INV-0001", amountToPayMinor: 10000n }), // exact only
+        candidate({ id: 2, number: "INV-0002", amountToPayMinor: 10050n, invoiceDate: "2026-12-08" }), // ref + tolerance
+        candidate({ id: 3, number: "INV-0003", amountToPayMinor: 9975n }), // tolerance only
+        candidate({ id: 4, number: "INV-0004", amountToPayMinor: 5000n }), // out of tolerance, no ref
+        candidate({ id: 5, number: "INV-0005", amountToPayMinor: 5000n }), // reference only, far amount
+      ],
+    });
+    // INV-0002: ref + tolerance = 88; INV-0005: reference only = 72 (INV-0002 is referenced, INV-0005 is not in text)
+    // Only INV-0002 matches the narration "INV-0002": reference rule needs the invoice number itself.
+    expect(suggestions.map((item) => item.invoiceId)).toEqual([2, 1, 3]);
+    expect(suggestions[0].rules).toEqual(["amount_tolerance_reference", "reference_match", "amount_tolerance"]);
+    expect(suggestions[0].confidence).toBe("high");
+    expect(suggestions[0].amountDifferenceMinor).toBe("0.50");
+    expect(suggestions[0].daysOffset).toBe(-2);
+    expect(suggestions[1].rules).toEqual(["exact_amount"]);
+    expect(suggestions[1].confidence).toBe("high");
+    expect(suggestions[2].rules).toEqual(["amount_tolerance"]);
+    expect(suggestions[2].confidence).toBe("low");
+  });
+
+  test("rewards an exact amount with a narration reference above a plain exact match", () => {
+    const suggestions = suggestInvoiceCandidates({
+      amountMinor: -10000n,
+      description: "UPI INV-0002 settlement",
+      lineDate: "2026-12-10",
+      toleranceMinor: 0n,
+      candidates: [
+        candidate({ id: 1, number: "INV-0001", amountToPayMinor: 10000n }),
+        candidate({ id: 2, number: "INV-0002", amountToPayMinor: 10000n }),
+      ],
+    });
+    expect(suggestions.map((item) => item.invoiceId)).toEqual([2, 1]);
+    expect(suggestions[0].rules).toEqual(["exact_amount_reference", "exact_amount", "reference_match"]);
+    expect(suggestions[0].score).toBe(100);
+    expect(suggestions[1].score).toBe(85);
+  });
+
+  test("returns reference-only matches even when the amount differs (partial payment hint)", () => {
+    const suggestions = suggestInvoiceCandidates({
+      amountMinor: -5000n,
+      description: "Part payment INV-0009",
+      lineDate: "2026-12-10",
+      toleranceMinor: 0n,
+      candidates: [candidate({ id: 9, number: "INV-0009", amountToPayMinor: 10000n })],
+    });
+    expect(suggestions).toHaveLength(1);
+    expect(suggestions[0].rules).toEqual(["reference_match"]);
+    expect(suggestions[0].confidence).toBe("medium");
+    expect(suggestions[0].amountDifferenceMinor).toBe("50.00");
+  });
+
+  test("suggestBankStatementMatches is read-only and reports line reasons", async () => {
+    const fake = client();
+    fake.lines = [
+      line({ id: 10 }),
+      line({ id: 11, number: "2", party: null }),
+      line({ id: 12, number: "3", related_to: "account.invoice,100" }),
+    ];
+    fake.statements = [statement({ lines: [10, 11, 12] })];
+    fake.invoices = [invoice({ id: 100, amount_to_pay: "99.50" })]; // within default 0 tolerance? no — pass tolerance
+    const result = await suggestBankStatementMatches(fake, 1, { toleranceMinor: 100n });
+    expect(result.statementId).toBe(1);
+    expect(result.toleranceMinor).toBe("1.00");
+    expect(result.lines[0].suggestions).toHaveLength(1);
+    expect(result.lines[0].suggestions[0].invoiceId).toBe(100);
+    expect(result.lines[0].suggestions[0].rules).toContain("amount_tolerance");
+    expect(result.lines[1].reason).toBe("missing_party");
+    expect(result.lines[2].reason).toBe("already_matched");
+    expect(fake.writes).toHaveLength(0);
+  });
+
+  test("suggestions reject non-draft statements", async () => {
+    const fake = client();
+    fake.statements = [statement({ state: "posted" })];
+    await expect(suggestBankStatementMatches(fake, 1)).rejects.toBeInstanceOf(StatementNotDraftError);
+  });
+
+  test("accepting a suggestion writes related_to after validating invoice compatibility", async () => {
+    const fake = client();
+    const result = await matchBankStatementLine(fake, 1, 10, 100);
+    expect(result).toMatchObject({
+      statementId: 1,
+      lineId: 10,
+      invoiceId: 100,
+      invoiceNumber: "BBT-BILL-000001",
+      reason: "manual_match",
+    });
+    expect(fake.writes).toEqual([
+      {
+        model: "account.statement.line",
+        id: 10,
+        values: { related_to: "account.invoice,100" },
+      },
+    ]);
+  });
+
+  test("accepting rejects wrong party, non-draft statements, already matched lines and settled invoices", async () => {
+    const wrongParty = client();
+    wrongParty.invoices = [invoice({ party: 6 })];
+    await expect(matchBankStatementLine(wrongParty, 1, 10, 100)).rejects.toMatchObject({
+      code: "invoice-party-mismatch",
+      status: 422,
+    });
+
+    const posted = client();
+    posted.statements = [statement({ state: "posted" })];
+    await expect(matchBankStatementLine(posted, 1, 10, 100)).rejects.toBeInstanceOf(StatementNotDraftError);
+
+    const matched = client();
+    matched.lines = [line({ related_to: "account.invoice,100" })];
+    await expect(matchBankStatementLine(matched, 1, 10, 100)).rejects.toBeInstanceOf(StatementLineMatchError);
+
+    const settled = client();
+    settled.invoices = [invoice({ amount_to_pay: "0.00" })];
+    await expect(matchBankStatementLine(settled, 1, 10, 100)).rejects.toMatchObject({
+      code: "invoice-settled",
+      status: 409,
+    });
+    expect(wrongParty.writes).toHaveLength(0);
+    expect(posted.writes).toHaveLength(0);
+    expect(matched.writes).toHaveLength(0);
+    expect(settled.writes).toHaveLength(0);
   });
 });
