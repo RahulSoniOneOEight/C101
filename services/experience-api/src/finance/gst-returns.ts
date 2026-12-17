@@ -46,6 +46,8 @@ export interface GstOrderInput {
   gstin?: string | null;
   shippingState?: string | null;
   shippingPostcode?: string | null;
+  shippingAddress1?: string | null;
+  shippingCity?: string | null;
   buyerStateCode?: string | null;
   lines: readonly GstOrderLineInput[];
 }
@@ -112,6 +114,10 @@ export interface GstDocument extends GstTaxSplit {
   supplyType: GstSupplyType;
   gstin: string | null;
   buyerName: string | null;
+  buyerAddress1: string | null;
+  buyerCity: string | null;
+  shippingPostcode: string | null;
+  shippingStateCode: string | null;
   placeOfSupplyCode: string;
   placeOfSupply: string;
   interState: boolean;
@@ -642,6 +648,8 @@ export function ordersFromOrderGroups(
       gstin,
       shippingState: cleanText(address.province) || null,
       shippingPostcode: cleanText(address.postal_code) || null,
+      shippingAddress1: cleanText(address.address_1) || null,
+      shippingCity: cleanText(address.city) || null,
       lines,
     });
   }
@@ -742,6 +750,10 @@ export function buildGstReturns(
       });
     }
     const interState = posCode !== sellerStateCode;
+    const shippingStateCode =
+      resolveStateCode(order.shippingState) ??
+      stateCodeFromPostcode(order.shippingPostcode) ??
+      posCode;
     const doc: GstDocument = {
       orderRef: order.orderRef,
       orderId: order.orderId ?? null,
@@ -749,6 +761,10 @@ export function buildGstReturns(
       supplyType,
       gstin: validGstin?.gstin ?? null,
       buyerName: order.buyerName ?? null,
+      buyerAddress1: order.shippingAddress1 ?? null,
+      buyerCity: order.shippingCity ?? null,
+      shippingPostcode: order.shippingPostcode ?? null,
+      shippingStateCode,
       placeOfSupplyCode: posCode,
       placeOfSupply: stateNameFromCode(posCode),
       interState,

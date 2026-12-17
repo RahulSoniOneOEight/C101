@@ -77,6 +77,20 @@ import {
   type VoucherLineInput,
 } from "./finance/ledger.js";
 import {
+  applyQueueAction,
+  buildEinvoicePayload,
+  buildEwayPayload,
+  buildManualGstDocument,
+  DEFAULT_EWAY_THRESHOLD_MINOR,
+  evaluateDocumentEligibility,
+  sellerProfileFromEnv,
+  validateSellerProfile,
+  type QueueDocType,
+  type QueueStatus,
+  type SellerProfile,
+} from "./finance/e-invoice.js";
+import { EinvoiceStore } from "./store/e-invoice-store.js";
+import {
   generatePickupOtp,
   hashPickupOtp,
   maskBuyerEmail,
@@ -268,6 +282,7 @@ const codStore = new CodStore(config.experienceDatabaseUrl);
 const pickupStore = new PickupStore(config.experienceDatabaseUrl);
 const pickupOrderStore = new PickupOrderStore(config.experienceDatabaseUrl);
 const financeConfigStore = new FinanceConfigStore(config.experienceDatabaseUrl);
+const einvoiceStore = new EinvoiceStore(config.experienceDatabaseUrl);
 const events = new EventStore(config.experienceDatabaseUrl);
 const reservations = new ReservationStore(config.experienceDatabaseUrl);
 const inventoryRequests = new InventoryRequestStore(config.experienceDatabaseUrl);
@@ -4600,6 +4615,28 @@ async function loadGstReturnsPack(input: {
     warnings: built.warnings,
   });
   return { report, orderGroupsScanned: groups.length, productLookups };
+}
+
+/** Seller profile for e-invoice / e-way payloads: stored row overrides environment defaults. */
+async function loadSellerProfileForPortal(): Promise<{
+  profile: SellerProfile;
+  source: "stored" | "environment";
+  configured: boolean;
+  errors: string[];
+}> {
+  const stored = await einvoiceStore.getSellerProfile();
+  const profile = stored ?? sellerProfileFromEnv(process.env);
+  const check = validateSellerProfile(profile);
+  return {
+    profile,
+    source: stored ? "stored" : "environment",
+    configured: check.ok,
+    errors: check.ok ? [] : check.errors,
+  };
+}
+
+function safeFilenamePart(value: string): string {
+  return value.replace(/[^A-Za-z0-9._-]+/g, "_").slice(0, 80) || "payload";
 }
 
 /** Resolve a Tryton company id by the company party name. */
@@ -9154,6 +9191,438 @@ ${input.body}
       });
     } catch (error) {
       return problem(502, "voucher-detail-failed", (error as Error).message);
+    }
+  }
+
+  // ---- E-invoice / e-way bill queue (Phase 1.2) ----
+
+  if (url.pathname === "/v1/admin/finance/e-invoice/seller") {
+    const operator = await requireAnyRole(req, ["super_admin", "finance_operator"]);
+    if ("response" in operator) return operator.response;
+    if (req.method === "GET") {
+      try {
+        const loaded = await loadSellerProfileForPortal();
+        return json({
+          seller: loaded.profile,
+          source: loaded.source,
+          configured: loaded.configured,
+          validation_errors: loaded.errors,
+          test_data: config.environment !== "production",
+          correlation_id: cid,
+        });
+      } catch (error) {
+        return problem(502, "seller-profile-read-failed", (error as Error).message);
+      }
+    }
+    if (req.method === "POST") {
+      let body: Record<string, unknown>;
+      try {
+        body = (await req.json()) as Record<string, unknown>;
+      } catch {
+        return problem(400, "invalid-request-body", "Expected a JSON body.");
+      }
+      const check = validateSellerProfile(body);
+      if (!check.ok) {
+        return problem(422, "invalid-seller-profile", check.errors.join(" "));
+      }
+      try {
+        const saved = await einvoiceStore.setSellerProfile(
+          check.value,
+          operator.user.email ?? operator.user.id ?? null,
+        );
+        return json({
+          seller: saved,
+          source: "stored",
+          configured: true,
+          test_data: config.environment !== "production",
+          correlation_id: cid,
+        });
+      } catch (error) {
+        return problem(502, "seller-profile-save-failed", (error as Error).message);
+      }
+    }
+  }
+
+  if (url.pathname === "/v1/admin/finance/e-invoice/queue" && req.method === "GET") {
+    const operator = await requireAnyRole(req, ["super_admin", "finance_operator"]);
+    if ("response" in operator) return operator.response;
+    const period = url.searchParams.get("period")?.trim() || undefined;
+    if (period && !/^\d{4}-\d{2}$/.test(period)) {
+      return problem(400, "invalid-period", "period must be YYYY-MM.");
+    }
+    const docTypeRaw = url.searchParams.get("doc_type")?.trim() || undefined;
+    if (docTypeRaw && docTypeRaw !== "einvoice" && docTypeRaw !== "eway") {
+      return problem(400, "invalid-doc-type", "doc_type must be einvoice or eway.");
+    }
+    const statuses = ["queued", "exported", "uploaded", "generated", "failed", "cancelled"];
+    const statusRaw = url.searchParams.get("status")?.trim() || undefined;
+    if (statusRaw && !statuses.includes(statusRaw)) {
+      return problem(400, "invalid-status", `status must be one of: ${statuses.join(", ")}.`);
+    }
+    try {
+      const items = await einvoiceStore.list({
+        ...(period ? { period } : {}),
+        ...(docTypeRaw ? { docType: docTypeRaw as QueueDocType } : {}),
+        ...(statusRaw ? { status: statusRaw as QueueStatus } : {}),
+      });
+      const counts: Record<string, number> = {};
+      for (const item of items) counts[item.status] = (counts[item.status] ?? 0) + 1;
+      return json({
+        items,
+        count: items.length,
+        counts,
+        filters: { period: period ?? null, doc_type: docTypeRaw ?? null, status: statusRaw ?? null },
+        test_data: config.environment !== "production",
+        correlation_id: cid,
+      });
+    } catch (error) {
+      return problem(502, "einvoice-queue-list-failed", (error as Error).message);
+    }
+  }
+
+  if (url.pathname === "/v1/admin/finance/e-invoice/queue/sync" && req.method === "POST") {
+    const operator = await requireAnyRole(req, ["super_admin", "finance_operator"]);
+    if ("response" in operator) return operator.response;
+    let body: Record<string, unknown>;
+    try {
+      body = (await req.json()) as Record<string, unknown>;
+    } catch {
+      return problem(400, "invalid-request-body", "Expected a JSON body.");
+    }
+    const period = typeof body.period === "string" && body.period.trim() ? body.period.trim() : currentPeriod();
+    if (!/^\d{4}-\d{2}$/.test(period)) {
+      return problem(400, "invalid-period", "period must be YYYY-MM.");
+    }
+    const docTypeRaw = body.doc_type === undefined ? "all" : String(body.doc_type).trim();
+    if (docTypeRaw !== "all" && docTypeRaw !== "einvoice" && docTypeRaw !== "eway") {
+      return problem(400, "invalid-doc-type", "doc_type must be einvoice, eway or all.");
+    }
+    const thresholdRaw =
+      body.threshold_minor === undefined || body.threshold_minor === null || body.threshold_minor === ""
+        ? DEFAULT_EWAY_THRESHOLD_MINOR
+        : Number(body.threshold_minor);
+    if (!Number.isInteger(thresholdRaw) || thresholdRaw < 0) {
+      return problem(400, "invalid-threshold", "threshold_minor must be a non-negative integer (paise).");
+    }
+    try {
+      const sellerLoaded = await loadSellerProfileForPortal();
+      if (!sellerLoaded.configured) {
+        return problem(
+          422,
+          "seller-profile-not-configured",
+          `Configure the seller GSTIN/profile first: ${sellerLoaded.errors.join(" ")}`,
+        );
+      }
+      const seller = sellerLoaded.profile;
+      const loadedPack = await loadGstReturnsPack({ period, sellerState: seller.stateCode });
+      const docTypes: QueueDocType[] =
+        docTypeRaw === "all" ? ["einvoice", "eway"] : [docTypeRaw as QueueDocType];
+      const queued: Array<Record<string, unknown>> = [];
+      const skipped: Array<Record<string, unknown>> = [];
+      let created = 0;
+      let alreadyQueued = 0;
+      const actor = operator.user.email ?? operator.user.id ?? null;
+      for (const doc of loadedPack.report.documents) {
+        const eligibility = evaluateDocumentEligibility(doc, { thresholdMinor: thresholdRaw });
+        for (const docType of docTypes) {
+          const verdict = eligibility[docType];
+          if (!verdict.applicable) {
+            skipped.push({ order_ref: doc.orderRef, doc_type: docType, reason: verdict.reason });
+            continue;
+          }
+          try {
+            const payload =
+              docType === "einvoice"
+                ? buildEinvoicePayload(doc, seller)
+                : buildEwayPayload(doc, seller);
+            const result = await einvoiceStore.insertQueued({
+              period,
+              orderRef: doc.orderRef,
+              invoiceDate: doc.invoiceDate,
+              docType,
+              buyerGstin: doc.gstin,
+              posCode: doc.placeOfSupplyCode,
+              taxableMinor: doc.taxableMinor,
+              taxMinor: doc.taxMinor,
+              grossMinor: doc.grossMinor,
+              payload,
+              createdBy: actor,
+            });
+            if (result.created) created += 1;
+            else alreadyQueued += 1;
+            queued.push({
+              id: result.entry.id,
+              order_ref: result.entry.orderRef,
+              doc_type: result.entry.docType,
+              status: result.entry.status,
+              created: result.created,
+            });
+          } catch (error) {
+            skipped.push({
+              order_ref: doc.orderRef,
+              doc_type: docType,
+              reason: (error as Error).message,
+            });
+          }
+        }
+      }
+      return json({
+        period,
+        doc_type: docTypeRaw,
+        threshold_minor: thresholdRaw,
+        seller_state: seller.stateCode,
+        scanned_documents: loadedPack.report.documents.length,
+        created,
+        already_queued: alreadyQueued,
+        queued,
+        skipped,
+        test_data: config.environment !== "production",
+        correlation_id: cid,
+      });
+    } catch (error) {
+      return problem(502, "einvoice-queue-sync-failed", (error as Error).message);
+    }
+  }
+
+  if (url.pathname === "/v1/admin/finance/e-invoice/queue/manual" && req.method === "POST") {
+    const operator = await requireAnyRole(req, ["super_admin", "finance_operator"]);
+    if ("response" in operator) return operator.response;
+    let body: Record<string, unknown>;
+    try {
+      body = (await req.json()) as Record<string, unknown>;
+    } catch {
+      return problem(400, "invalid-request-body", "Expected a JSON body.");
+    }
+    const docTypeRaw = typeof body.doc_type === "string" ? body.doc_type.trim() : "";
+    if (docTypeRaw !== "einvoice" && docTypeRaw !== "eway") {
+      return problem(400, "invalid-doc-type", "doc_type must be einvoice or eway.");
+    }
+    const docType = docTypeRaw as QueueDocType;
+    try {
+      const sellerLoaded = await loadSellerProfileForPortal();
+      if (!sellerLoaded.configured) {
+        return problem(
+          422,
+          "seller-profile-not-configured",
+          `Configure the seller GSTIN/profile first: ${sellerLoaded.errors.join(" ")}`,
+        );
+      }
+      const seller = sellerLoaded.profile;
+      const built = buildManualGstDocument(body, seller.stateCode, {
+        requireBuyerGstin: docType === "einvoice",
+      });
+      if (!built.ok) {
+        return problem(422, "invalid-manual-invoice", built.errors.join(" "));
+      }
+      const doc = built.value;
+      const threshold = Number(body.threshold_minor ?? DEFAULT_EWAY_THRESHOLD_MINOR);
+      const eligibility = evaluateDocumentEligibility(doc, {
+        thresholdMinor:
+          Number.isInteger(threshold) && threshold >= 0 ? threshold : DEFAULT_EWAY_THRESHOLD_MINOR,
+      });
+      if (!eligibility[docType].applicable) {
+        return problem(422, "document-not-eligible", eligibility[docType].reason);
+      }
+      const payload =
+        docType === "einvoice"
+          ? buildEinvoicePayload(doc, seller)
+          : buildEwayPayload(doc, seller);
+      const result = await einvoiceStore.insertQueued({
+        period: doc.invoiceDate.slice(0, 7),
+        orderRef: doc.orderRef,
+        invoiceDate: doc.invoiceDate,
+        docType,
+        buyerGstin: doc.gstin,
+        posCode: doc.placeOfSupplyCode,
+        taxableMinor: doc.taxableMinor,
+        taxMinor: doc.taxMinor,
+        grossMinor: doc.grossMinor,
+        payload,
+        createdBy: operator.user.email ?? operator.user.id ?? null,
+      });
+      return json(
+        {
+          entry: result.entry,
+          created: result.created,
+          test_data: config.environment !== "production",
+          correlation_id: cid,
+        },
+        result.created ? 201 : 200,
+      );
+    } catch (error) {
+      return problem(422, "einvoice-payload-failed", (error as Error).message);
+    }
+  }
+
+  if (url.pathname === "/v1/admin/finance/e-invoice/queue/export" && req.method === "GET") {
+    const operator = await requireAnyRole(req, ["super_admin", "finance_operator"]);
+    if ("response" in operator) return operator.response;
+    const period = url.searchParams.get("period")?.trim() || undefined;
+    if (period && !/^\d{4}-\d{2}$/.test(period)) {
+      return problem(400, "invalid-period", "period must be YYYY-MM.");
+    }
+    const docTypeRaw = url.searchParams.get("doc_type")?.trim() || undefined;
+    if (docTypeRaw && docTypeRaw !== "einvoice" && docTypeRaw !== "eway") {
+      return problem(400, "invalid-doc-type", "doc_type must be einvoice or eway.");
+    }
+    const statuses = ["queued", "exported", "uploaded", "generated", "failed", "cancelled"];
+    const statusRaw = url.searchParams.get("status")?.trim() || "queued";
+    if (statusRaw !== "all" && !statuses.includes(statusRaw)) {
+      return problem(400, "invalid-status", `status must be one of: ${statuses.join(", ")}, all.`);
+    }
+    const format = (url.searchParams.get("format") ?? "json").trim().toLowerCase();
+    if (format !== "json" && format !== "csv") {
+      return problem(400, "invalid-format", "format must be json or csv.");
+    }
+    try {
+      const items = await einvoiceStore.list({
+        ...(period ? { period } : {}),
+        ...(docTypeRaw ? { docType: docTypeRaw as QueueDocType } : {}),
+        ...(statusRaw === "all" ? {} : { status: statusRaw as QueueStatus }),
+      });
+      const label = period ?? "all";
+      if (format === "csv") {
+        const header = [
+          "id",
+          "period",
+          "order_ref",
+          "invoice_date",
+          "doc_type",
+          "status",
+          "buyer_gstin",
+          "pos_code",
+          "taxable_inr",
+          "tax_inr",
+          "gross_inr",
+          "portal_reference",
+          "ack_number",
+          "error",
+        ];
+        const quote = (value: string | number) => {
+          const textValue = String(value);
+          return /[",\r\n]/.test(textValue) ? `"${textValue.replace(/"/g, '""')}"` : textValue;
+        };
+        const rows = [
+          header.join(","),
+          ...items.map((entry) =>
+            [
+              entry.id,
+              entry.period,
+              entry.orderRef,
+              entry.invoiceDate,
+              entry.docType,
+              entry.status,
+              entry.buyerGstin ?? "",
+              entry.posCode,
+              (entry.taxableMinor / 100).toFixed(2),
+              (entry.taxMinor / 100).toFixed(2),
+              (entry.grossMinor / 100).toFixed(2),
+              entry.portalReference ?? "",
+              entry.ackNumber ?? "",
+              entry.error ?? "",
+            ]
+              .map(quote)
+              .join(","),
+          ),
+        ];
+        return attachment({
+          body: new TextEncoder().encode(rows.join("\n") + "\n"),
+          contentType: "text/csv; charset=utf-8",
+          filename: `einvoice-queue-${label}.csv`,
+        });
+      }
+      const exportBody = {
+        period: period ?? null,
+        exported_at: new Date().toISOString(),
+        count: items.length,
+        entries: items.map((entry) => ({
+          id: entry.id,
+          doc_type: entry.docType,
+          order_ref: entry.orderRef,
+          invoice_date: entry.invoiceDate,
+          status: entry.status,
+          payload: entry.payload,
+        })),
+      };
+      return attachment({
+        body: new TextEncoder().encode(JSON.stringify(exportBody, null, 2)),
+        contentType: "application/json; charset=utf-8",
+        filename: `einvoice-queue-${label}.json`,
+      });
+    } catch (error) {
+      return problem(502, "einvoice-queue-export-failed", (error as Error).message);
+    }
+  }
+
+  const einvoicePayloadMatch = /^\/v1\/admin\/finance\/e-invoice\/queue\/(eiq_[A-Za-z0-9-]+)\/payload$/.exec(
+    url.pathname,
+  );
+  if (einvoicePayloadMatch && req.method === "GET") {
+    const operator = await requireAnyRole(req, ["super_admin", "finance_operator"]);
+    if ("response" in operator) return operator.response;
+    try {
+      const entry = await einvoiceStore.get(einvoicePayloadMatch[1]);
+      if (!entry) return problem(404, "queue-entry-not-found", "Queue entry not found.");
+      return attachment({
+        body: new TextEncoder().encode(JSON.stringify(entry.payload, null, 2)),
+        contentType: "application/json; charset=utf-8",
+        filename: `${entry.docType}-${safeFilenamePart(entry.orderRef)}.json`,
+      });
+    } catch (error) {
+      return problem(502, "einvoice-payload-read-failed", (error as Error).message);
+    }
+  }
+
+  const einvoiceStatusMatch = /^\/v1\/admin\/finance\/e-invoice\/queue\/(eiq_[A-Za-z0-9-]+)\/status$/.exec(
+    url.pathname,
+  );
+  if (einvoiceStatusMatch && req.method === "POST") {
+    const operator = await requireAnyRole(req, ["super_admin", "finance_operator"]);
+    if ("response" in operator) return operator.response;
+    let body: Record<string, unknown>;
+    try {
+      body = (await req.json()) as Record<string, unknown>;
+    } catch {
+      return problem(400, "invalid-request-body", "Expected a JSON body.");
+    }
+    try {
+      const entry = await einvoiceStore.get(einvoiceStatusMatch[1]);
+      if (!entry) return problem(404, "queue-entry-not-found", "Queue entry not found.");
+      const applied = applyQueueAction(entry.status, body);
+      if (!applied.ok) {
+        return problem(422, "invalid-status-transition", applied.errors.join(" "));
+      }
+      const updated = await einvoiceStore.updateStatus(
+        entry.id,
+        applied.value,
+        operator.user.email ?? operator.user.id ?? null,
+      );
+      return json({
+        entry: updated,
+        test_data: config.environment !== "production",
+        correlation_id: cid,
+      });
+    } catch (error) {
+      return problem(502, "einvoice-status-update-failed", (error as Error).message);
+    }
+  }
+
+  const einvoiceEntryMatch = /^\/v1\/admin\/finance\/e-invoice\/queue\/(eiq_[A-Za-z0-9-]+)$/.exec(
+    url.pathname,
+  );
+  if (einvoiceEntryMatch && req.method === "GET") {
+    const operator = await requireAnyRole(req, ["super_admin", "finance_operator"]);
+    if ("response" in operator) return operator.response;
+    try {
+      const entry = await einvoiceStore.get(einvoiceEntryMatch[1]);
+      if (!entry) return problem(404, "queue-entry-not-found", "Queue entry not found.");
+      return json({
+        entry,
+        test_data: config.environment !== "production",
+        correlation_id: cid,
+      });
+    } catch (error) {
+      return problem(502, "einvoice-entry-read-failed", (error as Error).message);
     }
   }
 
