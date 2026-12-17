@@ -32,6 +32,21 @@ export interface OutboxEntry {
   lastError: string | null;
   moveId: number | null;
   moveNumber: string | null;
+  createdAt?: string | null;
+  updatedAt?: string | null;
+  postedAt?: string | null;
+}
+
+export interface OutboxCounts {
+  pending: number;
+  posting: number;
+  posted: number;
+  failed: number;
+}
+
+function iso(value: unknown): string | null {
+  if (value instanceof Date) return value.toISOString();
+  return typeof value === "string" ? value : null;
 }
 
 function toEntry(row: Record<string, unknown>): OutboxEntry {
@@ -43,6 +58,9 @@ function toEntry(row: Record<string, unknown>): OutboxEntry {
     lastError: row.last_error ? String(row.last_error) : null,
     moveId: row.move_id === null || row.move_id === undefined ? null : Number(row.move_id),
     moveNumber: row.move_number ? String(row.move_number) : null,
+    createdAt: iso(row.created_at),
+    updatedAt: iso(row.updated_at),
+    postedAt: iso(row.posted_at),
   };
 }
 
@@ -90,6 +108,40 @@ export class TrytonPostingOutbox {
       [reference],
     );
     return this.get(reference);
+  }
+
+  /** Operator view: newest first, optionally filtered by status (failed / pending / posted). */
+  async list(options: { limit?: number; status?: OutboxEntry["status"] | null } = {}): Promise<OutboxEntry[]> {
+    const limit = Math.max(1, Math.min(options.limit ?? 100, 500));
+    const result = options.status
+      ? await this.db.query(
+          `SELECT id, reference, status, attempts, last_error, move_id, move_number,
+                  created_at, updated_at, posted_at
+             FROM tryton_posting_outbox
+            WHERE status = $1
+            ORDER BY id DESC LIMIT $2`,
+          [options.status, limit],
+        )
+      : await this.db.query(
+          `SELECT id, reference, status, attempts, last_error, move_id, move_number,
+                  created_at, updated_at, posted_at
+             FROM tryton_posting_outbox
+            ORDER BY id DESC LIMIT $1`,
+          [limit],
+        );
+    return result.rows.map((row) => toEntry(row));
+  }
+
+  async counts(): Promise<OutboxCounts> {
+    const result = await this.db.query(
+      `SELECT status, count(*)::int AS total FROM tryton_posting_outbox GROUP BY status`,
+    );
+    const counts: OutboxCounts = { pending: 0, posting: 0, posted: 0, failed: 0 };
+    for (const row of result.rows) {
+      const status = String(row.status);
+      if (status in counts) counts[status as keyof OutboxCounts] = Number(row.total ?? 0);
+    }
+    return counts;
   }
 
   async postPending(limit = 10): Promise<OutboxEntry[]> {

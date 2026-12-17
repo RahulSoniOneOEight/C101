@@ -51,6 +51,8 @@ import { GuestCheckoutStore } from "./store/guest-checkout-store.js";
 import { CodStore, currentPeriod, type CodOrderDue } from "./store/cod-store.js";
 import { PickupStore, type PickupResolution } from "./store/pickup-store.js";
 import { PickupOrderStore, type PickupOrder, type PickupOrderSeed } from "./store/pickup-order-store.js";
+import { FinanceConfigStore } from "./store/finance-config-store.js";
+import { DEFAULT_TCS_RATE_BPS, formatRatePercent } from "./finance/tax-config.js";
 import {
   generatePickupOtp,
   hashPickupOtp,
@@ -242,6 +244,7 @@ const guestCheckout = new GuestCheckoutStore(config.experienceDatabaseUrl);
 const codStore = new CodStore(config.experienceDatabaseUrl);
 const pickupStore = new PickupStore(config.experienceDatabaseUrl);
 const pickupOrderStore = new PickupOrderStore(config.experienceDatabaseUrl);
+const financeConfigStore = new FinanceConfigStore(config.experienceDatabaseUrl);
 const events = new EventStore(config.experienceDatabaseUrl);
 const reservations = new ReservationStore(config.experienceDatabaseUrl);
 const inventoryRequests = new InventoryRequestStore(config.experienceDatabaseUrl);
@@ -4529,6 +4532,10 @@ async function postCodDues(input: {
       note: "COD collection fee",
     });
   }
+  // TCS 194-O rate comes from dated configuration; the statutory 0.5% is the fallback.
+  const tcsRateBps = await financeConfigStore
+    .currentTcsRateBps()
+    .catch(() => COD_TCS_RATE_BPS);
   let tcs = 0;
   let usedDefaultRate = false;
   for (const line of lines) {
@@ -4536,14 +4543,14 @@ async function postCodDues(input: {
     if (source === "default") usedDefaultRate = true;
     const lineTotal = Math.round(Number(line.unit_price ?? 0)) * Number(line.quantity ?? 0);
     const taxable = Math.round(lineTotal / (1 + rate / 100));
-    tcs += Math.round((taxable * COD_TCS_RATE_BPS) / 10000);
+    tcs += Math.round((taxable * tcsRateBps) / 10000);
   }
   entries.push({
     kind: "tcs",
     amountMinor: tcs,
     note: usedDefaultRate
-      ? "0.5% of net taxable value at the 18% default GST rate (product rate not set)"
-      : "0.5% of net taxable value (ex-GST)",
+      ? `${formatRatePercent(tcsRateBps)} of net taxable value at the 18% default GST rate (product rate not set)`
+      : `${formatRatePercent(tcsRateBps)} of net taxable value (ex-GST)`,
   });
   // Reuse the period recorded when the order was first posted so a recompute does not move
   // historical dues into the current month.
@@ -4603,13 +4610,16 @@ async function enqueuePrepaidSales(input: {
     const commissionBps = policy?.commission_bps ?? 300;
     const commission = Math.round((goodsMinor * commissionBps) / 10000);
     const gstOnCommission = Math.round((commission * BAZARBEE_GST_RATE_BPS) / 10000);
+    const tcsRateBps = await financeConfigStore
+      .currentTcsRateBps()
+      .catch(() => COD_TCS_RATE_BPS);
     let tcs = 0;
     for (const line of lines) {
       const { rate } = await productGstRate(line.product_id);
       const lineTotal =
         Math.round(Number(line.unit_price ?? 0)) * Number(line.quantity ?? 0);
       const taxable = Math.round(lineTotal / (1 + rate / 100));
-      tcs += Math.round((taxable * COD_TCS_RATE_BPS) / 10000);
+      tcs += Math.round((taxable * tcsRateBps) / 10000);
     }
     const sellerPayable = goodsMinor - commission - gstOnCommission - tcs;
     if (sellerPayable < 0) continue;
@@ -8404,6 +8414,125 @@ ${input.body}
     } catch (error) {
       return problem(422, "adjustment-posting-failed", (error as Error).message);
     }
+  }
+
+  // Finance tax configuration (TCS 194-O rate, dated rows) — read.
+  if (url.pathname === "/v1/admin/finance/tax-config" && req.method === "GET") {
+    const operator = await requireAnyRole(req, ["super_admin", "finance_operator"]);
+    if ("response" in operator) return operator.response;
+    try {
+      const history = await financeConfigStore.listTcsRates();
+      const effectiveRateBps = await financeConfigStore.currentTcsRateBps();
+      return json({
+        tcs: {
+          code: "tcs_194o",
+          statutory_default_bps: DEFAULT_TCS_RATE_BPS,
+          effective_rate_bps: effectiveRateBps,
+          effective_rate_percent: formatRatePercent(effectiveRateBps),
+          history,
+        },
+        test_data: config.environment !== "production",
+        correlation_id: cid,
+      });
+    } catch (error) {
+      return problem(502, "tax-config-read-failed", (error as Error).message);
+    }
+  }
+
+  // Finance tax configuration — insert/replace the TCS rate effective from a date.
+  if (url.pathname === "/v1/admin/finance/tax-config/tcs" && req.method === "POST") {
+    const operator = await requireAnyRole(req, ["super_admin", "finance_operator"]);
+    if ("response" in operator) return operator.response;
+    let body: Record<string, unknown>;
+    try {
+      body = (await req.json()) as Record<string, unknown>;
+    } catch {
+      return problem(400, "invalid-request-body", "Expected a JSON body.");
+    }
+    const rateBps = Number(body.rate_bps);
+    const effectiveFrom = typeof body.effective_from === "string" ? body.effective_from.trim() : "";
+    const reason = typeof body.reason === "string" ? body.reason.trim() : "";
+    try {
+      const row = await financeConfigStore.setTcsRate({
+        rateBps,
+        effectiveFrom,
+        reason,
+        updatedBy: operator.user.email ?? null,
+      });
+      const effectiveRateBps = await financeConfigStore.currentTcsRateBps();
+      return json(
+        {
+          tcs: {
+            ...row,
+            effective_rate_bps: effectiveRateBps,
+            effective_rate_percent: formatRatePercent(effectiveRateBps),
+          },
+          test_data: config.environment !== "production",
+          correlation_id: cid,
+        },
+        201,
+      );
+    } catch (error) {
+      return problem(422, "tax-config-invalid", (error as Error).message);
+    }
+  }
+
+  // Outbox monitor: list posting failures / queue state for the finance operator.
+  if (url.pathname === "/v1/admin/finance/outbox" && req.method === "GET") {
+    const operator = await requireAnyRole(req, ["super_admin", "finance_operator"]);
+    if ("response" in operator) return operator.response;
+    if (!trytonOutbox) {
+      return problem(503, "tryton-posting-disabled", "Tryton posting is not enabled in this environment.");
+    }
+    const rawStatus = (url.searchParams.get("status") ?? "").trim();
+    const status =
+      rawStatus === "pending" || rawStatus === "posting" || rawStatus === "posted" || rawStatus === "failed"
+        ? rawStatus
+        : null;
+    const limit = Math.min(500, Math.max(1, Number.parseInt(url.searchParams.get("limit") ?? "100", 10) || 100));
+    try {
+      const [items, counts] = await Promise.all([
+        trytonOutbox.list({ limit, status }),
+        trytonOutbox.counts(),
+      ]);
+      return json({
+        items,
+        counts,
+        status_filter: status,
+        test_data: config.environment !== "production",
+        correlation_id: cid,
+      });
+    } catch (error) {
+      return problem(502, "outbox-list-failed", (error as Error).message);
+    }
+  }
+
+  // Outbox monitor: move a failed entry back to pending (the drain/worker posts it again).
+  if (url.pathname === "/v1/admin/finance/outbox/retry" && req.method === "POST") {
+    const operator = await requireAnyRole(req, ["super_admin", "finance_operator"]);
+    if ("response" in operator) return operator.response;
+    if (!trytonOutbox) {
+      return problem(503, "tryton-posting-disabled", "Tryton posting is not enabled in this environment.");
+    }
+    let body: Record<string, unknown>;
+    try {
+      body = (await req.json()) as Record<string, unknown>;
+    } catch {
+      return problem(400, "invalid-request-body", "Expected a JSON body.");
+    }
+    const reference = typeof body.reference === "string" ? body.reference.trim() : "";
+    if (!reference) return problem(400, "reference-required", "A posting reference is required.");
+    const current = await trytonOutbox.get(reference);
+    if (!current) return problem(404, "outbox-entry-not-found");
+    if (current.status !== "failed") {
+      return problem(409, "not-failed", `Outbox entry is ${current.status}; only failed entries can be retried.`);
+    }
+    const updated = await trytonOutbox.retry(reference);
+    return json({
+      entry: updated,
+      test_data: config.environment !== "production",
+      correlation_id: cid,
+    });
   }
 
   // Drain pending outbox entries (worker fallback / operator action).
