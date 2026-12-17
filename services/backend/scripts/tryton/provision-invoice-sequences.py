@@ -67,4 +67,5 @@ for fy in fiscalyears:
             created_ids.append(seq.id)
         row = InvoiceSequence.create([values])[0]
         print('CREATED', fy.id, fy.name, 'company', company.id, 'invoice_sequence', row.id, 'sequences', created_ids)
+transaction.commit()
 print('DONE fiscalyears', len(fiscalyears))
