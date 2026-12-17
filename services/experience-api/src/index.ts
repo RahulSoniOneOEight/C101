@@ -127,6 +127,19 @@ import {
 } from "./finance/inventory.js";
 import { InventoryStore } from "./store/inventory-store.js";
 import {
+  allocateLandedCost,
+  batchExpiryStatus,
+  buildCycleVariance,
+  parseSkuBarcode,
+  validateBatchInput,
+  validateCycleCountInput,
+  validateLandedCostInput,
+} from "./finance/inventory-depth.js";
+import {
+  InventoryDepthStore,
+  type CycleLineRecord,
+} from "./store/inventory-depth-store.js";
+import {
   buildPurchaseRegister,
   buildVendorScorecard,
   type GrnAnalyticsInput,
@@ -346,6 +359,7 @@ const grnStore = new GrnStore(config.experienceDatabaseUrl);
 const rfqStore = new RfqStore(config.experienceDatabaseUrl);
 const vendorPaymentStore = new VendorPaymentStore(config.experienceDatabaseUrl);
 const inventoryStore = new InventoryStore(config.experienceDatabaseUrl);
+const inventoryDepthStore = new InventoryDepthStore(config.experienceDatabaseUrl);
 const events = new EventStore(config.experienceDatabaseUrl);
 const reservations = new ReservationStore(config.experienceDatabaseUrl);
 const inventoryRequests = new InventoryRequestStore(config.experienceDatabaseUrl);
@@ -11357,6 +11371,501 @@ ${input.body}
       );
     } catch (error) {
       return problem(502, "draft-po-failed", (error as Error).message);
+    }
+  }
+
+  // ---- Batch / expiry / serial registry + barcode lookup (Phase 2.2, 2.6) ----
+
+  if (url.pathname === "/v1/admin/inventory/batches") {
+    const operator = await requireAnyRole(req, ["erp_operator", "super_admin"]);
+    if ("response" in operator) return operator.response;
+    if (req.method === "GET") {
+      const sku = url.searchParams.get("sku")?.trim() || undefined;
+      const statusFilter = url.searchParams.get("status")?.trim() || "";
+      if (statusFilter && !["expired", "expiring_soon", "ok", "no_expiry"].includes(statusFilter)) {
+        return problem(400, "invalid-status", "status must be expired, expiring_soon, ok or no_expiry.");
+      }
+      const asOfRaw = url.searchParams.get("as_of")?.trim() || indiaDate();
+      if (!validIsoDate(asOfRaw)) return problem(400, "invalid-as-of", "as_of must be a valid YYYY-MM-DD date.");
+      const warnRaw = url.searchParams.get("expiring_within_days")?.trim() || "30";
+      const warnDays = Number(warnRaw);
+      if (!Number.isInteger(warnDays) || warnDays < 0 || warnDays > 365) {
+        return problem(400, "invalid-expiring-days", "expiring_within_days must be an integer between 0 and 365.");
+      }
+      try {
+        const batches = await inventoryDepthStore.listBatches({ ...(sku ? { sku } : {}) });
+        const items = batches
+          .map((batch) => {
+            const expiry = batchExpiryStatus(batch.expiryDate, asOfRaw, warnDays);
+            return { ...batch, expiryStatus: expiry.status, daysToExpiry: expiry.daysToExpiry };
+          })
+          .filter((item) => !statusFilter || item.expiryStatus === statusFilter);
+        return json({
+          items,
+          count: items.length,
+          as_of: asOfRaw,
+          expiring_within_days: warnDays,
+          test_data: config.environment !== "production",
+          correlation_id: cid,
+        });
+      } catch (error) {
+        return problem(502, "batches-list-failed", (error as Error).message);
+      }
+    }
+    if (req.method === "POST") {
+      let body: unknown;
+      try {
+        body = await req.json();
+      } catch {
+        return problem(400, "invalid-request-body", "Expected a JSON body.");
+      }
+      const built = validateBatchInput(body);
+      if (!built.ok) return problem(422, "batch-invalid", built.errors.join(" "));
+      try {
+        const { seq, batchCode: generatedCode } = await inventoryDepthStore.nextBatchNumber();
+        const batchCode = built.value.batchCode ?? generatedCode;
+        const batch = await inventoryDepthStore.insertBatch({
+          seq,
+          batchCode,
+          barcode: batchCode,
+          sku: built.value.sku,
+          kind: built.value.kind,
+          mfgDate: built.value.mfgDate,
+          expiryDate: built.value.expiryDate,
+          quantity: built.value.quantity,
+          supplierCode: built.value.supplierCode,
+          grnNumber: built.value.grnNumber,
+          notes: built.value.notes,
+          createdBy: operator.user.email ?? operator.user.id ?? null,
+        });
+        return json(
+          {
+            batch,
+            expiry: batchExpiryStatus(batch.expiryDate, indiaDate()),
+            test_data: config.environment !== "production",
+            correlation_id: cid,
+          },
+          201,
+        );
+      } catch (error) {
+        const message = (error as Error).message;
+        if (/duplicate key|unique constraint/i.test(message)) {
+          return problem(409, "batch-duplicate", `Batch code ${built.value.batchCode ?? ""} already exists.`);
+        }
+        return problem(502, "batch-create-failed", message);
+      }
+    }
+    return problem(405, "method-not-allowed", "Use GET or POST.");
+  }
+
+  const batchDetailMatch = /^\/v1\/admin\/inventory\/batches\/([A-Za-z0-9._-]+)$/.exec(url.pathname);
+  if (batchDetailMatch && req.method === "GET") {
+    const operator = await requireAnyRole(req, ["erp_operator", "super_admin"]);
+    if ("response" in operator) return operator.response;
+    const asOf = validIsoDate(url.searchParams.get("as_of")) ?? indiaDate();
+    try {
+      const batch = await inventoryDepthStore.getBatch(decodeURIComponent(batchDetailMatch[1]));
+      if (!batch) return problem(404, "batch-not-found", "Batch not found.");
+      return json({
+        batch,
+        expiry: batchExpiryStatus(batch.expiryDate, asOf),
+        test_data: config.environment !== "production",
+        correlation_id: cid,
+      });
+    } catch (error) {
+      return problem(502, "batch-read-failed", (error as Error).message);
+    }
+  }
+
+  if (url.pathname === "/v1/admin/inventory/barcode/lookup" && req.method === "POST") {
+    const operator = await requireAnyRole(req, ["erp_operator", "super_admin"]);
+    if ("response" in operator) return operator.response;
+    let body: Record<string, unknown>;
+    try {
+      body = (await req.json()) as Record<string, unknown>;
+    } catch {
+      return problem(400, "invalid-request-body", "Expected a JSON body.");
+    }
+    const barcode = typeof body.barcode === "string" ? body.barcode.trim() : "";
+    if (!barcode) return problem(400, "barcode-required", "barcode is required.");
+    const asOf = validIsoDate(body.as_of) ?? indiaDate();
+    try {
+      const batch = await inventoryDepthStore.getBatch(barcode);
+      if (batch) {
+        const expiry = batchExpiryStatus(batch.expiryDate, asOf);
+        return json({
+          found: true,
+          kind: "batch",
+          sku: batch.sku,
+          quantity: 1,
+          format: "batch",
+          batch: { ...batch, expiryStatus: expiry.status, daysToExpiry: expiry.daysToExpiry },
+          test_data: config.environment !== "production",
+          correlation_id: cid,
+        });
+      }
+      const parsed = parseSkuBarcode(barcode);
+      if (!parsed.ok) return problem(422, "barcode-invalid", parsed.errors.join(" "));
+      const summary = await tradingErp.stockSummary(parsed.value.sku);
+      if (!summary.found) {
+        return problem(404, "sku-not-found", `No product found for barcode / SKU ${parsed.value.sku}.`);
+      }
+      return json({
+        found: true,
+        kind: "sku",
+        sku: parsed.value.sku,
+        quantity: parsed.value.quantity,
+        format: parsed.value.format,
+        product_id: summary.product_id,
+        on_hand: summary.on_hand,
+        locations: summary.locations,
+        test_data: config.environment !== "production",
+        correlation_id: cid,
+      });
+    } catch (error) {
+      return problem(502, "barcode-lookup-failed", (error as Error).message);
+    }
+  }
+
+  // ---- Landed cost allocation on purchase receipts (Phase 2.3) ----
+
+  if (url.pathname === "/v1/admin/inventory/landed-costs") {
+    const operator = await requireAnyRole(req, ["erp_operator", "super_admin"]);
+    if ("response" in operator) return operator.response;
+    if (req.method === "GET") {
+      const purchaseRaw = url.searchParams.get("purchase_id")?.trim() || "";
+      let purchaseId: number | undefined;
+      if (purchaseRaw) {
+        const parsed = Number(purchaseRaw);
+        if (!Number.isInteger(parsed) || parsed <= 0) {
+          return problem(400, "invalid-purchase-id", "purchase_id must be a positive integer.");
+        }
+        purchaseId = parsed;
+      }
+      const parsedLimit = Number.parseInt(url.searchParams.get("limit") ?? "100", 10);
+      const limit = Math.max(1, Math.min(Number.isFinite(parsedLimit) ? parsedLimit : 100, 500));
+      try {
+        const items = await inventoryDepthStore.listLandedCosts({
+          ...(purchaseId !== undefined ? { purchaseId } : {}),
+          limit,
+        });
+        return json({
+          items,
+          count: items.length,
+          test_data: config.environment !== "production",
+          correlation_id: cid,
+        });
+      } catch (error) {
+        return problem(502, "landed-costs-list-failed", (error as Error).message);
+      }
+    }
+    if (req.method === "POST") {
+      let body: Record<string, unknown>;
+      try {
+        body = (await req.json()) as Record<string, unknown>;
+      } catch {
+        return problem(400, "invalid-request-body", "Expected a JSON body.");
+      }
+      const purchaseId = Number(body.purchase_id);
+      if (!Number.isInteger(purchaseId) || purchaseId <= 0) {
+        return problem(422, "landed-cost-invalid", "purchase_id must be a positive integer.");
+      }
+      const costDate = body.date === undefined || body.date === null || body.date === ""
+        ? indiaDate()
+        : validIsoDate(body.date);
+      if (!costDate) return problem(422, "landed-cost-invalid", "date must be a valid YYYY-MM-DD date.");
+      try {
+        let context;
+        try {
+          context = await tradingErp.getPurchaseForGrn(purchaseId);
+        } catch (error) {
+          const message = (error as Error).message;
+          return problem(/not found|trying to read record/i.test(message) ? 404 : 502, "purchase-not-found", message);
+        }
+        const lines = context.lines
+          .filter((line) => line.previouslyAcceptedQty > 0)
+          .map((line) => ({
+            sku: line.sku,
+            quantity: line.previouslyAcceptedQty,
+            baseUnitPriceMinor: line.unitPriceMinor,
+          }));
+        if (!lines.length) {
+          return problem(
+            422,
+            "landed-cost-invalid",
+            "Purchase order has no accepted/received quantity; receive goods via GRN before allocating landed cost.",
+          );
+        }
+        const built = validateLandedCostInput(body, lines);
+        if (!built.ok) return problem(422, "landed-cost-invalid", built.errors.join(" "));
+        const allocation = allocateLandedCost(built.value);
+        const { seq, reference } = await inventoryDepthStore.nextLandedCostNumber();
+        const record = await inventoryDepthStore.insertLandedCost({
+          seq,
+          reference,
+          purchaseId,
+          costDate,
+          charges: allocation.charges,
+          lines: allocation.lines,
+          totals: allocation.totals,
+          createdBy: operator.user.email ?? operator.user.id ?? null,
+        });
+        return json(
+          {
+            landed_cost: record,
+            test_data: config.environment !== "production",
+            correlation_id: cid,
+          },
+          201,
+        );
+      } catch (error) {
+        return problem(502, "landed-cost-create-failed", (error as Error).message);
+      }
+    }
+    return problem(405, "method-not-allowed", "Use GET or POST.");
+  }
+
+  const landedCostDetailMatch = /^\/v1\/admin\/inventory\/landed-costs\/([A-Za-z0-9_-]+)$/.exec(url.pathname);
+  if (landedCostDetailMatch && req.method === "GET") {
+    const operator = await requireAnyRole(req, ["erp_operator", "super_admin"]);
+    if ("response" in operator) return operator.response;
+    try {
+      const record = await inventoryDepthStore.getLandedCost(landedCostDetailMatch[1]);
+      if (!record) return problem(404, "landed-cost-not-found", "Landed cost not found.");
+      return json({
+        landed_cost: record,
+        test_data: config.environment !== "production",
+        correlation_id: cid,
+      });
+    } catch (error) {
+      return problem(502, "landed-cost-read-failed", (error as Error).message);
+    }
+  }
+
+  // ---- Stock count cycles with variance report (Phase 2.5) ----
+
+  if (url.pathname === "/v1/admin/inventory/count-cycles") {
+    const operator = await requireAnyRole(req, ["erp_operator", "super_admin"]);
+    if ("response" in operator) return operator.response;
+    if (req.method === "GET") {
+      const statusRaw = url.searchParams.get("status")?.trim() || "";
+      if (statusRaw && !["open", "closed", "cancelled"].includes(statusRaw)) {
+        return problem(400, "invalid-status", "status must be open, closed or cancelled.");
+      }
+      const parsedLimit = Number.parseInt(url.searchParams.get("limit") ?? "100", 10);
+      const limit = Math.max(1, Math.min(Number.isFinite(parsedLimit) ? parsedLimit : 100, 500));
+      try {
+        const cycles = await inventoryDepthStore.listCycles({
+          ...(statusRaw ? { status: statusRaw as "open" | "closed" | "cancelled" } : {}),
+          limit,
+        });
+        return json({
+          items: cycles.map((cycle) => ({
+            ...cycle,
+            variance: buildCycleVariance(cycle.lines).totals,
+          })),
+          count: cycles.length,
+          test_data: config.environment !== "production",
+          correlation_id: cid,
+        });
+      } catch (error) {
+        return problem(502, "count-cycles-list-failed", (error as Error).message);
+      }
+    }
+    if (req.method === "POST") {
+      let body: Record<string, unknown>;
+      try {
+        body = (await req.json()) as Record<string, unknown>;
+      } catch {
+        return problem(400, "invalid-request-body", "Expected a JSON body.");
+      }
+      const rawSkus = Array.isArray(body.skus) ? body.skus : [];
+      const skus = [
+        ...new Set(
+          rawSkus
+            .filter((value): value is string => typeof value === "string" && value.trim() !== "")
+            .map((value) => value.trim()),
+        ),
+      ];
+      if (!skus.length) return problem(422, "count-cycle-invalid", "skus must be a non-empty array of SKU codes.");
+      if (skus.length > 500) return problem(422, "count-cycle-invalid", "At most 500 SKUs per count cycle.");
+      const nameRaw = typeof body.name === "string" ? body.name.trim() : "";
+      if (nameRaw.length > 160) return problem(422, "count-cycle-invalid", "name must be at most 160 characters.");
+      const notesRaw = typeof body.notes === "string" ? body.notes.trim() : "";
+      if (notesRaw.length > 500) return problem(422, "count-cycle-invalid", "notes must be at most 500 characters.");
+      let scheduledDate: string | null = null;
+      if (body.scheduled_date !== undefined && body.scheduled_date !== null && body.scheduled_date !== "") {
+        scheduledDate = validIsoDate(body.scheduled_date);
+        if (!scheduledDate) return problem(422, "count-cycle-invalid", "scheduled_date must be a valid YYYY-MM-DD date.");
+      }
+      try {
+        const locations = await tradingErp.locations();
+        const locationById = new Map(locations.map((location) => [location.id, location.name]));
+        const locationIdRaw = body.location_id;
+        const locationId =
+          locationIdRaw === undefined || locationIdRaw === null || locationIdRaw === ""
+            ? locations[0]?.id
+            : Number(locationIdRaw);
+        if (!locationId || !Number.isInteger(locationId) || !locationById.has(locationId)) {
+          return problem(422, "count-cycle-invalid", "location_id must be a valid storage location.");
+        }
+        const locationName = locationById.get(locationId)!;
+        const orders = await tradingErp.listPurchaseOrdersForAnalytics();
+        const priceBySku = new Map<string, { date: string; orderId: number; unitPriceMinor: number }>();
+        for (const order of orders) {
+          if (order.state === "cancelled") continue;
+          for (const line of order.lines) {
+            const key = line.sku.toUpperCase();
+            const existing = priceBySku.get(key);
+            if (
+              !existing ||
+              order.purchaseDate > existing.date ||
+              (order.purchaseDate === existing.date && order.orderId >= existing.orderId)
+            ) {
+              priceBySku.set(key, {
+                date: order.purchaseDate,
+                orderId: order.orderId,
+                unitPriceMinor: line.unitPriceMinor,
+              });
+            }
+          }
+        }
+        const lines: CycleLineRecord[] = [];
+        for (const sku of skus) {
+          const summary = await tradingErp.stockSummary(sku);
+          if (!summary.found) return problem(422, "count-cycle-invalid", `Unknown SKU ${sku}.`);
+          const systemQty = summary.locations.find((location) => location.id === locationId)?.on_hand ?? 0;
+          const unitCostMinor = priceBySku.get(sku.toUpperCase())?.unitPriceMinor ?? 0;
+          lines.push({ sku, systemQty, countedQty: null, unitCostMinor, countedAt: null, countedBy: null });
+        }
+        const { seq, number } = await inventoryDepthStore.nextCycleNumber();
+        const cycle = await inventoryDepthStore.insertCycle({
+          seq,
+          number,
+          name: nameRaw || `Cycle ${number}`,
+          locationId,
+          locationName,
+          scheduledDate,
+          lines,
+          notes: notesRaw || null,
+          createdBy: operator.user.email ?? operator.user.id ?? null,
+        });
+        return json(
+          {
+            cycle,
+            variance: buildCycleVariance(cycle.lines),
+            test_data: config.environment !== "production",
+            correlation_id: cid,
+          },
+          201,
+        );
+      } catch (error) {
+        return problem(502, "count-cycle-create-failed", (error as Error).message);
+      }
+    }
+    return problem(405, "method-not-allowed", "Use GET or POST.");
+  }
+
+  const cycleCountsMatch = /^\/v1\/admin\/inventory\/count-cycles\/([A-Za-z0-9_-]+)\/counts$/.exec(url.pathname);
+  if (cycleCountsMatch && req.method === "POST") {
+    const operator = await requireAnyRole(req, ["erp_operator", "super_admin"]);
+    if ("response" in operator) return operator.response;
+    let body: unknown;
+    try {
+      body = await req.json();
+    } catch {
+      return problem(400, "invalid-request-body", "Expected a JSON body.");
+    }
+    try {
+      const cycle = await inventoryDepthStore.getCycle(cycleCountsMatch[1]);
+      if (!cycle) return problem(404, "count-cycle-not-found", "Count cycle not found.");
+      if (cycle.status !== "open") {
+        return problem(409, "count-cycle-closed", `Count cycle is ${cycle.status}; counts can only be recorded on open cycles.`);
+      }
+      const built = validateCycleCountInput(body);
+      if (!built.ok) return problem(422, "count-invalid", built.errors.join(" "));
+      const bySku = new Map(cycle.lines.map((line) => [line.sku.toUpperCase(), line]));
+      for (const entry of built.value.lines) {
+        if (!bySku.has(entry.sku.toUpperCase())) {
+          return problem(422, "count-invalid", `SKU ${entry.sku} is not part of cycle ${cycle.number}.`);
+        }
+      }
+      const now = new Date().toISOString();
+      const actor = operator.user.email ?? operator.user.id ?? null;
+      const updatedLines = cycle.lines.map((line) => {
+        const match = built.value.lines.find(
+          (entry) => entry.sku.toUpperCase() === line.sku.toUpperCase(),
+        );
+        if (!match) return line;
+        return {
+          ...line,
+          countedQty: match.countedQty,
+          countedAt: now,
+          countedBy: actor,
+        };
+      });
+      const updated = await inventoryDepthStore.updateCycleLines(cycle.id, updatedLines);
+      if (!updated) return problem(409, "count-cycle-closed", "Count cycle is no longer open.");
+      return json({
+        cycle: updated,
+        variance: buildCycleVariance(updated.lines),
+        test_data: config.environment !== "production",
+        correlation_id: cid,
+      });
+    } catch (error) {
+      return problem(502, "count-update-failed", (error as Error).message);
+    }
+  }
+
+  const cycleCloseMatch = /^\/v1\/admin\/inventory\/count-cycles\/([A-Za-z0-9_-]+)\/close$/.exec(url.pathname);
+  if (cycleCloseMatch && req.method === "POST") {
+    const operator = await requireAnyRole(req, ["erp_operator", "super_admin"]);
+    if ("response" in operator) return operator.response;
+    try {
+      const cycle = await inventoryDepthStore.getCycle(cycleCloseMatch[1]);
+      if (!cycle) return problem(404, "count-cycle-not-found", "Count cycle not found.");
+      if (cycle.status !== "open") {
+        return problem(409, "count-cycle-closed", `Count cycle is already ${cycle.status}.`);
+      }
+      const variance = buildCycleVariance(cycle.lines);
+      if (variance.totals.uncountedCount > 0) {
+        return problem(
+          422,
+          "count-incomplete",
+          `${variance.totals.uncountedCount} line(s) have not been counted yet.`,
+        );
+      }
+      const closed = await inventoryDepthStore.closeCycle(
+        cycle.id,
+        operator.user.email ?? operator.user.id ?? null,
+      );
+      if (!closed) return problem(409, "count-cycle-closed", "Count cycle is no longer open.");
+      return json({
+        cycle: closed,
+        variance: buildCycleVariance(closed.lines),
+        test_data: config.environment !== "production",
+        correlation_id: cid,
+      });
+    } catch (error) {
+      return problem(502, "count-close-failed", (error as Error).message);
+    }
+  }
+
+  const cycleDetailMatch = /^\/v1\/admin\/inventory\/count-cycles\/([A-Za-z0-9_-]+)$/.exec(url.pathname);
+  if (cycleDetailMatch && req.method === "GET") {
+    const operator = await requireAnyRole(req, ["erp_operator", "super_admin"]);
+    if ("response" in operator) return operator.response;
+    try {
+      const cycle = await inventoryDepthStore.getCycle(cycleDetailMatch[1]);
+      if (!cycle) return problem(404, "count-cycle-not-found", "Count cycle not found.");
+      return json({
+        cycle,
+        variance: buildCycleVariance(cycle.lines),
+        test_data: config.environment !== "production",
+        correlation_id: cid,
+      });
+    } catch (error) {
+      return problem(502, "count-cycle-read-failed", (error as Error).message);
     }
   }
 
