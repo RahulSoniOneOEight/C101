@@ -36,7 +36,7 @@ import {
 } from "./tryton/company-clients.js";
 import pg from "pg";
 import { TrytonPostingOutbox } from "./tryton/outbox.js";
-import { TrytonPostingService } from "./tryton/posting.js";
+import { TrytonPostingService, type JournalPosting } from "./tryton/posting.js";
 import { enqueueCodSettlements } from "./tryton/settlements.js";
 import {
   adjustmentPosting,
@@ -274,8 +274,17 @@ const trytonPostingEnabled = process.env.TRYTON_POSTING_ENABLED === "1";
 const trytonPostingPool = trytonPostingEnabled
   ? new pg.Pool({ connectionString: config.experienceDatabaseUrl, max: 3 })
   : null;
+// Route each outbox posting to the client scoped to its company (India vs Trading service user).
+const indiaPostingService = new TrytonPostingService(tryton);
+const tradingPostingService = new TrytonPostingService(trytonCompanies.trading);
+const routedPostingService = {
+  postJournal: (posting: JournalPosting) =>
+    posting.company.trim().toLowerCase() === TRADING_COMPANY.toLowerCase()
+      ? tradingPostingService.postJournal(posting)
+      : indiaPostingService.postJournal(posting),
+};
 const trytonOutbox = trytonPostingPool
-  ? new TrytonPostingOutbox(trytonPostingPool, new TrytonPostingService(tryton))
+  ? new TrytonPostingOutbox(trytonPostingPool, routedPostingService)
   : null;
 if (trytonOutbox) {
   trytonOutbox.ensureSchema().catch((e) =>

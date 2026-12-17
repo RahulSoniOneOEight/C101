@@ -72,7 +72,7 @@ function toEntry(row: Record<string, unknown>): OutboxEntry {
 export class TrytonPostingOutbox {
   constructor(
     private readonly db: Queryable,
-    private readonly service: TrytonPostingService,
+    private readonly service: Pick<TrytonPostingService, "postJournal">,
   ) {}
 
   async ensureSchema(): Promise<void> {
