@@ -39,13 +39,17 @@ ARG BUILDKART_ENVIRONMENT=staging
 ARG PAYMENT_ADAPTER_MODE=simulated
 ARG ALLOW_COD_ONLY_PRODUCTION=false
 ARG MERCUR_BACKEND_URL
+# The vendor panel gets its own backend origin: it is served from seller.gobazarbee.com while the
+# admin console stays on ops.gobazarbee.com, and each origin must call its own host (Cloudflare
+# Access allows the seller host only for the Sellers group and the ops host only for Staff).
+ARG MERCUR_VENDOR_BACKEND_URL
 ENV BUILDKART_ENVIRONMENT=$BUILDKART_ENVIRONMENT
 ENV PAYMENT_ADAPTER_MODE=$PAYMENT_ADAPTER_MODE
 ENV ALLOW_COD_ONLY_PRODUCTION=$ALLOW_COD_ONLY_PRODUCTION
 ENV MERCUR_BACKEND_URL=$MERCUR_BACKEND_URL
 
 RUN npm run build --workspace @acme/admin
-RUN npm run build --workspace @acme/vendor
+RUN MERCUR_BACKEND_URL="$MERCUR_VENDOR_BACKEND_URL" VITE_MERCUR_BACKEND_URL="$MERCUR_VENDOR_BACKEND_URL" npm run build --workspace @acme/vendor
 RUN npm run build --workspace @acme/api
 
 WORKDIR /app/packages/api
