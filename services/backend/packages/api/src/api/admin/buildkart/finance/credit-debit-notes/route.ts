@@ -2,8 +2,8 @@ import type {
   AuthenticatedMedusaRequest,
   MedusaResponse,
 } from "@medusajs/framework/http";
-import { experienceAdminFetch } from "../../../../../../lib/experience-admin";
-import { hasPermission } from "../../../../../../lib/rbac";
+import { experienceAdminFetch } from "../../../../../lib/experience-admin";
+import { hasPermission } from "../../../../../lib/rbac";
 
 /** List posted/pending credit and debit notes (from the Tryton posting outbox). */
 export async function GET(
