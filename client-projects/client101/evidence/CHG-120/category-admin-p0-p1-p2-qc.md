@@ -112,3 +112,13 @@ Screenshots reviewed (in `C:\Users\LENOVO\AppData\Local\Temp\opencode\catfixqc\`
   before enabling the production image.
 - Production deploy requires rebuilding `bazarbee-prod-medusa` (admin bundle + API) and explicit
   human approval.
+
+## Integration
+
+- Commit `cc3948e7` was rebased onto `673da5f4` (current `feat/product-media-upload`, which added
+  the Mercur stable-chunk split) as **`f079d7bd`** with no conflicts: the lazy-route plugin revert
+  and the new `mercur-admin`/`mercur-vendor` chunk isolation coexist.
+- Post-rebase re-verification: admin typecheck + build pass, admin tests 18 pass, vendor build pass,
+  Playwright QC harness **86 pass / 0 fail / 4 info**, 0 page errors; API typecheck + 27 category
+  tests pass. Merged fast-forward into `feat/product-media-upload` and pushed to origin
+  (`673da5f4..f079d7bd`). Production untouched.
