@@ -54,6 +54,7 @@ import { PickupOrderStore, type PickupOrder, type PickupOrderSeed } from "./stor
 import { FinanceConfigStore } from "./store/finance-config-store.js";
 import { DEFAULT_TCS_RATE_BPS, formatRatePercent } from "./finance/tax-config.js";
 import { buildJournalPosting } from "./finance/journal-entry.js";
+import { buildAgeingReport, parseTrytonMinor, type AgeingSourceLine, type AgeingKind } from "./finance/ageing.js";
 import {
   generatePickupOtp,
   hashPickupOtp,
@@ -3729,6 +3730,15 @@ async function resolvePickupBuyerEmail(
   if (record.owner_user_id && customerIdentity) {
     const person = await customerIdentity.get(record.owner_user_id).catch(() => null);
     if (person?.email) return person.email;
+  }
+  return null;
+}
+
+function trytonRefId(value: unknown): number | null {
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  if (Array.isArray(value) && typeof value[0] === "number") return value[0];
+  if (value && typeof value === "object" && typeof (value as { id?: unknown }).id === "number") {
+    return (value as { id: number }).id;
   }
   return null;
 }
@@ -8536,6 +8546,97 @@ ${input.body}
     }
   }
 
+  // AR / AP ageing report (Phase 1.3) — open posted Tryton receivable/payable move lines.
+  if (url.pathname === "/v1/admin/finance/reports/ageing" && req.method === "GET") {
+    const operator = await requireAnyRole(req, ["super_admin", "finance_operator"]);
+    if ("response" in operator) return operator.response;
+    const companyName = (url.searchParams.get("company") ?? "").trim() || "BazarBee India";
+    const kindParam = (url.searchParams.get("kind") ?? "both").trim();
+    const kind = kindParam === "receivable" || kindParam === "payable" ? kindParam : "both";
+    const asOfRaw = (url.searchParams.get("as_of") ?? "").trim();
+    const asOf = /^\d{4}-\d{2}-\d{2}$/.test(asOfRaw) ? asOfRaw : new Date().toISOString().slice(0, 10);
+    try {
+      const client = trytonCompanies.clientFor(companyName);
+      const companyParties = await client.search("party.party", [["name", "=", companyName]], 5);
+      let companyId: number | null = null;
+      for (const party of companyParties) {
+        const companies = await client.search("company.company", [["party", "=", party]], 1);
+        if (companies.length) {
+          companyId = companies[0];
+          break;
+        }
+      }
+      if (!companyId) {
+        return problem(404, "company-not-found", `Unknown Tryton company: ${companyName}`);
+      }
+      await client.clearRuleCache().catch(() => undefined);
+      client.setContext({ company: companyId, companies: [companyId] });
+      const lineIds = await client.search(
+        "account.move.line",
+        [
+          ["move_state", "=", "posted"],
+          ["account.type", "in", ["receivable", "payable"]],
+          ["reconciliation", "=", null],
+        ],
+        2000,
+      );
+      const lines: AgeingSourceLine[] = [];
+      if (lineIds.length) {
+        const rows = await client.read("account.move.line", lineIds, [
+          "debit",
+          "credit",
+          "date",
+          "maturity_date",
+          "account",
+          "party",
+        ]);
+        const accountIds = [
+          ...new Set(rows.map((row) => trytonRefId(row.account)).filter((id): id is number => id !== null)),
+        ];
+        const partyIds = [
+          ...new Set(rows.map((row) => trytonRefId(row.party)).filter((id): id is number => id !== null)),
+        ];
+        const accounts = accountIds.length
+          ? await client.read("account.account", accountIds, ["code", "type"])
+          : [];
+        const parties = partyIds.length
+          ? await client.read("party.party", partyIds, ["code", "name"])
+          : [];
+        const accountById = new Map(accounts.map((row) => [Number(row.id), row]));
+        const partyById = new Map(parties.map((row) => [Number(row.id), row]));
+        for (const row of rows) {
+          const account = accountById.get(trytonRefId(row.account) ?? -1);
+          const accountType = typeof account?.type === "string" ? account.type : "";
+          if (accountType !== "receivable" && accountType !== "payable") continue;
+          const kindOfLine = accountType as AgeingKind;
+          const debit = parseTrytonMinor(row.debit);
+          const credit = parseTrytonMinor(row.credit);
+          const amountMinor = kindOfLine === "receivable" ? debit - credit : credit - debit;
+          const party = partyById.get(trytonRefId(row.party) ?? -1);
+          lines.push({
+            kind: kindOfLine,
+            partyCode: typeof party?.code === "string" && party.code ? party.code : null,
+            partyName: typeof party?.name === "string" ? party.name : null,
+            accountCode: typeof account?.code === "string" ? account.code : "",
+            date: typeof row.date === "string" ? row.date.slice(0, 10) : "",
+            dueDate: typeof row.maturity_date === "string" ? row.maturity_date.slice(0, 10) : null,
+            amountMinor,
+          });
+        }
+      }
+      const report = buildAgeingReport(lines, asOf, kind);
+      return json({
+        report,
+        company: companyName,
+        open_lines_scanned: lineIds.length,
+        test_data: config.environment !== "production",
+        correlation_id: cid,
+      });
+    } catch (error) {
+      return problem(502, "ageing-report-failed", (error as Error).message);
+    }
+  }
+
   // Outbox monitor: list posting failures / queue state for the finance operator.
   if (url.pathname === "/v1/admin/finance/outbox" && req.method === "GET") {
     const operator = await requireAnyRole(req, ["super_admin", "finance_operator"]);
@@ -8982,6 +9083,29 @@ ${input.body}
       }
     }
     return problem(405, "method-not-allowed", "Use GET or POST.");
+  }
+
+  const procurementDetail = /^\/v1\/admin\/procurement\/purchases\/(\d+)$/.exec(
+    url.pathname,
+  );
+  if (procurementDetail && req.method === "GET") {
+    const operator = await requireAnyRole(req, [
+      "marketplace_operator",
+      "erp_operator",
+      "super_admin",
+    ]);
+    if ("response" in operator) return operator.response;
+    try {
+      const purchase = await tradingErp.getPurchase(Number(procurementDetail[1]));
+      return json({
+        purchase,
+        test_data: config.environment !== "production",
+        correlation_id: cid,
+      });
+    } catch (error) {
+      const message = (error as Error).message;
+      return problem(/not found/i.test(message) ? 404 : 502, "purchase-detail-failed", message);
+    }
   }
 
   const procurementReceive = /^\/v1\/admin\/procurement\/purchases\/(\d+)\/receive$/.exec(
