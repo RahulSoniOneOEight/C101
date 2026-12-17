@@ -55,7 +55,7 @@ export function experienceAdminConfig(): { baseUrl: string; secret: string } {
 export async function experienceAdminFetch(
   path: string,
   options: {
-    method?: "GET" | "POST" | "PATCH" | "DELETE";
+    method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
     actorId?: string | null;
     sellerId?: string | null;
     correlationId?: string | null;
