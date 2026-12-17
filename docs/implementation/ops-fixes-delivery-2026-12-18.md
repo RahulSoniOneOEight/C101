@@ -1,0 +1,67 @@
+# Ops onboarding + console speed — fix delivery — 18 Dec 2026
+
+Status: **12 of 16 fixes fully implemented and deployed; 1 partial (#4, upstream limit); 3 blocked on real seller inboxes** (items 7, 8, 9 — see "Blocked").
+
+Branch: `feat/product-media-upload` — commits `81e8843f`, `4bd9ea20`, `bbc82e56`, `d3a95ea5`.
+
+## Production state after this bundle
+
+| Surface | Image / config |
+|---|---|
+| Experience API + event workers | `bazarbee-prod-experience-api:d3a95ea5-ops2` |
+| Medusa API + worker | `bazarbee-prod-medusa:d3a95ea5-ops` |
+| Proxy nginx template | `/opt/bazarbee-production/nginx.conf.template` (pre-change backup `.bak-speed-20261217T183813Z`) |
+| Cloudflare | Access group edits from earlier; new cache ruleset `8a6dfd0064a74e3d81373a7b82ac232a` |
+| Env backups | `.env.bak-ops-20261217T184239Z`, `.env.bak-ops2-20261217T184658Z`, `.env.bak-medusa-20261217T185313Z` |
+
+## Fix ledger
+
+| # | Fix | Status | Evidence |
+|---|---|---|---|
+| 1 | nginx gzip | **done** | `gzip on; gzip_proxied any; …` in template; admin bundle `6,332,313 → 1,498,677` bytes, seller `7,211,853 → 1,795,076` bytes, `Content-Encoding: gzip`, `Vary: Accept-Encoding` |
+| 2 | immutable hashed-asset cache | **done** | `/dashboard/assets/index-*.js` → `Cache-Control: private, max-age=31536000, immutable`; SPA HTML fallback for a missing asset → `no-store`; `/ops/staff` and `/dashboard/` shells → `no-store` |
+| 3 | invite side effects in parallel | **done** | `Promise.all([syncOpsStaff, createMercurInvite, sendStaffInviteEmail])` in console invite and `POST /v1/ops/staff`; deployed in `d3a95ea5-ops2` |
+| 4 | code-split dashboard/vendor | **partial (upstream limit)** | Vite plugin lazily loads custom `routes/**/page.tsx`; vendor panel got the admin vendor-chunk split. Local build: admin entry 6.18 → 6.00 MB; vendor 7.21 → 5.99 MB; deployed: admin `index-B50L2C32.js` 6002 KB (376 chunks), vendor `index-Ck8ZAZLP.js` 5987 KB (313 chunks). Remaining bulk = upstream prebuilt `@mercurjs/admin/dist/chunk-*.js` (8 MB) / `@mercurjs/vendor`, cannot be split from this repo |
+| 5 | Cloudflare edge cache rule | **done** | ruleset `http_request_cache_settings` `8a6dfd0064a74e3d81373a7b82ac232a`: host `ops.gobazarbee.com`, GET, `/dashboard/assets/*` or `/seller/assets/*`, asset extensions → `set_cache_settings`, edge TTL 1 year, browser TTL respect-origin (`matches` regex rejected on free plan → `starts_with`/`ends_with`) |
+| 6 | per-route p95 script | **done** | `services/hosted/console-p95.py` committed; usage in `console-speed-nginx-gzip-cache-2026-12-18.md` |
+| 7 | seller portal own host | **blocked** | needs D2/D3: real seller inboxes + per-panel backend URL build arg (admin and vendor share `MERCUR_BACKEND_URL` today; moving vendor to `seller.gobazarbee.com` requires building the vendor panel with its own `VITE_MERCUR_BACKEND_URL`, otherwise it calls the staff-gated ops host) |
+| 8 | mailable seller emails + Access↔member reconciliation | **blocked** | needs the four sellers' real inboxes; current members `@mercur.dev`, group `@buildkart.test` placeholders |
+| 9 | repair ArihantTraders | **blocked** | needs the real seller email to create the member + re-invite (pending invite `arihantstore@mercur.dev` is unmailable) |
+| 10 | second approval for `super_admin` changes | **done** | `needsSecondApproval`: `create` with `super_admin` and `roles` touching `super_admin` → true; others false. Approvals apply path emails/alerts in parallel. `bun run src/scripts/ops-staff-policy-test.ts` passes; deployed `d3a95ea5-ops2` |
+| 11 | bootstrap guard | **done** | `ops-staff-bootstrap.ts` refuses when an active super_admin exists; `--force` needs `--reason`; verified in container: `REFUSE: 7 active super_admin already exist…`, `--force requires --reason…` |
+| 12 | `/ops/invite` state-aware | **done** | unenrolled staff → `/ops/enroll?next=/ops/invite`; `disabled`/unknown → 403; deployed `d3a95ea5-ops2` |
+| 13 | `/ops/start` single entry + email link | **done** | new GET route state machine (Access → staff row → enrolment → TOTP session → pending Mercur invite or `/dashboard/`); invite email now links `…/ops/start`; in-container probe: 401 "Access required" without identity, `/ops/invite` 303 → `/ops/login?next=/ops/invite` |
+| 14 | clean up lookalike grant | **done** | canonical = `anubhavdangra11@gmail.com` (active, enrolled — the account actually used, see runbook record); lookalike `anubhavdangara11@gmail.com` is `disabled`; removed from `BazarBee Staff` (7 members, no lookalike); both pending Mercur invites for it revoked (`invite_01M9TV1WK8SDG8DEAM4CSVEA3D`, `invite_01M9TTZR5CDSB3XXBZ9SPT0ZT7`), verified `0` pending left |
+| 15 | email normalisation + near-duplicate warning | **done** | JSON staff routes lowercase emails; `nearDuplicateStaffEmails`/`nearDuplicateWarning` (edit distance ≤ 1 incl. transposition, Gmail dots equal) surfaced in HTML + JSON invite; 5 new unit tests (`src/auth/ops-staff.test.ts`), `bun test` 83 pass |
+| 16 | privilege-change alert email | **done** | `alertPrivilegeChange` → `OPS_ALERT_EMAIL` (default `gobazarbee@gmail.com`) on super_admin invite, role change, disable/enable, TOTP reset (HTML + JSON + approvals paths) |
+
+## Verification summary
+
+| Check | Result |
+|---|---|
+| `bunx tsc --noEmit` (experience-api) | pass |
+| `bun test` | 83 pass, 0 fail, 298 assertions |
+| `bun run src/scripts/ops-staff-policy-test.ts` | PASS (second-approval + lockout rail) |
+| API health / event workers | 200 ok / `[event-workers] ready on :9030` |
+| Public surfaces | `api.gobazarbee.com/health` 200, `gobazarbee.com` 200, `ops.gobazarbee.com/ops/login` 302 Access |
+| Medusa containers | API healthy, worker up on `d3a95ea5-ops`; `/dashboard/` 200, `/seller/` 200 in-container; no error logs |
+
+Not verified: real browser session walk-through of `/ops/start` (needs Cloudflare Access + TOTP),
+live timing of an invite after the parallel change (no invite sent during the window), and the
+privilege alert email delivery (code path only).
+
+## Rollback
+
+- API: restore `.env.bak-ops2-20261217T184658Z` (or the earlier `.env.bak-ops-…`) and
+  `docker compose … up -d experience-api event-workers`.
+- Medusa: restore `.env.bak-medusa-20261217T185313Z` and `up -d medusa-api medusa-worker`.
+- Proxy: `cp nginx.conf.template.bak-speed-20261217T183813Z nginx.conf.template && docker restart bazarbee-production-proxy-1`.
+- Cloudflare cache rule: delete ruleset `8a6dfd0064a74e3d81337a7b82ac232a` (or PUT empty rules).
+
+## Blocked — what is needed to finish 7, 8, 9
+
+Real seller inboxes for the four sellers (BuildMaster, AquaFlow, PowerMax, UrbanBuild) and for
+ArihantTraders, plus a decision to move the seller portal to `seller.gobazarbee.com`. Once given:
+replace the `@mercur.dev` members, populate `BazarBee Sellers`, add the DNS record + tunnel
+ingress + Access app + nginx server block, build the vendor panel with its own backend URL, and
+re-invite ArihantTraders.

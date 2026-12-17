@@ -1,7 +1,35 @@
 # Runbook — invite an operator (super admin) in production
 
-Last updated: 2026-12-14
+Last updated: 2026-12-18
 Applies to: production ops console (`https://ops.gobazarbee.com`)
+
+## 2026-12-18 changes (deployed in API `d3a95ea5-ops2`)
+
+- **One entry link: `https://ops.gobazarbee.com/ops/start`.** The setup email now links there
+  (and `/ops/invite` stays as an alias). It walks the onboarding state machine in order:
+  Cloudflare identity → staff row → TOTP enrolment (`/ops/enroll?next=/ops/start`) → TOTP session
+  (`/ops/login?next=/ops/start`) → pending Mercur invite page or `/dashboard/`. An `invited`
+  operator clicking the old `/ops/invite` link no longer gets a 403; they are sent to enrolment.
+- **Second approval is ON for `super_admin` only.** Creating an operator with `super_admin`, or
+  changing roles when either the old or new roles include `super_admin`, now returns
+  `202 {request}` / "Second approval required" and waits for a *different* active super_admin to
+  approve it on `/ops/staff` (or `POST /ops/staff/approvals`). Ordinary role changes,
+  disable/enable, TOTP reset and reissue still apply immediately and are audited.
+- **Bootstrap guard.** `ops-staff-bootstrap.ts` now refuses once any active super_admin exists
+  (`REFUSE: N active super_admin already exist…`, exit 3). Break-glass override:
+  `--force --reason "<why>"` (optional `--actor <email>`), recorded in the audit row.
+- **Near-duplicate warning.** Inviting an address one edit away from an existing staff email
+  (Gmail dots ignored, adjacent transposition counts as one edit) returns
+  `similar_email_warning` / a red step in the console; it is a warning, not a block.
+- **Privilege alerts.** Super-admin grants, role changes touching super_admin, disabling/enabling
+  a super_admin and TOTP resets send a short email to `OPS_ALERT_EMAIL` (default
+  `gobazarbee@gmail.com`) through Resend. Best-effort; the audit row remains the record.
+- **Invite actions run external calls in parallel** (Cloudflare sync + Mercur invite + setup
+  email), removing the ~2–3 s sequential wait on `POST /v1/ops/staff` and the console invite.
+- **Lookalike cleanup.** Canonical Anubhav Jain account is `anubhavdangra11@gmail.com` (active,
+  enrolled). The lookalike `anubhavdangara11@gmail.com` is disabled, removed from
+  `BazarBee Staff`, and its pending Mercur invites were revoked.
+
 
 Four things must all be true before the invitee can use the console:
 

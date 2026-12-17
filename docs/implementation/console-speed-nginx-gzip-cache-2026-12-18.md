@@ -62,10 +62,20 @@ non-hashed names), so a URL never changes bytes.
   (subsequent re-runs made further `.bak-speed-*` copies; any pre-change one restores the original).
 - Rollback: `cp nginx.conf.template.bak-speed-<first> nginx.conf.template && docker restart bazarbee-production-proxy-1`.
 
-## Still open from the speed plan
+## Follow-up (same day, later bundles)
 
-- **#5** Cloudflare edge cache rule for `/dashboard/assets/*`, `/seller/assets/*` — not
-  needed for the browser win (immutable + gzip already fixes repeat loads); the project
-  Access token is Access-scoped, so this needs a token with Cache Rules permission.
-- **#3** `POST /ops/staff` blocking on third-party calls (avg 2.16 s) — Bundle 2.
-- **#4** code-splitting the 6.33 MB / 7.21 MB monoliths — Bundle 4.
+- **#5 done** — Cloudflare cache rule created (`http_request_cache_settings`
+  ruleset `8a6dfd0064a74e3d81373a7b82ac232a`): `ops.gobazarbee.com`, GET,
+  `/dashboard/assets/*` or `/seller/assets/*`, asset file extensions,
+  `set_cache_settings` with 1-year edge TTL and `browser_ttl: respect_origin`.
+  (The free plan rejects the `matches` regex operator, so the rule uses
+  `starts_with` / `ends_with`; a missing asset's SPA HTML fallback under an
+  asset path would be edge-cached, which is harmless because HTML stays
+  no-store at the browser and hashed URLs never disappear under a live shell.)
+- **#3 done** — `POST /v1/ops/staff` and the console invite run Cloudflare sync,
+  Mercur invite and the setup email in parallel (API `d3a95ea5-ops2`).
+- **#4 partial** — custom page routes are lazily loaded and the vendor panel
+  splits its vendor chunks (Medusa `d3a95ea5-ops`): admin entry 6.33 → 6.00 MB,
+  vendor entry 7.21 → 5.99 MB, plus per-page chunks. The remaining ~6 MB is the
+  upstream prebuilt `@mercurjs/admin|vendor` single chunk, which cannot be
+  split from this repo. See `docs/implementation/ops-fixes-delivery-2026-12-18.md`.
