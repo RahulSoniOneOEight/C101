@@ -138,3 +138,21 @@ session was available to the agent:
 The audit reason on the row reads "first ops staff bootstrap" because that is what
 the script writes; the actual approval was the owner's instruction in session, and
 the email was sent a few minutes after the row was created.
+
+## Record — 2026-12-17, `nihar1008.nj@gmail.com`
+
+Reissued the invite at the owner's request in chat ("please invite his as super admin"), because
+no ops session was available to the agent (Cloudflare Access/TOTP not bypassed). The directory row
+and Cloudflare membership already existed from 2026-12-11; only the stale Mercur invite and setup
+email were refreshed:
+
+| Step | What happened |
+|---|---|
+| Directory row | Already present: `ops_a9a9ea86-8e1b-443d-9d4f-b145e51b6cc8`, **Nihar Jain**, roles `super_admin`, status `invited`, created 2026-12-11 by `gobazarbee@gmail.com` (enrolment started 2026-12-12, TOTP not confirmed) |
+| Cloudflare Access | `nihar1008.nj@gmail.com` already listed in `BazarBee Staff`; no group change made |
+| Mercur invite | `invite_01MA2BX3PB5ASCN762S895M1PC` issued via CHG-111 `reissueInvite`; replaced expired `invite_01M9TV1PQK1XHV292WDYHWN2CN`; expires 2026-12-18 16:03 UTC |
+| Setup email | sent via Resend, subject "Your BazarBee admin access" (stable link `https://ops.gobazarbee.com/ops/invite`) |
+| Audit | `staff.invite_reissued` by `service:reissue-invite` at 2026-12-17 16:03:32 UTC with invite id, replaced invite ids and `email_sent: true` |
+| Active super admins after | 6 (row stays `invited` until TOTP enrolment is confirmed) |
+
+Throwaway scripts copied into the experience-api container for the reissue were removed after use.
