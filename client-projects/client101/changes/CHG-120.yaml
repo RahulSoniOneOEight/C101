@@ -1,0 +1,91 @@
+change_id: CHG-120
+revision: 1
+status: preview-verified-awaiting-deploy-approval
+request: >-
+  Fix all P0, P1 and P2 findings from the category and subcategory creation/edit flow QC and
+  benchmark (including the independent OpenAI GPT review), then re-run QC on the full flow.
+type: category-admin-p0-p1-p2-hardening
+related:
+- CHG-104
+- CHG-111
+requested_by: human-requester
+requested_at_utc: '2026-12-18'
+approval_required: true
+implementation_authorized: true
+production_release_authorized: false
+approval_source: chat-fix-p0-p1-p2-qc-flow
+
+lane: E
+environment: local-production-build-preview
+scope_lock:
+  allowed_paths:
+  - services/backend/packages/api/src/lib/category-admin.ts
+  - services/backend/packages/api/src/lib/category-admin-data.ts
+  - services/backend/packages/api/src/lib/category-audit.ts
+  - services/backend/packages/api/src/lib/category-write-middleware.ts
+  - services/backend/packages/api/src/lib/__tests__/category-admin.unit.spec.ts
+  - services/backend/packages/api/src/lib/__tests__/category-write-middleware.unit.spec.ts
+  - services/backend/packages/api/src/api/middlewares.ts
+  - services/backend/packages/api/src/api/admin/buildkart/categories/tree/route.ts
+  - services/backend/packages/api/src/api/admin/buildkart/categories/reorder/route.ts
+  - services/backend/packages/api/src/api/admin/buildkart/categories/audit/route.ts
+  - services/backend/packages/api/src/api/admin/buildkart/categories/category-tree.ts
+  - services/backend/apps/admin/vite.config.ts
+  - services/backend/apps/vendor/vite.config.ts
+  - services/backend/apps/admin/src/main.tsx
+  - services/backend/apps/admin/src/lib/client.ts
+  - services/backend/apps/admin/src/lib/categories.ts
+  - services/backend/apps/admin/src/styles/category-admin.css
+  - services/backend/apps/admin/src/routes/categories/**
+  - services/backend/apps/admin/src/routes/content/content-property-page.tsx
+  - services/backend/apps/admin/src/routes/content/[kind]/[documentId]/page.tsx
+  - services/backend/apps/admin/src/widgets/category-audit-history.tsx
+  - services/backend/apps/admin/tests/category-organizer-model.test.ts
+  - docs/implementation/catalogue-management.md
+  - client-projects/client101/changes/CHG-120.yaml
+  - client-projects/client101/evidence/CHG-120/category-admin-p0-p1-p2-qc.md
+  - client-projects/client101/workflow/workflow-state.yaml
+
+outcome:
+  p0:
+    - Reverted the incompatible lazyRoutePages Vite plugin in admin and vendor (custom /categories/create, /product-studio, /merchandising/* pages rendered blank in production builds after d3a95ea5); kept the stable vendor chunk split.
+    - Shared category rules module (category-admin.ts) used by admin create/edit/organizer and the API middleware/routes: name/handle/description validation, 120/120/2000 limits, sibling-name and global-handle duplicate checks, legacy-handle preservation, deterministic rank ordering, two-level hierarchy rules, atomic reorder planner.
+    - Server enforcement on core category writes: POST /admin/product-categories and POST /admin/product-categories/:id validated (root-only parents, parent-with-children cannot be nested, no self-parent, friendly errors, structured 409 conflicts with existing_category_id), server-computed append rank, audit rows.
+    - Atomic ranking save: POST /admin/buildkart/categories/reorder validates the whole resulting tree (two levels, no duplicates ranks, no missing ids/parents) and applies all moves in one Product module service call.
+    - Permissions: custom list/create/edit/organizer routes declare route handle permissions; create hidden without product_category:create, edit/ranking/row Edit-Delete/checkbox hidden without update/delete; new tree/audit/reorder endpoints carry product_category policies; legacy reference endpoint stays promotion:read for editorial pickers.
+  p1:
+    - Stale/invalid ?parent_category_id= recovers in place with a notice and top-level fallback; tree failure shows Retry.
+    - Custom validated edit modal (/categories/:id/edit) with shared validation, duplicate pre-check + link, friendly errors, explicit Parent category change (roots or top level; locked with explanation when the category has children; append position note; server conflict/failure inline and no unhandled rejections).
+    - Impact-aware delete dialog: parents with subcategories blocked with explanation; leaf shows product count, media note and soft-delete wording; bulk delete blocked when any selected parent has children.
+    - Accessible ranking editor: arrow buttons + parent selectors with descriptive aria-labels, list structure, instructions, live region announcements with names, staged draft, Undo, Cancel discard confirmation, inline error + retry that preserves the draft.
+    - Repeat-create hardening: fields freeze while saving, submitted intent captured per mutation, advanced-settings persistence note, Name autofocus.
+  p2:
+    - List filters (search, status, visibility, level), bulk actions (Activate/Deactivate/Make public/Make internal/Delete selected), expand/collapse children, actionable empty state, page-level horizontal overflow fixed for 390px with custom CSS (prebuilt stylesheet lacks some utilities).
+    - Audit trail: append-only buildkart_category_audit table (idempotent DDL; audit failures never block writes), written on create/update/delete/reorder, Recent changes widget (categories.detail.side.after) on the category detail page.
+    - Storefront preview for Category presentation: Preview on storefront action on list rows and editor header linking to /search?cat=<handle>.
+    - Regression tests: 27 new API unit tests (validation, planner, write middleware), organizer move builder tests, 90-check Playwright harness, 390px screensheets reviewed, docs updated.
+
+verification_plan:
+  - API typecheck + bun test unit suites (existing + new category tests).
+  - Admin typecheck + production build + admin tests; vendor production build.
+  - Playwright QC harness against the admin production build with mocked API covering list filters, create, edit, delete, bulk, organizer, audit widget, RBAC read-only, routing regression, 390px overflow.
+
+preview_result:
+  api_typecheck: pass
+  api_unit_tests_all_lib: 134-pass-12-files
+  api_category_tests: 27-pass
+  api_reference_tree_test: 1-pass
+  admin_typecheck: pass
+  admin_build: pass
+  admin_tests: 18-pass-3-files
+  vendor_build: pass
+  playwright_qc: 86-pass-0-fail-4-info (90 checks)
+  page_errors: 0
+  unhandled_rejections: 0
+  screenshots_reviewed: yes
+production_release:
+  status: pending-human-approval
+  note: >-
+    Production release needs a rebuilt bazarbee-prod-medusa image (admin bundle + API middleware/routes)
+    and explicit human approval; production was not modified by this change.
+evidence: client-projects/client101/evidence/CHG-120/category-admin-p0-p1-p2-qc.md

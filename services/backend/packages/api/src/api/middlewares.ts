@@ -16,6 +16,11 @@ import { ManualReturnStatus } from "./admin/buildkart/returns/[id]/status/valida
 import { ReturnInspection } from "./admin/buildkart/returns/[id]/inspection/validators";
 import { RecordRefundSimulation } from "./admin/buildkart/returns/[id]/refund-simulation/validators";
 import { ManualShipmentStatus } from "./admin/buildkart/shipments/[id]/status/validators";
+import {
+  categoryCreateGuard,
+  categoryDeleteGuard,
+  categoryUpdateGuard,
+} from "../lib/category-write-middleware";
 
 const routes = [
   {
@@ -125,6 +130,76 @@ const routes = [
         operation: PolicyOperation.read,
       },
     ],
+  },
+  {
+    // Full two-level tree for the catalogue screens (roots + direct children + status).
+    method: ["GET"],
+    matcher: "/admin/buildkart/categories/tree",
+    policies: [
+      {
+        resource: "product_category",
+        operation: PolicyOperation.read,
+      },
+    ],
+  },
+  {
+    // Append-only change history shown on the category detail page.
+    method: ["GET"],
+    matcher: "/admin/buildkart/categories/audit",
+    policies: [
+      {
+        resource: "product_category",
+        operation: PolicyOperation.read,
+      },
+    ],
+  },
+  {
+    // Atomic ranking/hierarchy save for the organizer (validates the whole tree first).
+    method: ["POST"],
+    matcher: "/admin/buildkart/categories/reorder",
+    policies: [
+      {
+        resource: "product_category",
+        operation: PolicyOperation.update,
+      },
+    ],
+  },
+  {
+    // Shared category rules on the core create route: validation, two-level hierarchy,
+    // duplicate name/handle guard, authoritative append rank and audit history.
+    method: ["POST"],
+    matcher: "/admin/product-categories",
+    policies: [
+      {
+        resource: "product_category",
+        operation: PolicyOperation.create,
+      },
+    ],
+    middlewares: [categoryCreateGuard],
+  },
+  {
+    // Shared category rules on the core update route (edit, move and rank changes).
+    method: ["POST"],
+    matcher: "/admin/product-categories/:id",
+    policies: [
+      {
+        resource: "product_category",
+        operation: PolicyOperation.update,
+      },
+    ],
+    middlewares: [categoryUpdateGuard],
+  },
+  {
+    // Do not delete a parent while it still has subcategories; record deletions.
+    method: ["DELETE"],
+    matcher: "/admin/product-categories/:id",
+    policies: [
+      {
+        resource: "product_category",
+        operation: PolicyOperation.delete,
+      },
+    ],
+    middlewares: [categoryDeleteGuard],
   },
   {
     method: ["GET"],

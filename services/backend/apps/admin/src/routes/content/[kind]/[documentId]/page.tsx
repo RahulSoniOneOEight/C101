@@ -361,6 +361,20 @@ function DraftEditor({
               </Text>
             </div>
             <div className="flex flex-wrap items-center gap-2">
+              {kind === "category-editorial" && !creating && document
+                ? (() => {
+                    const previewKey = document[content.definition.keyField];
+                    if (typeof previewKey !== "string" || !previewKey.trim()) return null;
+                    const previewUrl = `https://gobazarbee.com/search?cat=${encodeURIComponent(previewKey.trim())}`;
+                    return (
+                      <Button asChild variant="secondary" size="small">
+                        <a href={previewUrl} target="_blank" rel="noopener noreferrer" data-testid="category-preview-storefront">
+                          Preview storefront
+                        </a>
+                      </Button>
+                    );
+                  })()
+                : null}
               <Button asChild variant="secondary" size="small">
                 <Link to={libraryRoute}>Back to {kindConfig.label.toLocaleLowerCase()}</Link>
               </Button>

@@ -1,31 +1,9 @@
-import { defineConfig, loadEnv, type Plugin } from 'vite'
+import { defineConfig, loadEnv } from 'vite'
 import react from '@vitejs/plugin-react'
 import { createRequire } from 'node:module'
 
-// See apps/admin/vite.config.ts: rewrite the statically generated custom route imports into
-// React Router `lazy` entries so page code is fetched on navigation, not in the entry bundle.
-function lazyRoutePages(): Plugin {
-  return {
-    name: 'bazarbee-lazy-route-pages',
-    transform(code, id) {
-      if (!id.includes('virtual:mercur/routes')) return null
-      const lazyPaths = new Map<string, string>()
-      let next = code.replace(
-        /^import (RouteComponent\d+) from "([^"]+)"\s*$/gm,
-        (_match, name: string, file: string) => {
-          lazyPaths.set(name, file)
-          return `// lazy route: ${name}`
-        },
-      )
-      next = next.replace(/Component: (RouteComponent\d+),/g, (match, name: string) => {
-        const file = lazyPaths.get(name)
-        if (!file) return match
-        return `lazy: () => import(${JSON.stringify(file)}).then((m) => ({ Component: m.default })),`
-      })
-      return next === code ? null : { code: next, map: null }
-    },
-  }
-}
+// See apps/admin/vite.config.ts: custom route pages stay statically imported because the
+// panel router ignores React Router `lazy` entries; the vendor chunk split below is kept.
 
 // createRequire (not a static import): the plugin's ESM build can't dynamic-require
 // medusa-config.ts, so it silently falls back to base "/" and 404s panel assets.
@@ -72,7 +50,6 @@ export default defineConfig(({ mode }) => {
         medusaConfigPath: '../../packages/api/medusa-config.ts',
         ...(backendUrl ? { backendUrl } : {}),
       }),
-      lazyRoutePages(),
     ],
     build: {
       rollupOptions: {

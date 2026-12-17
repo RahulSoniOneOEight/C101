@@ -1,33 +1,13 @@
-import { defineConfig, loadEnv, type Plugin } from 'vite'
+import { defineConfig, loadEnv } from 'vite'
 import react from '@vitejs/plugin-react'
 import { createRequire } from 'node:module'
 
-// The Mercur route generator imports every `src/routes/**/page.tsx` statically, so every custom
-// screen lands in the entry bundle. Rewrite plain default imports into React Router `lazy` route
-// entries; routes that also export `handle`/`loader` stay static because the router needs those
-// at match time.
-function lazyRoutePages(): Plugin {
-  return {
-    name: 'bazarbee-lazy-route-pages',
-    transform(code, id) {
-      if (!id.includes('virtual:mercur/routes')) return null
-      const lazyPaths = new Map<string, string>()
-      let next = code.replace(
-        /^import (RouteComponent\d+) from "([^"]+)"\s*$/gm,
-        (_match, name: string, file: string) => {
-          lazyPaths.set(name, file)
-          return `// lazy route: ${name}`
-        },
-      )
-      next = next.replace(/Component: (RouteComponent\d+),/g, (match, name: string) => {
-        const file = lazyPaths.get(name)
-        if (!file) return match
-        return `lazy: () => import(${JSON.stringify(file)}).then((m) => ({ Component: m.default })),`
-      })
-      return next === code ? null : { code: next, map: null }
-    },
-  }
-}
+// Custom route pages stay statically imported in the generated route table. A previous
+// optimization rewrote them to React Router `lazy` route entries, but the admin app renders
+// routes through a non-data router that ignores `lazy`; every custom screen (/categories/create,
+// /product-studio, /merchandising/…) then matched a leaf route without a Component and rendered
+// an empty page. Keep the static imports (and the stable vendor chunk split below) until the
+// router supports lazy routes.
 
 // createRequire (not a static import): the plugin's ESM build can't dynamic-require
 // medusa-config.ts, so it silently falls back to base "/" and 404s panel assets.
@@ -74,7 +54,6 @@ export default defineConfig(({ mode }) => {
         medusaConfigPath: '../../packages/api/medusa-config.ts',
         ...(backendUrl ? { backendUrl } : {}),
       }),
-      lazyRoutePages(),
     ],
     build: {
       rollupOptions: {

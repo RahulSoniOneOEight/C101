@@ -4,109 +4,192 @@ How categories, subcategories and product types are created and changed in produ
 one does to the storefront. Everything here is done in `https://ops.gobazarbee.com` unless a section
 says otherwise.
 
-The category tree and counts were checked against the live Experience API on 2026-12-08.
-The simpler admin creation flow below was released to production on 2026-12-08 with
-`bazarbee-prod-medusa:5297dd36-catflow` (API and worker together).
+Last verified against the live Experience API on 2026-12-18: **7 top-level categories, 15
+subcategories, 22 live categories in total**, no grandchildren. Some older top-level handles still
+contain `&` (for example `seeds-&-fertilizers`); those legacy handles stay valid while unchanged.
+
+The quick-create flow was first released on 2026-12-08 (`bazarbee-prod-medusa:5297dd36-catflow`).
+The P0/P1/P2 admin hardening described below (CHG-120) is implemented locally and pending deploy.
 
 ## Categories and subcategories — Catalog -> Categories
 
-The console manages a Medusa category tree: a category with a parent is a subcategory.
+The console manages a Medusa category tree: a category with a parent is a subcategory, and the
+storefront only shows two levels (top-level aisle → direct subcategories).
 
-### Create a subcategory
+### Categories list
 
-1. **Catalog -> Categories -> [parent category] -> Add subcategory.**
-2. Enter a name; the suggested URL handle can be edited. The parent is preselected. Optionally
-   enter a description; expand Advanced settings for status or visibility.
-3. **Create subcategory**, or **Create & add another** to keep the same parent and enter the next
-   child. New categories append at the end; reorder separately if needed.
+- Search by name or handle, filter by **status**, **visibility** and **level** (all / top-level only
+  / subcategories only). Rows expand/collapse their subcategories; collapse state is local.
+- **Create** appears only with `product_category:create`; **Edit ranking** only with
+  `product_category:update`. Row Edit/Delete icons and selection checkboxes follow the same
+  permissions, and the delete dialog explains why when a parent still has subcategories.
+- **Bulk actions** on selected categories: Activate, Deactivate, Make public, Make internal, Delete
+  selected (parents with subcategories block the bulk delete until their children are moved or
+  removed). Changes go through the same validated update route as single edits.
+- Empty catalogue shows **Create your first category**; a filter with no matches offers **Clear
+  filters**.
 
-The main **Catalog -> Categories -> Create** action opens the same form, with a **Parent category**
-selector. Choose None for a root; only roots can be parents. An existing name under the chosen
-parent or an existing URL handle triggers a warning and a link to the existing category. Media and
-icon editing remain on the category detail page after creation.
+### Create a category or subcategory
 
-The existing 14 subcategories were already under their requested parents when this flow was
-released. Do not create duplicate entries for them.
+1. **Catalog -> Categories -> Create** (or **[parent category] -> Add subcategory**, which opens the
+   same form with the parent preselected via `?parent_category_id=`).
+2. Enter a name; the suggested URL handle can be edited (lowercase letters, numbers and single
+   hyphens; up to 120 characters). Optionally enter a description (up to 2000 characters); expand
+   **Advanced settings** for status or visibility.
+3. **Create subcategory / Create category**, or **Create & add another** for a subcategory to keep
+   the parent and advanced settings, clear the name/handle and focus Name again.
 
-### Re-nest or reorder later
+Rules enforced in the form **and on the server**:
 
-Categories list -> **Edit ranking** (organiser for every row), or a row's `...` -> Edit.
+- Only **top-level categories** can be parents — the picker lists roots only and the server rejects a
+  nested parent, so a third level cannot be created from the picker.
+- An existing **sibling name** (same parent, case/whitespace-insensitive) or an existing **handle**
+  anywhere in the tree warns inline with **Open existing category** and disables Save. The API
+  repeats the check and returns a structured 409 (`existing_category_id`, `field`) that the form
+  links back to the existing category.
+- New categories append after current siblings. The **server computes the append rank**; a client
+  rank is ignored.
+- A stale `?parent_category_id=` link (parent removed or nested) no longer blocks the form: it falls
+  back to top-level with a notice, keeps any draft and lets the operator choose a current parent.
+- A failed tree load shows **Retry** and keeps Save disabled. Fields and buttons freeze while a save
+  is in flight; failures keep the draft.
+
+### Edit a category
+
+**Row Edit icon** (or the native detail page's Edit action) opens the validated edit modal at
+`/categories/:id/edit`:
+
+- Name, URL handle, description, status and visibility use the **same validation module as create**
+  (120/120/2000 limits, friendly messages, duplicate sibling-name and global-handle warnings).
+- **Legacy handles** (`seeds-&-fertilizers`, `water-pumps-&-motors`, …) remain valid while unchanged.
+  Any changed handle must follow the slug rules and shows an impact warning: changing it changes the
+  category URL and there are no automatic redirects.
+- **Parent category** is explicit on the edit form (top-level categories plus **None — top-level
+  category**). A category that still has subcategories cannot be nested — the selector is locked with
+  an explanation and a link to move its subcategories first. Moving a leaf re-parents it at the end
+  of the target's subcategories (the server computes the rank).
+- Server conflicts (409) and failures stay inline in the modal with a link to the conflicting
+  category or the error text; there are no unhandled promise rejections.
+
+### Re-nest or reorder later — Edit ranking & hierarchy
+
+**Categories -> Edit ranking** (`/categories/organize`) or **Category detail -> Organize -> Edit
+ranking** (`/categories/:id/organize`) opens the keyboard-accessible ranking editor:
+
+- Top-level categories have **Move up / Move down** buttons; subcategories have the same inside
+  their parent and a **Parent category** selector (other top-level categories or **Top level**).
+- Leaf top-level categories may also be moved under another top-level category. A category with
+  subcategories shows **Has subcategories — stays top-level** and has no parent selector, so the UI
+  cannot create grandchildren.
+- Every change is staged locally: the footer shows unsaved changes, **Undo changes** restores the
+  saved tree, and Cancel/Close asks before discarding.
+- **Save changes** sends one batch request (`POST /admin/buildkart/categories/reorder`). The server
+  validates the whole resulting tree first — two levels only, no self/descendant parents, unique
+  positions inside each sibling group — then applies all moves in one Product module service call.
+  On failure the error stays inline with the draft intact for Retry or Undo. A live region announces
+  moves and actions have descriptive names (`Move Cement up`, `Parent category for Cement`).
+- Equal or missing ranks sort deterministically by name then id.
+
+### Delete
+
+The custom **Delete** dialog shows the impact first:
+
+- A category with subcategories is blocked: “Move or delete the subcategories first — categories
+  have two levels.” The API also rejects it with 409 (`category_has_children`).
+- A leaf shows how many products will lose the category link (products stay in the catalogue),
+  notes that category images/icon are removed, and explains that deletion is a soft delete in Medusa
+  with no restore action in the console.
+
+### Recent changes (audit trail)
+
+The category detail sidebar shows **Recent changes** (latest 12 entries) from the append-only
+`buildkart_category_audit` table (created idempotently on first use): who (operator email), when,
+action (Created / Edited / Moved / Deleted / Bulk update) and a readable summary. Rows are written by
+the category write middleware on core create/update/delete routes and by the atomic reorder endpoint;
+an audit write failure is logged and never blocks or rolls back the category change.
+
+### Permissions
+
+- Admin routes are guarded by the same policies as the native screens: list
+  `product_category:read`, create `product_category:create`, edit + organizer
+  `product_category:update`. Read-only operators see Access Denied on direct URLs and no
+  Create / Edit ranking / row Edit/Delete / checkboxes in the list; **Add subcategory** stays
+  permission-gated on the category detail page.
+- `GET /admin/buildkart/categories/tree` and `/audit` require `product_category:read`.
+  `POST /admin/buildkart/categories/reorder` requires `product_category:update`.
+- Core `POST /admin/product-categories`, `POST /admin/product-categories/:id` and `DELETE
+  /admin/product-categories/:id` are wrapped with the same `product_category:create|update|delete`
+  policies plus the shared validation middleware.
+- The older read-only `GET /admin/buildkart/categories` reference endpoint (roots + direct children +
+  ranks, editorial pickers/banners) keeps its `promotion:read` policy; category screens use the new
+  `/tree` endpoint with its complete root + child status fields.
 
 ### Rules that matter
 
-- **Two levels.** The storefront lists roots as aisles; aisle product queries and child navigation
-  consider only direct children. The counts API does roll up deeper descendants, which means a
-  grandchild could inflate the count without its products appearing in the aisle. The quick-create
-  parent picker therefore permits roots only; do not create grandchildren via ranking.
-- **The handle is the URL contract.** It is what job prompts, filters and saved links store (for
-  example `seeds-&-fertilizers`). Renaming the title does not change the handle; changing the
-  handle itself can break old links.
+- **Two levels, enforced twice.** The picker/edit/organizer never offers a nested parent, and the
+  API middleware plus the batch reorder planner reject any third level, self-parent or parent with
+  children being nested. The storefront's aisle queries and child navigation expect two levels.
+- **The handle is the URL contract.** Job prompts, filters and saved links store it (for example
+  `seeds-&-fertilizers`). Renaming the title does not change the handle; changing the handle can
+  break old links (the edit form warns; no redirects are created automatically).
 - **Empty aisles are hidden from shoppers.** A root whose rollup count is zero is dropped from the
   storefront payload; it stays visible in the console.
-- **Delete is a soft delete.** Product links survive; the category leaves the tree.
+- **Delete is a soft delete.** Product links survive; the category leaves the tree; the console has
+  no restore action.
 - **Status and visibility.** `Inactive` hides it from public surfaces; `Internal` keeps it out of
   customer-facing lists.
 
-### API equivalent
+### API equivalents
 
 ```
-POST /admin/product-categories
-  { "name", "handle", "parent_category_id", "rank", "is_active", "is_internal" }
+GET  /admin/buildkart/categories/tree        -> { categories: roots[category_children[]], total }
+POST /admin/product-categories               -> core create, validated + server append rank + audit
+POST /admin/product-categories/:id           -> core update (edit / move / rank), validated + audit
+DELETE /admin/product-categories/:id         -> core delete (blocked while it has children) + audit
+POST /admin/buildkart/categories/reorder     -> { moves: [{ id, parent_category_id, rank }] } atomic
+GET  /admin/buildkart/categories/audit       -> ?category_id=&limit= latest change rows
+GET  /admin/buildkart/categories             -> legacy editorial reference tree (promotion:read)
 ```
 
-`parent_category_id` is what makes it a subcategory; `rank` appends it after current siblings.
+`parent_category_id` is what makes a subcategory; `rank` is the zero-based position inside its
+parent. The server computes append ranks on create/edit-reparent and validates the complete tree on
+reorder.
 
 ## Product types
 
 - Set per product: **Catalog -> Products -> product -> Type**. Backed by Medusa's `product_type`
   table; typing a new value creates the type. There is **no dedicated "Product types" page**.
-- Live today: 30 types across 102 products, all typed.
-- **Second, parallel field:** Product Studio writes a free-text `metadata.product_type`. All 102
-  products carry both and they agree today, but nothing enforces it — editing Type in the product
-  form does not update the Studio field, and vice versa.
-- The storefront does not read either field; type is internal merchandising data at present.
+- **Second, parallel field:** Product Studio writes a free-text `metadata.product_type`. Nothing
+  enforces agreement between the two fields, and the storefront reads neither at present.
 
 ## Related surfaces
 
 | Surface | Controls |
 |---|---|
-| Catalog -> Categories | the tree: what exists, parent/child, handle, status, visibility |
-| Merchandising -> Category presentation | per-aisle label, supporting copy, description, icon, hero alt, banners |
+| Catalog -> Categories | the tree: list/filter/bulk, quick create, validated edit, ranking editor, impact-aware delete |
+| Category detail (sidebar) | Recent changes audit history |
+| Merchandising -> Category presentation | per-aisle label, supporting copy, description, icon, hero alt, banners; list actions and the editor header include **Preview on storefront** (`/search?cat=<handle>`) |
 | Merchandising -> Banners | banner records, including category banners |
 | Merchandising -> Storefront layouts | product rails on the home page |
 | Merchandising -> Job prompts | the "Start with the job" chips (validated against live aisles) |
 
-## Quick-create verification and production release (2026-12-08)
+## Verification and release history
 
-- Admin and API TypeScript checks, admin lint, five focused unit tests and the COD-only static admin
-  build passed. The build was checked for the replacement create route and the parent-page widget.
-- Local Vite/Playwright preview used mocked authenticated API responses (no production writes):
-  root selection, parent-page button, duplicate warning, "Create & add another", parent id and
-  append ranks passed. Desktop and 390px screenshots were reviewed; no console errors in the final
-  preview.
-- The production-configured pinned image passed an isolated Postgres/Redis rehearsal: an ephemeral
-  admin logged in, created a root and two children via the real API, and read back their parent IDs
-  and append ranks. Unauthenticated category-reference reads were refused. The disposable preview
-  containers, database volume and generated credentials were removed after release.
-- The API and UI are one bundle: the form needs direct children and ranks in the read-only
-  `GET /admin/buildkart/categories` response. Both shipped in image
-  `bazarbee-prod-medusa:5297dd36-catflow` (`sha256:e18182c42876fae8ac131ed585077c840f358a548beceab12102c524d3f78d9d`).
-  API and worker both became healthy/running after the image swap. Production remains COD-only.
-- Production database backup:
-  `/opt/bazarbee-backups/medusa-pre-catflow-5297dd36-20261208T104336Z.dump`
-  (restore manifest validated); previous image:
-  `bazarbee-prod-medusa:f6d92c9e-catmove`. The `.env` pre-release copy is
-  `/opt/bazarbee-production/.env.bak-catflow-5297dd36-20261208T104407Z`.
-- Post-release checks: dashboard login page 200 internally, admin category reference 401 without
-  auth, and the live Experience API still has exactly 6 roots, 14 existing children and 102 ready
-  products with names/counts matching the 2026-12-08 request. No production categories or product
-  assignments were written. External access redirects to Cloudflare Access as expected.
-- Browser QC of the deployed image (`5297dd36-catflow`) against a fresh disposable database
-  (2026-12-08): real login, Catalog -> Categories list, **Create** link opening the new form,
-  duplicate name/handle warning with Create disabled, root creation toast and detail page,
-  **Add subcategory** on the parent page with the parent preselected, **Create & add another**
-  keeping the parent and clearing the name, and two children persisted with append ranks 0 and 1.
-  Desktop screenshots were reviewed; 390px render had zero horizontal overflow. The disposable
-  containers, database volume and generated credentials were removed afterwards. Production
-  categories were not touched and no console errors occurred.
-
+- **CHG-120 (2026-12-18, local preview, awaiting deploy approval)** — P0/P1/P2 category admin
+  hardening: reverted the incompatible `lazyRoutePages` Vite plugin (restored custom admin routes,
+  kept vendor chunk splitting); shared create/edit/server validation; server hierarchy and
+  duplicate guards; atomic reorder endpoint + accessible organizer; validated edit modal with
+  parent change; impact-aware delete; permission-aligned routes/actions; status/visibility/level
+  filters and bulk actions; audit history; Category presentation storefront preview.
+  Verification: API typecheck, admin + vendor production builds, 134 API unit tests (27 new
+  category tests), 18 admin bundle tests, and a 90-check Playwright QC harness (86 pass, 0 fail,
+  4 informational; 0 page errors, 0 unhandled rejections) with reviewed desktop/390px screenshots.
+- **2026-12-08 (`bazarbee-prod-medusa:5297dd36-catflow`)** — quick-create flow: parent-first form,
+  Add subcategory widget, duplicate warnings, Create & add another, read-only category reference
+  extension with direct children and ranks. Original verification: disposable Postgres/Redis
+  rehearsal, API 401 without auth, browser QC on the deployed bundle, 6 roots/14 subcategories
+  unchanged at that date.
+- **Earlier production details** (image `bazarbee-prod-medusa:5297dd36-catflow`, database backup
+  `/opt/bazarbee-backups/medusa-pre-catflow-5297dd36-20261208T104336Z.dump`, env backup
+  `.env.bak-catflow-5297dd36-20261208T104407Z`) are retained for rollback reference only; the
+  console has since moved through later releases.

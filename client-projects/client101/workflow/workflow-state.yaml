@@ -1362,3 +1362,32 @@ active_changes:
   production_release:
     status: pending-human-approval
     note: proxy template reload only (bind-mounted nginx.conf.template); no image rebuild; prod untouched
+
+- change_id: CHG-120
+  status: preview-verified-awaiting-deploy-approval
+  approval_required: true
+  implementation_authorized: true
+  production_release_authorized: false
+  approved_by: human-requester
+  approved_at_utc: '2026-12-18'
+  approval_source: chat-fix-p0-p1-p2-qc-flow
+  scope: category-admin-p0-p1-p2-hardening
+  related: [CHG-104, CHG-111]
+  lane: E
+  proposal: client-projects/client101/changes/CHG-120.yaml
+  evidence: client-projects/client101/evidence/CHG-120/category-admin-p0-p1-p2-qc.md
+  qc:
+    api_typecheck: pass
+    api_unit_tests: 134-pass-12-files
+    api_category_tests: 27-pass
+    admin_typecheck: pass
+    admin_build: pass
+    admin_tests: 18-pass-3-files
+    vendor_build: pass
+    playwright_checks: 90-total-86-pass-0-fail-4-info
+    page_errors: 0
+    unhandled_rejections: 0
+    screenshots_reviewed: yes
+  production_release:
+    status: pending-human-approval
+    note: needs rebuilt bazarbee-prod-medusa image (admin bundle + API middleware/routes); prod untouched

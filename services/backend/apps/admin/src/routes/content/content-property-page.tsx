@@ -341,6 +341,14 @@ export function ContentPropertyPage({ kind }: { kind: ContentKind }) {
                   <Table.Body>
                     {visibleItems.map((item) => {
                       const editorRoute = editorRouteFor(item.document);
+                      const previewKey =
+                        kind === "category-editorial"
+                          ? item.document[item.response.definition.keyField]
+                          : null;
+                      const categoryPreviewUrl =
+                        typeof previewKey === "string" && previewKey.trim()
+                          ? `https://gobazarbee.com/search?cat=${encodeURIComponent(previewKey.trim())}`
+                          : null;
                       return (
                         <Table.Row key={item.document.documentId}>
                           <Table.Cell>
@@ -373,6 +381,17 @@ export function ContentPropertyPage({ kind }: { kind: ContentKind }) {
                                 {
                                   actions: [
                                     { label: "Edit", icon: <PencilSquare />, to: editorRoute },
+                                    ...(categoryPreviewUrl
+                                      ? [
+                                          {
+                                            label: "Preview on storefront",
+                                            icon: <ArrowUpTray />,
+                                            onClick: () => {
+                                              window.open(categoryPreviewUrl, "_blank", "noopener,noreferrer");
+                                            },
+                                          },
+                                        ]
+                                      : []),
                                   ],
                                 },
                                 {
