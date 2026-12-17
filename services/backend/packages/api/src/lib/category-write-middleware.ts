@@ -11,7 +11,7 @@ import {
   type CategoryNode,
   type CategoryUpdateInput,
 } from "./category-admin";
-import { loadCategoryRows } from "./category-admin-data";
+import { loadCategoryRows, normalizeCategoryPath } from "./category-admin-data";
 import { recordCategoryAudit, type CategoryAuditEntry } from "./category-audit";
 
 type JsonPayload = Record<string, unknown> | undefined;
@@ -33,20 +33,23 @@ function sendIssue(res: MedusaResponse, issue: CategoryIssue): void {
 }
 
 /**
- * Wraps res.json so a successful category write can append an audit row before the
- * response is flushed. Any audit failure is swallowed inside recordCategoryAudit.
+ * Wraps res.json so a successful category write can normalize the materialized path and
+ * append audit rows before the response is flushed. Both hooks are best-effort and never
+ * block or fail the response.
  */
-function auditAfterResponse(
+function wrapWriteResponse(
   req: MedusaRequest,
   res: MedusaResponse,
-  build: (payload: JsonPayload) => CategoryAuditEntry | CategoryAuditEntry[] | null,
+  hooks: {
+    audit?: (payload: JsonPayload) => CategoryAuditEntry | CategoryAuditEntry[] | null;
+    onSuccess?: (payload: JsonPayload) => Promise<void> | void;
+  },
 ): void {
   const original = res.json.bind(res);
   let wrapped = false;
   (res as unknown as { json: (payload: unknown) => MedusaResponse }).json = (payload: unknown) => {
     if (wrapped) return res;
     wrapped = true;
-    const entries = res.statusCode < 400 ? build(payload as JsonPayload) : null;
     const flush = () => {
       try {
         original(payload as never);
@@ -54,18 +57,50 @@ function auditAfterResponse(
         console.error("[category-write] response flush failed:", (error as Error).message);
       }
     };
-    if (!entries) {
+    if (res.statusCode >= 400) {
       flush();
       return res;
     }
-    void recordCategoryAudit(req.scope, Array.isArray(entries) ? entries : [entries]).finally(flush);
+    const typed = payload as JsonPayload;
+    const tasks: Promise<unknown>[] = [];
+    if (hooks.onSuccess) {
+      tasks.push(
+        Promise.resolve()
+          .then(() => hooks.onSuccess!(typed))
+          .catch((error) => console.error("[category-write] post-write hook failed:", (error as Error).message)),
+      );
+    }
+    const entries = hooks.audit?.(typed) ?? null;
+    const list = Array.isArray(entries) ? entries : entries ? [entries] : [];
+    if (list.length) tasks.push(recordCategoryAudit(req.scope, list));
+    if (!tasks.length) {
+      flush();
+      return res;
+    }
+    void Promise.allSettled(tasks).finally(flush);
     return res;
   };
 }
 
 type RequestWithAuth = MedusaRequest & {
   auth_context?: { actor_id?: string | null } | null;
+  validatedBody?: Record<string, unknown>;
 };
+
+/**
+ * Medusa's core `validateAndTransformBody` middleware runs before project middlewares and
+ * stores the parsed payload on `req.validatedBody`; the core category handlers read that
+ * property (not `req.body`). Apply the normalized values to both so the authoritative
+ * name/handle/description/parent/rank are what actually reaches the handler.
+ */
+function applyNormalizedBody(req: MedusaRequest, normalized: Record<string, unknown>): void {
+  const typed = req as RequestWithAuth;
+  if (typed.validatedBody && typeof typed.validatedBody === "object" && !Array.isArray(typed.validatedBody)) {
+    Object.assign(typed.validatedBody, normalized);
+  } else {
+    typed.validatedBody = { ...normalized };
+  }
+}
 
 function actorIdOf(req: MedusaRequest): string | null {
   const actorId = (req as RequestWithAuth).auth_context?.actor_id;
@@ -102,22 +137,34 @@ export async function categoryCreateGuard(
     // route validator/handler.
     Object.assign(body, result.normalized);
     req.body = body;
+    applyNormalizedBody(req, result.normalized as unknown as Record<string, unknown>);
     const parentName = result.normalized.parent_category_id
       ? rows.find((row) => row.id === result.normalized.parent_category_id)?.name
       : null;
-    auditAfterResponse(req, res, (payload) => {
-      const created = createdCategory(payload);
-      if (!created?.id) return null;
-      return {
-        categoryId: created.id,
-        categoryName: created.name ?? result.normalized.name,
-        action: "created",
-        actorId: actorIdOf(req),
-        summary: parentName
-          ? `Created subcategory “${result.normalized.name}” under “${parentName}”`
-          : `Created category “${result.normalized.name}”`,
-        detail: { ...result.normalized, parent_name: parentName },
-      };
+    // A legacy root may carry an empty mpath; repair it before the core handler derives
+    // the new child's mpath from the parent.
+    if (result.normalized.parent_category_id) {
+      await normalizeCategoryPath(req.scope, result.normalized.parent_category_id);
+    }
+    wrapWriteResponse(req, res, {
+      onSuccess: async (payload) => {
+        const created = createdCategory(payload);
+        if (created?.id) await normalizeCategoryPath(req.scope, created.id);
+      },
+      audit: (payload) => {
+        const created = createdCategory(payload);
+        if (!created?.id) return null;
+        return {
+          categoryId: created.id,
+          categoryName: created.name ?? result.normalized.name,
+          action: "created",
+          actorId: actorIdOf(req),
+          summary: parentName
+            ? `Created subcategory “${result.normalized.name}” under “${parentName}”`
+            : `Created category “${result.normalized.name}”`,
+          detail: { ...result.normalized, parent_name: parentName },
+        };
+      },
     });
     next();
   } catch (error) {
@@ -167,15 +214,25 @@ export async function categoryUpdateGuard(
     }
     Object.assign(body, result.normalized);
     req.body = body;
+    applyNormalizedBody(req, result.normalized as unknown as Record<string, unknown>);
     const changes = before ? describeUpdate(before, result.normalized, rows) : [];
-    auditAfterResponse(req, res, () => ({
-      categoryId: id,
-      categoryName: result.normalized.name,
-      action: "updated",
-      actorId: actorIdOf(req),
-      summary: changes.length ? `Changed ${changes.join(", ")}` : "Saved category without changes",
-      detail: { before: before ?? null, changes: result.normalized },
-    }));
+    const targetParent = result.normalized.parent_category_id ?? null;
+    wrapWriteResponse(req, res, {
+      onSuccess: async () => {
+        // Core move-to-top-level leaves mpath empty; repair the moved row (and its new
+        // parent, if any) before the response is released.
+        await normalizeCategoryPath(req.scope, id);
+        if (targetParent) await normalizeCategoryPath(req.scope, targetParent);
+      },
+      audit: () => ({
+        categoryId: id,
+        categoryName: result.normalized.name,
+        action: "updated",
+        actorId: actorIdOf(req),
+        summary: changes.length ? `Changed ${changes.join(", ")}` : "Saved category without changes",
+        detail: { before: before ?? null, changes: result.normalized },
+      }),
+    });
     next();
   } catch (error) {
     next(error as Error);
@@ -208,14 +265,16 @@ export async function categoryDeleteGuard(
       });
       return;
     }
-    auditAfterResponse(req, res, () => ({
-      categoryId: id,
-      categoryName: existing.name,
-      action: "deleted",
-      actorId: actorIdOf(req),
-      summary: `Deleted category “${existing.name}”`,
-      detail: { before: existing, children_count: 0 },
-    }));
+    wrapWriteResponse(req, res, {
+      audit: () => ({
+        categoryId: id,
+        categoryName: existing.name,
+        action: "deleted",
+        actorId: actorIdOf(req),
+        summary: `Deleted category “${existing.name}”`,
+        detail: { before: existing, children_count: 0 },
+      }),
+    });
     next();
   } catch (error) {
     next(error as Error);

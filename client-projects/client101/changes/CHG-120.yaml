@@ -1,5 +1,5 @@
 change_id: CHG-120
-revision: 1
+revision: 2
 status: preview-verified-awaiting-deploy-approval
 request: >-
   Fix all P0, P1 and P2 findings from the category and subcategory creation/edit flow QC and
@@ -25,6 +25,7 @@ scope_lock:
   - services/backend/packages/api/src/lib/category-write-middleware.ts
   - services/backend/packages/api/src/lib/__tests__/category-admin.unit.spec.ts
   - services/backend/packages/api/src/lib/__tests__/category-write-middleware.unit.spec.ts
+  - services/backend/packages/api/src/lib/__tests__/category-admin-data.unit.spec.ts
   - services/backend/packages/api/src/api/middlewares.ts
   - services/backend/packages/api/src/api/admin/buildkart/categories/tree/route.ts
   - services/backend/packages/api/src/api/admin/buildkart/categories/reorder/route.ts
@@ -40,6 +41,7 @@ scope_lock:
   - services/backend/apps/admin/src/routes/content/content-property-page.tsx
   - services/backend/apps/admin/src/routes/content/[kind]/[documentId]/page.tsx
   - services/backend/apps/admin/src/widgets/category-audit-history.tsx
+  - services/backend/apps/admin/src/widgets/category-detail-permission-guard.tsx
   - services/backend/apps/admin/tests/category-organizer-model.test.ts
   - docs/implementation/catalogue-management.md
   - client-projects/client101/changes/CHG-120.yaml
@@ -50,9 +52,9 @@ outcome:
   p0:
     - Reverted the incompatible lazyRoutePages Vite plugin in admin and vendor (custom /categories/create, /product-studio, /merchandising/* pages rendered blank in production builds after d3a95ea5); kept the stable vendor chunk split.
     - Shared category rules module (category-admin.ts) used by admin create/edit/organizer and the API middleware/routes: name/handle/description validation, 120/120/2000 limits, sibling-name and global-handle duplicate checks, legacy-handle preservation, deterministic rank ordering, two-level hierarchy rules, atomic reorder planner.
-    - Server enforcement on core category writes: POST /admin/product-categories and POST /admin/product-categories/:id validated (root-only parents, parent-with-children cannot be nested, no self-parent, friendly errors, structured 409 conflicts with existing_category_id), server-computed append rank, audit rows.
-    - Atomic ranking save: POST /admin/buildkart/categories/reorder validates the whole resulting tree (two levels, no duplicates ranks, no missing ids/parents) and applies all moves in one Product module service call.
-    - Permissions: custom list/create/edit/organizer routes declare route handle permissions; create hidden without product_category:create, edit/ranking/row Edit-Delete/checkbox hidden without update/delete; new tree/audit/reorder endpoints carry product_category policies; legacy reference endpoint stays promotion:read for editorial pickers.
+    - Server enforcement on core category writes: POST /admin/product-categories and POST /admin/product-categories/:id validated (root-only parents, parent-with-children cannot be nested, no self-parent, friendly errors, structured 409 conflicts with existing_category_id), normalized payload applied to both req.body and req.validatedBody (core validator runs first), server-computed append rank, audit rows, and empty mpath repair after move-to-top.
+    - Atomic ranking save: POST /admin/buildkart/categories/reorder validates the whole resulting tree (two levels, no duplicate ranks, no missing ids/parents) and applies all moves in one Postgres transaction writing final parent/rank/mpath (replacing the module batch whose repository rank auto-shifting corrupted multi-move saves; real DB rehearsal proved rollback on failure).
+    - Permissions: custom list/create/edit/organizer routes declare route handle permissions; create hidden without product_category:create, edit/ranking/row Edit-Delete/checkbox hidden without update/delete; new tree/audit/reorder endpoints carry product_category policies; legacy reference endpoint stays promotion:read for editorial pickers; native detail page action menus hidden for read-only roles via category-detail-permission-guard widget (route guards + API policies remain the hard boundary).
   p1:
     - Stale/invalid ?parent_category_id= recovers in place with a notice and top-level fallback; tree failure shows Retry.
     - Custom validated edit modal (/categories/:id/edit) with shared validation, duplicate pre-check + link, friendly errors, explicit Parent category change (roots or top level; locked with explanation when the category has children; append position note; server conflict/failure inline and no unhandled rejections).
@@ -62,27 +64,31 @@ outcome:
   p2:
     - List filters (search, status, visibility, level), bulk actions (Activate/Deactivate/Make public/Make internal/Delete selected), expand/collapse children, actionable empty state, page-level horizontal overflow fixed for 390px with custom CSS (prebuilt stylesheet lacks some utilities).
     - Audit trail: append-only buildkart_category_audit table (idempotent DDL; audit failures never block writes), written on create/update/delete/reorder, Recent changes widget (categories.detail.side.after) on the category detail page.
-    - Storefront preview for Category presentation: Preview on storefront action on list rows and editor header linking to /search?cat=<handle>.
-    - Regression tests: 27 new API unit tests (validation, planner, write middleware), organizer move builder tests, 90-check Playwright harness, 390px screensheets reviewed, docs updated.
+    - Storefront preview for Category presentation: Preview on storefront action on list rows and editor header linking to /search?cat=<handle> (QC P1-P4).
+    - Language scope: custom ops-console screens are English-only by explicit scope (only upstream Mercur en bundle exists); Category presentation content stays bilingual en-IN/hi-IN; documented in catalogue-management.md.
+    - Regression tests: 31 API category unit tests across 3 files (validation, planner, write middleware, data helpers/transaction/path normalization), organizer move builder tests, 103-check Playwright harness (incl. 320/390/720x500 zoom-equivalent, long labels, RBAC detail menus, preview flow), 119-assertion disposable real API/DB rehearsal; screenshots reviewed; docs updated.
 
 verification_plan:
   - API typecheck + bun test unit suites (existing + new category tests).
   - Admin typecheck + production build + admin tests; vendor production build.
-  - Playwright QC harness against the admin production build with mocked API covering list filters, create, edit, delete, bulk, organizer, audit widget, RBAC read-only, routing regression, 390px overflow.
+  - Playwright QC harness against the admin production build with mocked API covering list filters, create, edit, delete, bulk, organizer, audit widget, RBAC read-only (including detail action menus), routing regression, Category presentation preview, 320/390/720x500 zoom-equivalent widths and long labels.
+  - Disposable real API/DB rehearsal (temp Postgres 16 + Redis 7 + Medusa API; production untouched; stack removed afterwards) covering auth, middleware ordering, duplicate/hierarchy guards, append ranks, mpath, batch reorder final state + DB-failure rollback, soft delete and audit table.
 
 preview_result:
   api_typecheck: pass
-  api_unit_tests_all_lib: 134-pass-12-files
-  api_category_tests: 27-pass
+  api_unit_tests_all_lib: 138-pass-13-files
+  api_category_tests: 31-pass-3-files
   api_reference_tree_test: 1-pass
   admin_typecheck: pass
   admin_build: pass
   admin_tests: 18-pass-3-files
   vendor_build: pass
-  playwright_qc: 86-pass-0-fail-4-info (90 checks)
+  playwright_qc: 99-pass-0-fail-4-info (103 checks)
   page_errors: 0
   unhandled_rejections: 0
   screenshots_reviewed: yes
+  disposable_real_api_db_rehearsal: 119-pass-0-fail (temporary stack removed; production untouched)
+  rehearsal_fixes_found: validatedBody sync; transactional reorder replacing rank-shifting module batch; mpath repair on move-to-top
 production_release:
   status: pending-human-approval
   note: >-

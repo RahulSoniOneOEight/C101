@@ -1378,16 +1378,19 @@ active_changes:
   evidence: client-projects/client101/evidence/CHG-120/category-admin-p0-p1-p2-qc.md
   qc:
     api_typecheck: pass
-    api_unit_tests: 134-pass-12-files
-    api_category_tests: 27-pass
+    api_unit_tests: 138-pass-13-files
+    api_category_tests: 31-pass-3-files
     admin_typecheck: pass
     admin_build: pass
     admin_tests: 18-pass-3-files
     vendor_build: pass
-    playwright_checks: 90-total-86-pass-0-fail-4-info
+    playwright_checks: 103-total-99-pass-0-fail-4-info
     page_errors: 0
     unhandled_rejections: 0
     screenshots_reviewed: yes
+    disposable_real_api_db_rehearsal: 119-pass-0-fail
+    rehearsal_stack_removed: true
+    production_modified_by_rehearsal: false
   production_release:
     status: pending-human-approval
     note: needs rebuilt bazarbee-prod-medusa image (admin bundle + API middleware/routes); prod untouched

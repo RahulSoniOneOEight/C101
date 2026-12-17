@@ -96,7 +96,9 @@ describe("category write middleware", () => {
       pgCalls.push({ text, bindings });
       return { rows: [] };
     });
-    const req = { body: { name: "  Tiling  ", handle: "tiling", description: "  Tiles ", parent_category_id: "cat_b", rank: 0, is_active: true, is_internal: false }, params: {}, scope, auth_context: { actor_id: "user_audit" } };
+    const rawBody = { name: "  Tiling  ", handle: "tiling", description: "  Tiles ", parent_category_id: "cat_b", rank: 0, is_active: true, is_internal: false };
+    // Simulate Medusa's core validateAndTransformBody running before project middlewares.
+    const req = { body: { ...rawBody }, validatedBody: { ...rawBody }, params: {}, scope, auth_context: { actor_id: "user_audit" } };
     const res = makeRes();
     let nextCalled = false;
     await categoryCreateGuard(req, res, () => { nextCalled = true; });
@@ -104,6 +106,10 @@ describe("category write middleware", () => {
     expect(req.body.name).toBe("Tiling");
     expect(req.body.handle).toBe("tiling");
     expect(req.body.rank).toBe(2); // after cement (0) and roofing (1), ignoring client rank 0
+    // The core create handler reads req.validatedBody, so the normalized values must land there too.
+    expect(req.validatedBody.name).toBe("Tiling");
+    expect(req.validatedBody.description).toBe("Tiles");
+    expect(req.validatedBody.rank).toBe(2);
     // The core handler would now answer with the created category; the wrapped res.json writes audit first.
     res.json({ product_category: { id: "cat_new", name: "Tiling" } });
     await tick();
@@ -143,7 +149,8 @@ describe("category write middleware", () => {
   });
 
   test("update allows keeping a legacy handle unchanged and moving a leaf under a root with append rank", async () => {
-    const req = makeReq({ name: "Seeds & Fertilizers", handle: "seeds-&-fertilizers", parent_category_id: "cat_pumps" }, { id: "cat_seeds" });
+    const rawBody = { name: "Seeds & Fertilizers", handle: "seeds-&-fertilizers", parent_category_id: "cat_pumps" };
+    const req = { body: { ...rawBody }, validatedBody: { ...rawBody }, params: { id: "cat_seeds" }, scope: makeScope().scope, auth_context: { actor_id: "user_test" } };
     const res = makeRes();
     let nextCalled = false;
     await categoryUpdateGuard(req, res, () => { nextCalled = true; });
@@ -151,6 +158,10 @@ describe("category write middleware", () => {
     expect(res.statusCode).toBe(200);
     expect(req.body.parent_category_id).toBe("cat_pumps");
     expect(req.body.rank).toBe(0);
+    // The core update handler reads req.validatedBody; the computed append rank must be applied there.
+    expect(req.validatedBody.parent_category_id).toBe("cat_pumps");
+    expect(req.validatedBody.rank).toBe(0);
+    expect(req.validatedBody.handle).toBe("seeds-&-fertilizers");
   });
 
   test("update normalizes bad handle when it is a change away from a legacy handle", async () => {

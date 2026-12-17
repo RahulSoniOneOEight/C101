@@ -7,14 +7,8 @@ import {
   planCategoryReorder,
   type CategoryIssue,
 } from "../../../../../lib/category-admin";
-import { loadCategoryRows } from "../../../../../lib/category-admin-data";
+import { applyCategoryReorder, loadCategoryRows } from "../../../../../lib/category-admin-data";
 import { recordCategoryAudit } from "../../../../../lib/category-audit";
-
-type ProductCategoryService = {
-  upsertProductCategories: (
-    data: Array<{ id: string; parent_category_id: string | null; rank: number }>,
-  ) => Promise<unknown>;
-};
 
 function sendIssue(res: MedusaResponse, issue: CategoryIssue): void {
   res.status(issue.status).json({
@@ -28,9 +22,9 @@ function sendIssue(res: MedusaResponse, issue: CategoryIssue): void {
 /**
  * Saves a ranking/hierarchy edit as one validated batch. The whole tree is checked
  * before any change is written: two levels only, no self/descendant parents, unique
- * positions within each sibling group. The updates then go through one Product module
- * service call (instead of a sequence of per-drag requests), so a failure does not
- * leave the first moves committed.
+ * positions within each sibling group. The finalized positions then go through one
+ * database transaction (instead of a sequence of per-drag requests), so a failure does
+ * not leave the first moves committed.
  */
 export async function POST(
   req: AuthenticatedMedusaRequest,
@@ -50,14 +44,7 @@ export async function POST(
     return;
   }
 
-  const productService = req.scope.resolve("product") as ProductCategoryService;
-  await productService.upsertProductCategories(
-    plan.updates.map((move) => ({
-      id: move.id,
-      parent_category_id: move.parent_category_id,
-      rank: move.rank,
-    })),
-  );
+  await applyCategoryReorder(req.scope, plan.updates);
 
   const after = await loadCategoryRows(req.scope);
   const beforeById = new Map(before.map((row) => [row.id, row] as const));

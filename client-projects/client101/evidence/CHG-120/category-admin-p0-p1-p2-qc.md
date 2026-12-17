@@ -1,124 +1,199 @@
 # CHG-120 - Category & subcategory admin P0/P1/P2 fixes + QC
 
-Date: 2026-12-18 - Lane: E (production-bound) - Status: implemented locally and preview-verified,
-awaiting deploy approval. **Production was not modified.**
+Date: 2026-12-18 - Lane: E (production-bound) - Status: implemented locally,
+preview-verified and rehearsed on a disposable real API/DB stack, awaiting deploy approval.
+**Production was not modified.**
 
 ## Scope
 
 All P0, P1 and P2 findings from the category/subcategory creation & edit flow QC and the independent
-OpenAI GPT (`gpt-6.3-astra`) review:
+OpenAI GPT (`gpt-6.3-astra`) review, plus the reviewer follow-ups (English-only copy scope, zoom/long
+labels, Category presentation preview QC, read-only detail action menus, disposable real API/DB
+rehearsal):
 
 | Finding | Resolution | Evidence |
 |---|---|---|
-| **P0** HEAD `d3a95ea5` lazy-route plugin broke custom admin pages (`/categories/create`, `/product-studio`, `/merchandising/*` blank, React Router “leaf route has no element or Component”) | Reverted `lazyRoutePages` in `apps/admin/vite.config.ts` and `apps/vendor/vite.config.ts`; kept the vendor `manualChunks` split. All custom routes render again; 0 leaf warnings in QC. | QC H2/H3; admin build entry `index-*.js`; screenshot `01-list.png` |
-| **P0** Third-level nesting allowed by drag organizer/API (F01) | Shared `validateCategoryCreate/Update` + `planCategoryReorder` reject non-root parents, self-parents and nesting a category that has children; reorder endpoint validates the whole resulting tree; organizer has no drag, parents list roots only and locks parents with subcategories. | API tests (hierarchy cases); QC D3/D7; screenshots `15/16-organizer-*.png` |
-| **P0** Create/edit validation drift, duplicates only on create, raw Zod errors (F02/F03) | One shared module `packages/api/src/lib/category-admin.ts` used by admin create, edit, organizer and API middleware: name/handle/description limits (120/120/2000), slug pattern, legacy-handle preservation while unchanged, sibling-name + global-handle checks with link, structured 409 (`existing_category_id`, `field`), friendly messages. | API tests 17; QC B4–B8, B15, C5–C10, C16 |
-| **P0** Organizer saved per-drag sequentially, non-atomic (F04) | Custom accessible organizer stages all changes; one `POST /admin/buildkart/categories/reorder` batch per save, validated by `planCategoryReorder`, applied via one `upsertProductCategories` call; failure keeps draft with retry/undo. | API planner tests; QC D13–D16 (1 batch request; failure keeps draft; retry succeeds) |
-| **P0** Permissions: custom create route unguarded, list/organizer actions shown to read-only users, reference API policy mismatch (F05) | Route `handle.permissions` on list/create/edit/organizer; list hides Create/Edit ranking/row Edit-Delete/selection without permission; new `/tree` + `/audit` (product_category:read) and `/reorder` (update); core write routes wrapped with create/update/delete policies; legacy `/admin/buildkart/categories` remains promotion:read for editorial pickers. | QC G1–G5, screenshots `26/27-rbac-*.png` |
-| **P1** Stale parent dead-end (F06) | Invalid `?parent_category_id=` falls back to top-level with a dismissible notice while keeping the draft; tree failure offers Retry. | QC B17–B20, screenshot `08-create-stale-parent-recovered.png` |
-| **P1** Edit UX: raw errors, no parent change, handle URL warning, unhandled rejections, maxLength (F03/F07/F12) | Custom edit modal `/categories/:id/edit`: shared validation, duplicate pre-check + existing link, friendly errors, 120 maxLength, legacy-handle hint, URL-change warning, explicit Parent category (roots/top-level, append note, locked with explanation + organizer link when it has children), inline server errors, no unhandled rejection (0 page errors). | QC C1–C19, screenshots `10-edit-root.png`, `12/13-edit-server-*.png` |
-| **P1** Generic misleading delete prompt (F10) | Impact-aware `CategoryDeleteDialog`: parents with subcategories blocked (client + server 409); leaf shows product count, media note, soft-delete wording; bulk delete blocked if a selected parent has children. | QC E1–E4, E7; screenshots `21/22-delete-*.png` |
-| **P1** Organizer a11y (F11) | Native buttons/selects with descriptive aria-labels (`Move Cement up`, `Parent category for Cement`), list structure, visible keyboard instructions, live-region announcements with category names, no drag dependency, staged draft + Undo + discard confirmation. | QC D2, D5–D12; API/UI tests |
-| **P1** Repeat-create races/advanced settings (F07) | Fields and buttons freeze while saving; `addAnother` intent captured per mutation; post-reset focus; advanced-settings persistence note when non-default; handle suggestion resumes after reset. | QC B9–B13, B16 |
-| **P1** Ordering/rank determinism, server append rank, 1000-row cap (F08/F09) | Server computes append rank on create/re-parent; admin/reference trees sort by rank then name then id; new tree endpoint paginates up to 50k rows and conflict checks load all pages. | API tests; QC B10/B14/C14/D16 |
-| **P2** No filters/bulk actions, weak empty state, 390px issues | Custom list: search + status/visibility/level filters, expand/collapse, bulk Activate/Deactivate/Make public/Make internal/Delete, empty state CTA, no-match Clear filters; plain CSS classes for layout (avoiding missing upstream Tailwind utilities); responsive footers/dialogs. | QC A1–A10, E5–E6, E8, D18/D19; screenshots `01-list.png`, `19/20-*-mobile.png`, `24-list-empty.png` |
-| **P2** No audit/revision trail | Append-only `buildkart_category_audit` (idempotent DDL), audit hook in create/update/delete middleware + reorder endpoint, audit read API, Recent changes widget on detail sidebar; audit failures never block writes. | QC F1; middleware tests (10) |
-| **P2** No storefront preview for Category presentation | Preview action on Category presentation list rows and **Preview storefront** button in the editor header linking to `https://gobazarbee.com/search?cat=<keyField>`. | Admin typecheck + build; code in `content-property-page.tsx` and `content/[kind]/[documentId]/page.tsx` |
-| **P2** Tests | 27 new API unit tests (rule validation, hierarchy, conflicts, reorder planner, write middleware), 6 new organizer move-builder tests, 90-check Playwright QC harness; docs updated (`catalogue-management.md`). | Outputs below |
+| **P0** HEAD `d3a95ea5` lazy-route plugin broke custom admin pages (`/categories/create`, `/product-studio`, `/merchandising/*` blank) | Reverted `lazyRoutePages` in `apps/admin/vite.config.ts` and `apps/vendor/vite.config.ts`; kept the vendor `manualChunks` split. All custom routes render again; 0 leaf warnings in QC. | QC H1-H3; screenshot `01-list.png` |
+| **P0** Third-level nesting allowed by drag organizer/API (F01) | Shared `validateCategoryCreate/Update` + `planCategoryReorder` reject non-root parents, self-parents and nesting a category that has children; reorder endpoint validates the whole resulting tree; organizer has no drag, parents list roots only and locks parents with subcategories. | API tests; real rehearsal (third level 400 `category_hierarchy`, mixed plan rejected whole); QC D3/D7 |
+| **P0** Create/edit validation drift, duplicates only on create, raw Zod errors (F02/F03) | One shared module `packages/api/src/lib/category-admin.ts` used by admin create, edit, organizer and API middleware: name/handle/description limits (120/120/2000), slug pattern, legacy-handle preservation while unchanged, sibling-name + global-handle checks with link, structured 409 (`existing_category_id`, `field`), friendly messages. Middleware applies normalized values to **both `req.body` and `req.validatedBody`** (Medusa core body validation runs first and core handlers read `validatedBody`). | API tests 31; real rehearsal (trimmed name stored, invalid handle/name 400, duplicate handle/name 409); QC B/C |
+| **P0** Organizer saved per-drag sequentially, non-atomic (F04) | Custom accessible organizer stages all changes; one `POST /admin/buildkart/categories/reorder` batch per save, validated by `planCategoryReorder`, applied as **one Postgres transaction** writing the finalized parent/rank/mpath for all moved rows. Real DB rehearsal showed Medusa's `ProductCategory` repository treats `rank` as move-to-position and shifts siblings on every row update, so a batched `upsertProductCategories` call corrupted the target order (and produced rank `-1`); replaced with the transaction. A constraint-induced DB failure rolled back the first update and wrote no audit rows. | API planner + data-helper tests; real rehearsal (exact final ranks/mpaths, rollback proven); QC D13-D16 |
+| **P0** Permissions: custom create route unguarded, list/organizer actions shown to read-only users, reference API policy mismatch (F05) | Route `handle.permissions` on list/create/edit/organizer; list hides Create/Edit ranking/row Edit-Delete/selection without permission; new `/tree` + `/audit` (product_category:read) and `/reorder` (update); core write routes wrapped with create/update/delete policies; legacy `/admin/buildkart/categories` remains promotion:read for editorial pickers. Native category detail page `...` action menus are hidden for read-only roles by `category-detail-permission-guard.tsx` (route guards + API policies remain the hard boundary); allowed roles get an accessible "Category actions" name on the icon triggers. | QC G1-G6, F3, screenshots `26`-`28` |
+| **P1** Stale parent dead-end (F06) | Invalid `?parent_category_id=` falls back to top-level with a dismissible notice while keeping the draft; tree failure offers Retry. | QC B17-B20 |
+| **P1** Edit UX: raw errors, no parent change, handle URL warning, unhandled rejections, maxLength (F03/F07/F12) | Custom edit modal `/categories/:id/edit`: shared validation, duplicate pre-check + existing link, friendly errors, 120 maxLength, legacy-handle hint, URL-change warning, explicit Parent category (roots/top-level, append note, locked with explanation when it has children), inline server errors, no unhandled rejection (0 page errors). Move-to-top via core edit now repairs the empty `mpath` Medusa leaves behind (post-write `normalizeCategoryPath` before the response is released). | QC C1-C19; real rehearsal (DB `mpath` = own id after move to top, `<parent>.<id>` under a parent) |
+| **P1** Generic misleading delete prompt (F10) | Impact-aware `CategoryDeleteDialog`: parents with subcategories blocked (client + server 409 `category_has_children`); leaf shows product count, media note, soft-delete wording; bulk delete blocked if a selected parent has children. | QC E1-E4, E7; real rehearsal (409 while children exist, 200 after removal, soft-deleted row hidden from tree, repeat delete 404) |
+| **P1** Organizer a11y (F11) | Native buttons/selects with descriptive aria-labels (`Move Cement up`, `Parent category for Cement`), list structure, visible keyboard instructions, live-region announcements with category names, no drag dependency, staged draft + Undo + discard confirmation. | QC D2, D5-D12; API/UI tests |
+| **P1** Repeat-create races/advanced settings (F07) | Fields and buttons freeze while saving; `addAnother` intent captured per mutation; post-reset focus; advanced-settings persistence note when non-default; handle suggestion resumes after reset. | QC B9-B13, B16 |
+| **P1** Ordering/rank determinism, server append rank, 1000-row cap (F08/F09) | Server computes append rank on create/re-parent; admin/reference trees sort by rank then name then id; new tree endpoint paginates up to 50k rows and conflict checks load all pages. | API tests; real rehearsal (append ranks 0/1/2, re-append after reparent); QC B10/B14/C14/D16 |
+| **P2** No filters/bulk actions, weak empty state, 390px issues | Custom list: search + status/visibility/level filters, expand/collapse, bulk Activate/Deactivate/Make public/Make internal/Delete, empty state CTA, no-match Clear filters; plain CSS classes for layout (avoiding missing upstream Tailwind utilities); responsive footers/dialogs; long names get full-value `title` tooltips and truncate cleanly; verified at 320px, 390px and 720x500 (200% zoom of 1440x1000) for list, edit modal and organizer. | QC A1-A10, E5-E6, E8, D18/D19, Z checks; screenshots `19/20`, `24`, `31`-`34` |
+| **P2** No audit/revision trail | Append-only `buildkart_category_audit` (idempotent DDL), audit hook in create/update/delete middleware + reorder endpoint, audit read API, Recent changes widget on detail sidebar; audit failures never block writes. Real rehearsal confirmed the table is created on first write, rows store actor email/id, `batch_size`, before/after detail, and rejected writes/rollbacks write none. | QC F1; middleware + data-helper tests; real rehearsal audit checks |
+| **P2** No storefront preview for Category presentation | Preview action on Category presentation list rows and **Preview storefront** button in the editor header linking to `https://gobazarbee.com/search?cat=<keyField>`. | QC P1-P4 (mocked `GET /admin/buildkart/content?kind=category-editorial&locale=en-IN`); screenshots `29`, `30` |
+| **P2** Copy language scope | Explicit scope: custom ops-console screens (list, create, edit, organizer, delete dialog, audit history) ship **English-only copy**, consistent with other BuildKart custom admin screens (bundle registers only upstream Mercur `en`). Customer-facing bilingual content stays in Category presentation (`en-IN` / `hi-IN`). Documented in `docs/implementation/catalogue-management.md`. | Doc section "Language scope (explicit)" |
+| **P2** Tests | 31 API unit tests across 3 category files (shared validation, hierarchy, conflicts, reorder planner, write middleware, data helpers including transaction wrapping/path normalization), 6 organizer move-builder tests, 103-check Playwright QC harness, 119-check disposable real API/DB rehearsal. | Outputs below |
+
+## Disposable real API/DB rehearsal (2026-12-18)
+
+Environment (remote host, disposable only - production containers/DB untouched):
+
+- Git worktree `qc-cat-ba83dcc0` detached from `ba83dcc0` with the CHG-120 API source (including the
+  middleware/transaction fixes below) copied in and mounted at `/app/packages/api/src`.
+- Fresh `postgres:16-alpine` (`qc-cat-pg`, database `qc_category`), `redis:7-alpine` (`qc-cat-redis`)
+  and Medusa API (`qc-cat-api`, image `bazarbee-prod-medusa:673da5f4-pickup5`, `medusa db:migrate` +
+  `db:sync-links` + `medusa build` + `medusa start`) on an isolated Docker network, exposed only on
+  `127.0.0.1:19010`.
+- Script `/tmp/qc-cat-rehearsal.sh` (119 assertions) using real HTTP auth
+  (`/auth/user/emailpass` as a throwaway admin user) and `psql` for DB assertions. `MEDUSA_FF_RBAC`
+  was off in this disposable stack, so this run proves authentication, middleware ordering, guards,
+  persistence and audit behaviour; policy declarations remain covered by route config + mocked RBAC
+  harness.
+
+**Findings that only the real run exposed (all fixed before the passing run):**
+
+1. **Core middleware ordering** - Medusa's core `validateAndTransformBody` runs before project
+   middlewares and the core product-category handlers read `req.validatedBody`. Mutating only
+   `req.body` left the handler with the raw payload (e.g. untrimmed name). The guards now apply the
+   normalized payload to `req.validatedBody` as well; the rehearsal confirmed `"  QC   Trim  "` is
+   stored as `QC Trim`.
+2. **Medusa rank semantics in reorder** - `upsertProductCategories()` applies each row's `rank` as
+   "move to position" and shifts siblings per row, so a validated batch (e.g. B->0, A->1, C->B rank 1)
+   ended with B at rank `-1` and wrong positions. Replaced with `applyCategoryReorder()`: one
+   `PG_CONNECTION.transaction` writing final `parent_category_id`, `rank`, `mpath`, `updated_at`.
+   Verified exact final DB ranks/paths; a `CHECK (rank < 1000)` constraint made the second of two
+   updates fail, the endpoint returned 5xx, the first update was rolled back and no audit rows were
+   written (0 partial state).
+3. **Empty `mpath` on move to top level** - Medusa's repository sets `mpath = ""` when a subcategory
+   is moved to top level, and children created under such a root inherit a broken prefix.
+   `normalizeCategoryPath()` now repairs the row (root -> own id, child -> `<parent id>.<id>`) before
+   the create/update response is released; verified in the DB.
+
+**Rehearsal result: 119 passed, 0 failed.** Covered: 401 for unauthenticated tree/audit; empty tree;
+create roots/children with append ranks and normalized name; duplicate handle + sibling-name 409 with
+`existing_category_id`; invalid handle/name 400; third-level + missing-parent 400; self-parent and
+root-with-children nesting rejected; child move to top level, back under a root, and to another root
+with DB parent/rank/`mpath` checks; batch reorder exact final state; invalid/mixed/duplicate-rank/empty/
+unknown-id reorder rejection with DB unchanged; DB-failure transaction rollback; delete parent 409,
+leaf soft-delete + tree hiding, repeat/missing delete 404; audit API and table counts
+(`created:5, updated:5, reordered:3, deleted:4`), actor email/id, `batch_size: 3`.
+
+Cleanup: `qc-cat-api`, `qc-cat-pg`, `qc-cat-redis`, network `qc-cat-net`, the temporary worktree and
+`/tmp` scripts removed after the run. Full log kept at
+`C:\Users\LENOVO\AppData\Local\Temp\opencode\qc-cat-rehearsal-pass.log`.
 
 ## Verification outputs
 
 | Check | Result |
 |---|---|
-| `bunx tsc --noEmit -p tsconfig.json` (packages/api) | pass (0 errors) |
-| `bun test src/lib/__tests__/category-admin.unit.spec.ts src/lib/__tests__/category-write-middleware.unit.spec.ts` | **27 pass, 0 fail** (125 expects) |
-| `bun test src/lib/__tests__` (all API lib unit suites) | **134 pass, 0 fail** (419 expects, 12 files) |
+| `bunx tsc --noEmit` (packages/api) | pass (0 errors) |
+| `bun test src/lib/__tests__/category-*.spec.ts` (3 files) | **31 pass, 0 fail** (149 expects) |
+| `bun test src/lib/__tests__` (all API lib unit suites) | **138 pass, 0 fail** (443 expects, 13 files) |
 | `bun test ./tests/category-reference-tree.test.ts` (services/backend) | 1 pass, 0 fail |
 | `bunx tsc --noEmit -p tsconfig.app.json` (apps/admin) | pass (0 errors) |
-| `bun run build` (apps/admin, `tsc -b && vite build`) | pass (entry ~6.38 MB + vendor chunks) |
-| `bun test tests` (apps/admin/tests) | **18 pass, 0 fail** (24 expects, 3 files) |
+| `bun run build` (apps/admin, `tsc -b && vite build`) | pass |
+| `bun test tests` (apps/admin/tests) | **18 pass, 0 fail** (3 files) |
 | `bun run build` (apps/vendor) | pass |
-| Playwright QC harness (`category-fix-qc.mjs`, production admin build + mocked API, 1440×1000 + 390×844) | **90 checks: 86 pass, 0 fail, 4 info**; `pageErrors: []`; no unhandled rejections; only deliberate mocked 409/500 network log lines; screenshots reviewed |
+| Playwright QC harness (`category-fix-qc.mjs`, production admin build + mocked API, 1440x1000 + 390x844 + 320x640 + 720x500 zoom-equivalent) | **103 checks: 99 pass, 0 fail, 4 info**; `pageErrors: []`; no unhandled rejections; only deliberate mocked 409/500 network log lines; screenshots reviewed |
+| Disposable real API/DB rehearsal (`/tmp/qc-cat-rehearsal.sh`, Postgres 16 + Redis 7 + Medusa API) | **119 passed, 0 failed**; stack removed |
 
 Playwright QC coverage (check IDs in harness output):
 
-- **A1–A10** list renders roots + children, Edit ranking/Create visibility, collapse toggle, search
+- **A1-A10** list renders roots + children, Edit ranking/Create visibility, collapse toggle, search
   with parent label, status/visibility/level filters, no-match + clear filters.
-- **B1–B20** create: route/permissions/focus, roots-only parent picker, auto handle, friendly invalid
+- **B1-B20** create: route/permissions/focus, roots-only parent picker, auto handle, friendly invalid
   handle, duplicate sibling name + link, duplicate handle, advanced settings note, add-another
   payload/reset/refocus, final create navigation, server 409 conflict mapping, pending freeze, stale
   parent recovery in place, top-level submit after recovery, tree failure + Retry.
-- **C1–C19** edit: custom route, prefilled values, locked parent for parents with children,
+- **C1-C19** edit: custom route, prefilled values, locked parent for parents with children,
   subcategory link list, invalid handle rejected client-side with friendly copy, no raw schema
   errors, duplicate handle warning, URL-change warning, legacy handle unchanged valid / changed slug
   validated, child edit + parent selector, re-parent payload parent-only (server appends), store +
   navigation, inline server conflict with link and no unhandled rejection, generic 500 inline alert,
   leaf-root re-parent, 120-char name cap.
-- **D1–D19** organizer: baseline count, accessible names, locked parent row (no grandchild option),
+- **D1-D19** organizer: baseline count, accessible names, locked parent row (no grandchild option),
   disabled Save/Undo on baseline, root swap announcement + staged count, child swap, child moved to
   another root, Save/Undo enabled, Undo reset, discard prompt + keep editing + confirm discard, atomic
   save failure inline + draft kept with one batch request, retry success with batch of 2 moves,
-  navigates back with toast, final root order, detail organizer route, 390px no horizontal overflow
-  (organizer + list).
-- **E1–E8** delete/bulk/empty: parent delete blocked with explanation, cancel closes, leaf impact
-  copy (5 products, soft-delete wording, no “cannot be undone”), confirm DELETE + toast + refresh,
-  selection bulk bar, bulk Activate (2 updates, selection cleared), bulk delete blocked by parent,
-  empty state CTA + Edit ranking hidden.
-- **F1–F2** category detail: Recent changes audit widget renders seeded entries with actor and
-  summary; Add subcategory widget still present.
-- **G1–G5** RBAC read-only (`rbac` feature flag + `product_category:read`, `product:read`): list hides
+  navigates back with toast, final root order, detail organizer route, 390px no horizontal overflow.
+- **E1-E8** delete/bulk/empty: parent delete blocked with explanation, cancel closes, leaf impact
+  copy (5 products, soft-delete wording), confirm DELETE + toast + refresh, selection bulk bar, bulk
+  Activate (2 updates, selection cleared), bulk delete blocked by parent, empty state CTA + Edit
+  ranking hidden.
+- **F1-F3** category detail: Recent changes audit widget renders seeded entries with actor and
+  summary; Add subcategory widget still present; as an editor the native detail action menus stay
+  visible and receive the accessible name "Category actions".
+- **G1-G6** RBAC read-only (`rbac` feature flag + `product_category:read`, `product:read`): list hides
   Create/Edit ranking/row Edit/Delete/checkboxes; direct `/categories/create`, `/categories/:id/edit`,
   `/categories/organize` show Access Denied with the required permission; detail hides Add
-  subcategory but shows audit history.
-- **H1–H3** routing regression: custom create route renders; other custom routes render; 0
-  “leaf route does not have element or Component” warnings.
+  subcategory, shows audit history, and hides all native detail `...` action menus (5/5 hidden) while
+  the sidebar user menu stays visible.
+- **H1-H3** routing regression: custom create route renders; other custom routes render; 0
+  "A leaf route does not have an element or Component" warnings.
+- **P1-P4** Category presentation preview: mocked `category-editorial` document renders in the list;
+  row menu offers **Preview on storefront**; list action opens
+  `https://gobazarbee.com/search?cat=building-materials`; editor header link matches with
+  `target="_blank"` and `rel="noopener noreferrer"`.
+- **Z checks** long names + narrow/zoom widths: list at 390x844, 320x640 and 720x500 (200% zoom
+  equivalent) has no horizontal overflow and keeps the full `title` tooltip; edit modal at 390px shows
+  the full long name and no overflow, at 720x500 no overflow; organizer at 390px truncates the long
+  label with ellipsis + full `title`, at 720x500 no overflow.
 
 Screenshots reviewed (in `C:\Users\LENOVO\AppData\Local\Temp\opencode\catfixqc\`): `01-list.png`,
 `03-create-root.png`, `05-create-duplicate.png`, `06-create-after-another.png`,
 `08-create-stale-parent-recovered.png`, `10-edit-root.png`, `12-edit-server-conflict.png`,
 `15-organizer-initial.png`, `16-organizer-dirty.png`, `19-organizer-mobile.png`,
 `20-list-mobile.png`, `21-delete-blocked.png`, `22-delete-leaf-impact.png`, `24-list-empty.png`,
-`25-detail-audit-widget.png`, `26-rbac-list.png`, `27-rbac-create-denied.png`.
+`25-detail-audit-widget.png`, `26-rbac-list.png`, `27-rbac-create-denied.png`,
+`28-rbac-detail-readonly.png`, `29-category-presentation-list-menu.png`,
+`30-category-presentation-editor-preview.png`, `31-list-long-name-320.png`,
+`32-list-200pct-zoom-equivalent.png`, `33-edit-long-name-390.png`,
+`34-organizer-long-label-390.png`.
 
 ## Files changed
 
-- API: `packages/api/src/lib/category-admin.ts`, `category-admin-data.ts`, `category-audit.ts`,
-  `category-write-middleware.ts`, new routes under `api/admin/buildkart/categories/{tree,reorder,audit}`,
-  `category-tree.ts` tie-break, `api/middlewares.ts` policy + middleware entries, two new unit specs.
+- API: `packages/api/src/lib/category-admin.ts`, `category-admin-data.ts` (load rows,
+  `normalizeCategoryPath`, transactional `applyCategoryReorder`), `category-audit.ts`,
+  `category-write-middleware.ts` (guards, validatedBody sync, post-write hooks), new routes under
+  `api/admin/buildkart/categories/{tree,reorder,audit}`, `category-tree.ts` tie-break,
+  `api/middlewares.ts` policy + middleware entries, unit specs `category-admin.unit.spec.ts`,
+  `category-write-middleware.unit.spec.ts`, `category-admin-data.unit.spec.ts`.
 - Admin: `vite.config.ts` (revert lazy-route plugin), `main.tsx` (custom CSS import),
   `lib/client.ts` (`backendBaseUrl`), `lib/categories.ts`, `styles/category-admin.css`,
   `routes/categories/{page.tsx,create/page.tsx,[id]/edit/page.tsx,organize/page.tsx,[id]/organize/page.tsx,category-create-model.ts,components/*}`,
-  `widgets/category-audit-history.tsx`, `routes/content/*` preview links, `tests/category-organizer-model.test.ts`.
+  `widgets/category-audit-history.tsx`, `widgets/category-detail-permission-guard.tsx`,
+  `routes/content/*` preview links, `tests/category-organizer-model.test.ts`.
 - Vendor: `vite.config.ts` (revert lazy-route plugin only; chunk split kept).
-- Docs: `docs/implementation/catalogue-management.md`.
+- Docs: `docs/implementation/catalogue-management.md`, `CHG-120.yaml`, `workflow-state.yaml`,
+  this evidence file.
 
 ## Residual limitations / notes
 
-- The native category detail page's `...` action menu still lists Edit/Delete for a read-only
-  operator; Edit is blocked by the route guard and Delete by the core API policy. The custom list,
-  create, edit, organizer and Add-subcategory widget are fully permission-aware.
-- Custom console copy is English-only, consistent with the other custom admin screens (upstream
-  i18n keys are not available for new copy).
+- Custom console copy is **English-only** by explicit scope (see `catalogue-management.md`); a Hindi
+  admin bundle is a console-wide i18n project. Category presentation content remains bilingual
+  (`en-IN` / `hi-IN`).
+- The native detail action-menu guard is a DOM-level enhancement on the upstream page (hides menus
+  for roles without `product_category:update`/`:delete`, adds an accessible name otherwise). Route
+  guards and API policies remain the enforcement boundary. It matches menus inside `<main>` only, so
+  sidebar/user menus are untouched.
 - Sibling-name uniqueness and append rank are validated just before the core write, but there is no
-  database-level unique constraint/lock for simultaneous creates; global handles are backed by the
-  database unique index. The reorder planner validates the full snapshot and sends one batch call.
+  database-level unique constraint/lock for simultaneous creates; handles are backed by the database
+  unique index. Reorder validates a full snapshot and writes one transaction, but concurrent creates
+  during a save are not locked out.
+- Reorder writes directly through the resolved Postgres connection (not the Product module service)
+  because the repository's rank auto-shifting breaks batch final positions; it therefore does not
+  emit `product-category.updated` events. No current subscriber consumes those events for cache
+  invalidation, but a future cache hook must account for this path.
 - The audit table is created idempotently on first write (`CREATE TABLE IF NOT EXISTS`) rather than
   via a Medusa migration; an audit failure is logged and never blocks the category write.
+  `normalizeCategoryPath` is best-effort for the same reason (logged, never fails the response).
 - Category presentation preview opens the live storefront URL derived from the document key
   (`/search?cat=<handle>`); it is not a draft preview.
-- A full disposable Medusa/Postgres integration run (real core-route middleware ordering and
-  `upsertProductCategories` transaction behaviour) was not executed locally; unit tests mock the
-  scope and the Playwright harness mocks the API. Run the CHG-104-style disposable DB rehearsal
-  before enabling the production image.
+- The disposable rehearsal ran with RBAC disabled (auth-only stack); RBAC UI/route behaviour is
+  covered by the Playwright harness with mocked permissions, and API policy declarations were not
+  exercised against a role-less user in this run.
 - Production deploy requires rebuilding `bazarbee-prod-medusa` (admin bundle + API) and explicit
-  human approval.
+  human approval; production was not modified.
 
 ## Integration
 
-- Commit `cc3948e7` was rebased onto `673da5f4` (current `feat/product-media-upload`, which added
-  the Mercur stable-chunk split) as **`f079d7bd`** with no conflicts: the lazy-route plugin revert
-  and the new `mercur-admin`/`mercur-vendor` chunk isolation coexist.
-- Post-rebase re-verification: admin typecheck + build pass, admin tests 18 pass, vendor build pass,
-  Playwright QC harness **86 pass / 0 fail / 4 info**, 0 page errors; API typecheck + 27 category
-  tests pass. Merged fast-forward into `feat/product-media-upload` and pushed to origin
-  (`673da5f4..f079d7bd`). Production untouched.
+- Commits: `f079d7bd` (implementation), `ba83dcc0` (docs), `ca2a36ae` (read-only detail menu guard +
+  English-only copy scope), plus the real-rehearsal fixes (validatedBody sync, transactional reorder,
+  path normalization, tests, docs), rebased onto current `feat/product-media-upload` without
+  conflicting with the Mercur stable-chunk split or teammate commits.

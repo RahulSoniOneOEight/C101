@@ -93,10 +93,18 @@ ranking** (`/categories/:id/organize`) opens the keyboard-accessible ranking edi
   saved tree, and Cancel/Close asks before discarding.
 - **Save changes** sends one batch request (`POST /admin/buildkart/categories/reorder`). The server
   validates the whole resulting tree first — two levels only, no self/descendant parents, unique
-  positions inside each sibling group — then applies all moves in one Product module service call.
-  On failure the error stays inline with the draft intact for Retry or Undo. A live region announces
-  moves and actions have descriptive names (`Move Cement up`, `Parent category for Cement`).
+  positions inside each sibling group — then applies all moves as one Postgres transaction writing
+  the finalized parent, rank and materialized path (`mpath`). (Medusa's product-category repository
+  treats `rank` as move-to-position and shifts siblings per update, so a batched module call
+  corrupts multi-move saves; the transaction writes the validated final positions directly and rolls
+  back completely on failure.) On failure the error stays inline with the draft intact for Retry or
+  Undo. A live region announces moves and actions have descriptive names (`Move Cement up`,
+  `Parent category for Cement`).
 - Equal or missing ranks sort deterministically by name then id.
+- The core create/edit routes run Medusa's body validator before project middleware, so the category
+  write middleware applies its normalized values to both `req.body` and `req.validatedBody`. Moving a
+  leaf to top level through the core edit route leaves an empty `mpath` in Medusa; the middleware
+  repairs it (`root -> own id`, `child -> <parent id>.<id>`) before releasing the response.
 
 ### Delete
 
@@ -122,7 +130,10 @@ an audit write failure is logged and never blocks or rolls back the category cha
   `product_category:read`, create `product_category:create`, edit + organizer
   `product_category:update`. Read-only operators see Access Denied on direct URLs and no
   Create / Edit ranking / row Edit/Delete / checkboxes in the list; **Add subcategory** stays
-  permission-gated on the category detail page.
+  permission-gated on the category detail page, and the native detail page's `...` action menus
+  (Edit/Delete/Media/Icon/Products) are hidden when the operator lacks both `product_category:update`
+  and `product_category:delete` (route guards and API policies remain the hard boundary). Operators
+  who can edit see an accessible "Category actions" name on those icon triggers.
 - `GET /admin/buildkart/categories/tree` and `/audit` require `product_category:read`.
   `POST /admin/buildkart/categories/reorder` requires `product_category:update`.
 - Core `POST /admin/product-categories`, `POST /admin/product-categories/:id` and `DELETE
@@ -188,10 +199,16 @@ reorder.
   kept vendor chunk splitting); shared create/edit/server validation; server hierarchy and
   duplicate guards; atomic reorder endpoint + accessible organizer; validated edit modal with
   parent change; impact-aware delete; permission-aligned routes/actions; status/visibility/level
-  filters and bulk actions; audit history; Category presentation storefront preview.
-  Verification: API typecheck, admin + vendor production builds, 134 API unit tests (27 new
-  category tests), 18 admin bundle tests, and a 90-check Playwright QC harness (86 pass, 0 fail,
-  4 informational; 0 page errors, 0 unhandled rejections) with reviewed desktop/390px screenshots.
+  filters and bulk actions; audit history; Category presentation storefront preview; read-only guard
+  for native detail menus; English-only copy scope documented above.
+  Verification: API typecheck, admin + vendor production builds, 138 API unit tests (31 category
+  tests across 3 files), 18 admin bundle tests, a 103-check Playwright QC harness (99 pass, 0 fail,
+  4 informational; 0 page errors, 0 unhandled rejections; desktop + 390px + 320px + 720x500
+  200%-zoom-equivalent + long labels + preview flow), and a 119-assertion disposable real
+  Postgres/Redis/Medusa API rehearsal (0 failed; stack removed afterwards; production untouched).
+  The rehearsal fixed three issues found only against real middleware/DB: normalized payloads must be
+  written to `req.validatedBody`, transactional reorder replaces the rank-shifting module batch, and
+  empty `mpath` values left by move-to-top are repaired.
 - **2026-12-08 (`bazarbee-prod-medusa:5297dd36-catflow`)** — quick-create flow: parent-first form,
   Add subcategory widget, duplicate warnings, Create & add another, read-only category reference
   extension with direct children and ranks. Original verification: disposable Postgres/Redis
