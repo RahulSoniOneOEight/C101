@@ -122,6 +122,13 @@ export interface SupplierBillSummary {
   companyId: number | null;
 }
 
+export interface StockMovementSnapshot {
+  onHandBySku: Map<string, number>;
+  inTransitBySku: Map<string, number>;
+  onOrderBySku: Map<string, number>;
+  productNames: Map<string, string>;
+}
+
 export interface SupplierPaymentResult {
   invoiceId: number | null;
   invoiceNumber: string | null;
@@ -570,6 +577,199 @@ export class TrytonErp {
         };
       }),
     };
+  }
+
+  /** Transit (in-transit) storage location used between dispatch and receipt of transfers. */
+  async transitLocationId(): Promise<number> {
+    await this.stockCompany();
+    const existing = await this.client.search("stock.location", [["name", "=", "Transit"]], 1);
+    if (existing.length) return existing[0];
+    const warehouseIds = await this.client.search(
+      "stock.location",
+      [["type", "=", "warehouse"]],
+      1,
+    );
+    return this.client.create("stock.location", {
+      name: "Transit",
+      code: "TRANSIT",
+      type: "storage",
+      ...(warehouseIds.length ? { parent: warehouseIds[0] } : {}),
+    });
+  }
+
+  /**
+   * Move stock between two storage locations (e.g. source -> Transit on dispatch, Transit ->
+   * destination on receipt). Checks on-hand at the source location and posts a done stock move;
+   * `reference` is stored on the move for idempotent retries.
+   */
+  async transferStock(input: {
+    sku: string;
+    quantity: number;
+    fromLocationId: number;
+    toLocationId: number;
+    reference: string;
+  }): Promise<{
+    moveId: number;
+    state: string;
+    quantity: number;
+    sku: string;
+    fromLocationId: number;
+    toLocationId: number;
+    reference: string;
+  }> {
+    const company = await this.stockCompany();
+    const quantity = round3(input.quantity);
+    if (!Number.isFinite(quantity) || quantity <= 0) {
+      throw new Error("quantity must be a positive number");
+    }
+    if (input.fromLocationId === input.toLocationId) {
+      throw new Error("from and to locations must be different");
+    }
+    const locations = await this.locations();
+    const locationById = new Map(locations.map((location) => [location.id, location]));
+    const from = locationById.get(input.fromLocationId);
+    const to = locationById.get(input.toLocationId);
+    if (!from) throw new Error(`Unknown storage location ${input.fromLocationId}`);
+    if (!to) throw new Error(`Unknown storage location ${input.toLocationId}`);
+    const existing = await this.client.search(
+      "stock.move",
+      [["bazarbee_reference", "=", input.reference]],
+      1,
+    );
+    if (existing.length) {
+      const [move] = await this.client.read("stock.move", existing, ["id", "state", "quantity"]);
+      return {
+        moveId: Number(move.id),
+        state: String(move.state ?? "done"),
+        quantity: Number(decimalOf(move.quantity ?? quantity)),
+        sku: input.sku,
+        fromLocationId: input.fromLocationId,
+        toLocationId: input.toLocationId,
+        reference: input.reference,
+      };
+    }
+    const product = await this.findProductBySku(input.sku);
+    const summary = await this.stockSummary(input.sku);
+    const available = summary.locations.find((location) => location.id === input.fromLocationId)?.on_hand ?? 0;
+    if (available + 1e-9 < quantity) {
+      throw new Error(
+        `Insufficient stock for ${input.sku} at ${from.name}: available ${available}, requested ${quantity}`,
+      );
+    }
+    const [productRow] = await this.client.read("product.product", [product], ["cost_price"]);
+    const costPrice = decimalOf(productRow?.cost_price ?? "0");
+    const move = await this.createDoneMove({
+      operationKey: input.reference,
+      product,
+      fromLocation: input.fromLocationId,
+      toLocation: input.toLocationId,
+      quantity,
+      company,
+      costPrice,
+      postValuation: true,
+    });
+    return {
+      moveId: move.moveId,
+      state: move.state,
+      quantity: move.quantity,
+      sku: input.sku,
+      fromLocationId: input.fromLocationId,
+      toLocationId: input.toLocationId,
+      reference: input.reference,
+    };
+  }
+
+  /**
+   * Aggregate stock positions by SKU from Tryton stock moves: on hand at storage locations
+   * (excluding Transit), in-transit quantity sitting in Transit, and on-order quantity from
+   * pending purchase moves (supplier -> storage).
+   */
+  async stockMovementSnapshot(): Promise<StockMovementSnapshot> {
+    await this.stockCompany();
+    const locationIds = await this.client.search("stock.location", [], 500);
+    const locations = locationIds.length
+      ? await this.client.read("stock.location", locationIds, ["id", "name", "type"])
+      : [];
+    const storageIds = new Set<number>();
+    const supplierIds = new Set<number>();
+    let transitId: number | null = null;
+    for (const location of locations) {
+      const id = Number(location.id);
+      const type = String(location.type ?? "");
+      if (type === "storage") {
+        if (String(location.name ?? "").trim().toLowerCase() === "transit") transitId = id;
+        else storageIds.add(id);
+      } else if (type === "supplier") {
+        supplierIds.add(id);
+      }
+    }
+    const moveIds = await this.client.search("stock.move", [], 10000);
+    const moves = moveIds.length
+      ? await this.client.read("stock.move", moveIds, [
+          "id",
+          "product",
+          "quantity",
+          "state",
+          "from_location",
+          "to_location",
+        ])
+      : [];
+    const productIds = [
+      ...new Set(
+        moves.map((move) => idOf(move.product)).filter((id): id is number => id !== null),
+      ),
+    ];
+    const products = productIds.length
+      ? await this.client.read("product.product", productIds, ["id", "template"])
+      : [];
+    const templateIds = [
+      ...new Set(
+        products
+          .map((product) => idOf(product.template))
+          .filter((id): id is number => id !== null),
+      ),
+    ];
+    const templates = templateIds.length
+      ? await this.client.read("product.template", templateIds, ["id", "code", "name"])
+      : [];
+    const templateById = new Map(templates.map((template) => [Number(template.id), template]));
+    const skuByProduct = new Map<number, string>();
+    const productNames = new Map<string, string>();
+    for (const product of products) {
+      const template = templateById.get(idOf(product.template) ?? -1);
+      if (template?.code) {
+        const sku = String(template.code);
+        skuByProduct.set(Number(product.id), sku);
+        productNames.set(sku, String(template.name ?? ""));
+      }
+    }
+    const onHandBySku = new Map<string, number>();
+    const inTransitBySku = new Map<string, number>();
+    const onOrderBySku = new Map<string, number>();
+    const add = (map: Map<string, number>, sku: string, qty: number) => {
+      map.set(sku, round3((map.get(sku) ?? 0) + qty));
+    };
+    for (const move of moves) {
+      const sku = skuByProduct.get(idOf(move.product) ?? -1);
+      if (!sku) continue;
+      const qty = round3(Number(decimalOf(move.quantity)));
+      const state = String(move.state ?? "");
+      const from = idOf(move.from_location) ?? 0;
+      const to = idOf(move.to_location) ?? 0;
+      if (state === "done") {
+        if (storageIds.has(to)) add(onHandBySku, sku, qty);
+        if (storageIds.has(from)) add(onHandBySku, sku, -qty);
+        if (transitId !== null) {
+          if (to === transitId) add(inTransitBySku, sku, qty);
+          if (from === transitId) add(inTransitBySku, sku, -qty);
+        }
+      } else if (state === "draft" || state === "assigned") {
+        if (supplierIds.has(from) && (storageIds.has(to) || to === transitId)) {
+          add(onOrderBySku, sku, qty);
+        }
+      }
+    }
+    return { onHandBySku, inTransitBySku, onOrderBySku, productNames };
   }
 
   private async supplierLocationId(): Promise<number> {

@@ -116,6 +116,17 @@ import {
   type VendorPaymentRecord,
 } from "./store/vendor-payment-store.js";
 import {
+  buildLowStockReport,
+  canCancelTransfer,
+  canDispatchTransfer,
+  canReceiveTransfer,
+  validateReorderLevelInput,
+  validateStockTransferInput,
+  validateTransferDispatch,
+  type ReorderPolicyRow,
+} from "./finance/inventory.js";
+import { InventoryStore } from "./store/inventory-store.js";
+import {
   buildPurchaseRegister,
   buildVendorScorecard,
   type GrnAnalyticsInput,
@@ -334,6 +345,7 @@ const einvoiceStore = new EinvoiceStore(config.experienceDatabaseUrl);
 const grnStore = new GrnStore(config.experienceDatabaseUrl);
 const rfqStore = new RfqStore(config.experienceDatabaseUrl);
 const vendorPaymentStore = new VendorPaymentStore(config.experienceDatabaseUrl);
+const inventoryStore = new InventoryStore(config.experienceDatabaseUrl);
 const events = new EventStore(config.experienceDatabaseUrl);
 const reservations = new ReservationStore(config.experienceDatabaseUrl);
 const inventoryRequests = new InventoryRequestStore(config.experienceDatabaseUrl);
@@ -4898,6 +4910,58 @@ async function loadPurchaseAnalyticsData(options: {
     appliedInvoiceId: payment.appliedInvoiceId,
   }));
   return { orders, bills, grns, payments };
+}
+
+/** Compute the low-stock report from reorder policies, Tryton stock snapshot and last PO prices. */
+async function loadLowStockReport(asOfInput?: string) {
+  const asOf = validIsoDate(asOfInput) ?? indiaDate();
+  const levels = await inventoryStore.listReorderLevels(true);
+  const policies: ReorderPolicyRow[] = levels.map((level) => ({
+    sku: level.sku,
+    reorderPoint: level.reorderPoint,
+    reorderQty: level.reorderQty,
+    supplierCode: level.supplierCode,
+    leadTimeDays: level.leadTimeDays,
+    active: level.active,
+  }));
+  const snapshot = await tradingErp.stockMovementSnapshot();
+  const orders = await tradingErp.listPurchaseOrdersForAnalytics();
+  const priceMap = new Map<string, { date: string; orderId: number; unitPrice: string; unitPriceMinor: number }>();
+  for (const order of orders) {
+    if (order.state === "cancelled") continue;
+    for (const line of order.lines) {
+      const key = line.sku.toUpperCase();
+      const existing = priceMap.get(key);
+      if (
+        !existing ||
+        order.purchaseDate > existing.date ||
+        (order.purchaseDate === existing.date && order.orderId >= existing.orderId)
+      ) {
+        priceMap.set(key, {
+          date: order.purchaseDate,
+          orderId: order.orderId,
+          unitPrice: line.unitPrice,
+          unitPriceMinor: line.unitPriceMinor,
+        });
+      }
+    }
+  }
+  const lastPrices: Record<string, { unitPrice: string; unitPriceMinor: number }> = {};
+  for (const [sku, entry] of priceMap) {
+    lastPrices[sku] = { unitPrice: entry.unitPrice, unitPriceMinor: entry.unitPriceMinor };
+  }
+  const productNames: Record<string, string | null> = {};
+  for (const [sku, name] of snapshot.productNames) productNames[sku] = name;
+  const report = buildLowStockReport({
+    policies,
+    onHandBySku: snapshot.onHandBySku,
+    inTransitBySku: snapshot.inTransitBySku,
+    onOrderBySku: snapshot.onOrderBySku,
+    productNames,
+    lastPrices,
+    asOf,
+  });
+  return report;
 }
 
 /** Resolve a Tryton company id by the company party name. */
@@ -10864,6 +10928,434 @@ ${input.body}
       });
     } catch (error) {
       return problem(502, "vendor-scorecard-failed", (error as Error).message);
+    }
+  }
+
+  // ---- Stock transfers with in-transit state (Phase 2.1) ----
+
+  if (url.pathname === "/v1/admin/inventory/transfers") {
+    const operator = await requireAnyRole(req, ["erp_operator", "super_admin"]);
+    if ("response" in operator) return operator.response;
+    if (req.method === "GET") {
+      const statusRaw = (url.searchParams.get("status") ?? "").trim();
+      if (statusRaw && !["pending", "in_transit", "received", "cancelled"].includes(statusRaw)) {
+        return problem(400, "invalid-status", "status must be pending, in_transit, received or cancelled.");
+      }
+      const sku = url.searchParams.get("sku")?.trim() || undefined;
+      const parsedLimit = Number.parseInt(url.searchParams.get("limit") ?? "100", 10);
+      const limit = Math.max(1, Math.min(Number.isFinite(parsedLimit) ? parsedLimit : 100, 500));
+      try {
+        const items = await inventoryStore.listTransfers({
+          ...(statusRaw ? { status: statusRaw as "pending" | "in_transit" | "received" | "cancelled" } : {}),
+          ...(sku ? { sku } : {}),
+          limit,
+        });
+        return json({
+          items,
+          count: items.length,
+          test_data: config.environment !== "production",
+          correlation_id: cid,
+        });
+      } catch (error) {
+        return problem(502, "transfers-list-failed", (error as Error).message);
+      }
+    }
+    if (req.method === "POST") {
+      let body: unknown;
+      try {
+        body = await req.json();
+      } catch {
+        return problem(400, "invalid-request-body", "Expected a JSON body.");
+      }
+      const built = validateStockTransferInput(body);
+      if (!built.ok) return problem(422, "transfer-invalid", built.errors.join(" "));
+      const request = built.value;
+      try {
+        const locations = await tradingErp.locations();
+        const locationById = new Map(locations.map((location) => [location.id, location.name]));
+        const fromName = locationById.get(request.fromLocationId);
+        const toName = locationById.get(request.toLocationId);
+        if (!fromName) {
+          return problem(422, "transfer-invalid", `Unknown storage location ${request.fromLocationId}.`);
+        }
+        if (!toName) {
+          return problem(422, "transfer-invalid", `Unknown storage location ${request.toLocationId}.`);
+        }
+        const summary = await tradingErp.stockSummary(request.sku);
+        if (!summary.found) {
+          return problem(422, "transfer-invalid", `Unknown SKU ${request.sku}.`);
+        }
+        const available = summary.locations.find((location) => location.id === request.fromLocationId)?.on_hand ?? 0;
+        const check = validateTransferDispatch({
+          status: "pending",
+          sku: request.sku,
+          quantity: request.quantity,
+          availableAtFrom: available,
+          fromLocationName: fromName,
+        });
+        if (!check.ok) return problem(422, "transfer-invalid", check.errors.join(" "));
+        const actor = operator.user.email ?? operator.user.id ?? null;
+        const { seq, reference } = await inventoryStore.nextTransferNumber();
+        const transfer = await inventoryStore.insertTransfer({
+          seq,
+          reference,
+          sku: request.sku,
+          quantity: request.quantity,
+          fromLocationId: request.fromLocationId,
+          fromLocationName: fromName,
+          toLocationId: request.toLocationId,
+          toLocationName: toName,
+          transitLocationId: null,
+          notes: request.notes,
+          createdBy: actor,
+        });
+        return json(
+          {
+            transfer,
+            test_data: config.environment !== "production",
+            correlation_id: cid,
+          },
+          201,
+        );
+      } catch (error) {
+        return problem(502, "transfer-create-failed", (error as Error).message);
+      }
+    }
+    return problem(405, "method-not-allowed", "Use GET or POST.");
+  }
+
+  const transferDispatchMatch = /^\/v1\/admin\/inventory\/transfers\/([A-Za-z0-9_-]+)\/dispatch$/.exec(
+    url.pathname,
+  );
+  if (transferDispatchMatch && req.method === "POST") {
+    const operator = await requireAnyRole(req, ["erp_operator", "super_admin"]);
+    if ("response" in operator) return operator.response;
+    try {
+      const transfer = await inventoryStore.getTransfer(transferDispatchMatch[1]);
+      if (!transfer) return problem(404, "transfer-not-found", "Transfer not found.");
+      if (!canDispatchTransfer(transfer.status)) {
+        return problem(409, "transfer-not-dispatchable", `Transfer is ${transfer.status}; only pending transfers can be dispatched.`);
+      }
+      let transitId: number;
+      let move;
+      try {
+        transitId = await tradingErp.transitLocationId();
+        move = await tradingErp.transferStock({
+          sku: transfer.sku,
+          quantity: transfer.quantity,
+          fromLocationId: transfer.fromLocationId,
+          toLocationId: transitId,
+          reference: `${transfer.reference}:OUT`,
+        });
+      } catch (error) {
+        const message = (error as Error).message;
+        return problem(/Insufficient stock|Unknown storage location|Unknown SKU/i.test(message) ? 422 : 502, "transfer-dispatch-failed", message);
+      }
+      const updated = await inventoryStore.updateTransfer(transfer.id, {
+        status: "in_transit",
+        trytonOutMoveId: move.moveId,
+        dispatchedAt: new Date().toISOString(),
+        error: null,
+      });
+      return json({
+        transfer: updated,
+        move,
+        test_data: config.environment !== "production",
+        correlation_id: cid,
+      });
+    } catch (error) {
+      return problem(502, "transfer-dispatch-failed", (error as Error).message);
+    }
+  }
+
+  const transferReceiveMatch = /^\/v1\/admin\/inventory\/transfers\/([A-Za-z0-9_-]+)\/receive$/.exec(
+    url.pathname,
+  );
+  if (transferReceiveMatch && req.method === "POST") {
+    const operator = await requireAnyRole(req, ["erp_operator", "super_admin"]);
+    if ("response" in operator) return operator.response;
+    try {
+      const transfer = await inventoryStore.getTransfer(transferReceiveMatch[1]);
+      if (!transfer) return problem(404, "transfer-not-found", "Transfer not found.");
+      if (!canReceiveTransfer(transfer.status)) {
+        return problem(409, "transfer-not-receivable", `Transfer is ${transfer.status}; only in-transit transfers can be received.`);
+      }
+      let move;
+      try {
+        const transitId = transfer.transitLocationId ?? (await tradingErp.transitLocationId());
+        move = await tradingErp.transferStock({
+          sku: transfer.sku,
+          quantity: transfer.quantity,
+          fromLocationId: transitId,
+          toLocationId: transfer.toLocationId,
+          reference: `${transfer.reference}:IN`,
+        });
+      } catch (error) {
+        const message = (error as Error).message;
+        return problem(/Insufficient stock|Unknown storage location|Unknown SKU/i.test(message) ? 422 : 502, "transfer-receive-failed", message);
+      }
+      const updated = await inventoryStore.updateTransfer(transfer.id, {
+        status: "received",
+        trytonInMoveId: move.moveId,
+        receivedAt: new Date().toISOString(),
+        error: null,
+      });
+      return json({
+        transfer: updated,
+        move,
+        test_data: config.environment !== "production",
+        correlation_id: cid,
+      });
+    } catch (error) {
+      return problem(502, "transfer-receive-failed", (error as Error).message);
+    }
+  }
+
+  const transferCancelMatch = /^\/v1\/admin\/inventory\/transfers\/([A-Za-z0-9_-]+)\/cancel$/.exec(
+    url.pathname,
+  );
+  if (transferCancelMatch && req.method === "POST") {
+    const operator = await requireAnyRole(req, ["erp_operator", "super_admin"]);
+    if ("response" in operator) return operator.response;
+    try {
+      const transfer = await inventoryStore.getTransfer(transferCancelMatch[1]);
+      if (!transfer) return problem(404, "transfer-not-found", "Transfer not found.");
+      if (!canCancelTransfer(transfer.status)) {
+        return problem(409, "transfer-not-cancellable", `Transfer is ${transfer.status}; only pending transfers can be cancelled.`);
+      }
+      const updated = await inventoryStore.updateTransfer(transfer.id, { status: "cancelled" });
+      return json({
+        transfer: updated,
+        test_data: config.environment !== "production",
+        correlation_id: cid,
+      });
+    } catch (error) {
+      return problem(502, "transfer-cancel-failed", (error as Error).message);
+    }
+  }
+
+  const transferDetailMatch = /^\/v1\/admin\/inventory\/transfers\/([A-Za-z0-9_-]+)$/.exec(
+    url.pathname,
+  );
+  if (transferDetailMatch && req.method === "GET") {
+    const operator = await requireAnyRole(req, ["erp_operator", "super_admin"]);
+    if ("response" in operator) return operator.response;
+    try {
+      const transfer = await inventoryStore.getTransfer(transferDetailMatch[1]);
+      if (!transfer) return problem(404, "transfer-not-found", "Transfer not found.");
+      return json({
+        transfer,
+        test_data: config.environment !== "production",
+        correlation_id: cid,
+      });
+    } catch (error) {
+      return problem(502, "transfer-read-failed", (error as Error).message);
+    }
+  }
+
+  // ---- Reorder levels and low-stock dashboard (Phase 2.4) ----
+
+  if (url.pathname === "/v1/admin/inventory/reorder-levels" && req.method === "GET") {
+    const operator = await requireAnyRole(req, ["erp_operator", "super_admin"]);
+    if ("response" in operator) return operator.response;
+    const activeOnly = ["1", "true", "yes"].includes(
+      (url.searchParams.get("active_only") ?? "").trim().toLowerCase(),
+    );
+    try {
+      const items = await inventoryStore.listReorderLevels(activeOnly);
+      return json({
+        items,
+        count: items.length,
+        test_data: config.environment !== "production",
+        correlation_id: cid,
+      });
+    } catch (error) {
+      return problem(502, "reorder-levels-list-failed", (error as Error).message);
+    }
+  }
+
+  const reorderLevelMatch = /^\/v1\/admin\/inventory\/reorder-levels\/([^/]+)$/.exec(url.pathname);
+  if (reorderLevelMatch && (req.method === "PUT" || req.method === "POST" || req.method === "GET")) {
+    const operator = await requireAnyRole(req, ["erp_operator", "super_admin"]);
+    if ("response" in operator) return operator.response;
+    const sku = decodeURIComponent(reorderLevelMatch[1]);
+    if (req.method === "GET") {
+      try {
+        const level = await inventoryStore.getReorderLevel(sku);
+        if (!level) return problem(404, "reorder-level-not-found", "Reorder level not found.");
+        return json({ level, test_data: config.environment !== "production", correlation_id: cid });
+      } catch (error) {
+        return problem(502, "reorder-level-read-failed", (error as Error).message);
+      }
+    }
+    let body: unknown = {};
+    const rawBody = await req.text().catch(() => "");
+    if (rawBody.trim()) {
+      try {
+        body = JSON.parse(rawBody);
+      } catch {
+        return problem(400, "invalid-request-body", "Expected a JSON body.");
+      }
+    }
+    const built = validateReorderLevelInput(body, sku);
+    if (!built.ok) return problem(422, "reorder-level-invalid", built.errors.join(" "));
+    try {
+      const level = await inventoryStore.upsertReorderLevel({
+        sku: built.value.sku,
+        reorderPoint: built.value.reorderPoint,
+        reorderQty: built.value.reorderQty,
+        supplierCode: built.value.supplierCode,
+        leadTimeDays: built.value.leadTimeDays,
+        active: built.value.active,
+        updatedBy: operator.user.email ?? operator.user.id ?? null,
+      });
+      return json({
+        level,
+        test_data: config.environment !== "production",
+        correlation_id: cid,
+      });
+    } catch (error) {
+      return problem(502, "reorder-level-save-failed", (error as Error).message);
+    }
+  }
+
+  if (url.pathname === "/v1/admin/inventory/low-stock" && req.method === "GET") {
+    const operator = await requireAnyRole(req, ["erp_operator", "super_admin"]);
+    if ("response" in operator) return operator.response;
+    const asOfRaw = url.searchParams.get("as_of")?.trim() || "";
+    if (asOfRaw && !validIsoDate(asOfRaw)) {
+      return problem(400, "invalid-as-of", "as_of must be a valid YYYY-MM-DD date.");
+    }
+    try {
+      const report = await loadLowStockReport(asOfRaw || undefined);
+      return json({
+        report,
+        test_data: config.environment !== "production",
+        correlation_id: cid,
+      });
+    } catch (error) {
+      return problem(502, "low-stock-failed", (error as Error).message);
+    }
+  }
+
+  if (url.pathname === "/v1/admin/inventory/low-stock/draft-pos" && req.method === "POST") {
+    const operator = await requireAnyRole(req, ["erp_operator", "super_admin"]);
+    if ("response" in operator) return operator.response;
+    let body: Record<string, unknown> = {};
+    const rawBody = await req.text().catch(() => "");
+    if (rawBody.trim()) {
+      try {
+        body = JSON.parse(rawBody) as Record<string, unknown>;
+      } catch {
+        return problem(400, "invalid-request-body", "Expected a JSON body.");
+      }
+    }
+    const asOfRaw = typeof body.as_of === "string" && body.as_of.trim() ? body.as_of.trim() : indiaDate();
+    const asOf = validIsoDate(asOfRaw);
+    if (!asOf) return problem(422, "invalid-as-of", "as_of must be a valid YYYY-MM-DD date.");
+    const supplierFilter =
+      typeof body.supplier_code === "string" && body.supplier_code.trim()
+        ? body.supplier_code.trim()
+        : null;
+    const skuFilter = Array.isArray(body.skus)
+      ? new Set(
+          body.skus
+            .filter((value): value is string => typeof value === "string" && value.trim() !== "")
+            .map((value) => value.trim().toUpperCase()),
+        )
+      : null;
+    try {
+      const report = await loadLowStockReport(asOf);
+      const suggestions = report.draftPoSuggestions
+        .filter(
+          (suggestion) =>
+            !supplierFilter ||
+            (suggestion.supplierCode ?? "").toLowerCase() === supplierFilter.toLowerCase(),
+        )
+        .map((suggestion) => {
+          const lines = skuFilter
+            ? suggestion.lines.filter((line) => skuFilter.has(line.sku.toUpperCase()))
+            : suggestion.lines;
+          return {
+            ...suggestion,
+            skuCount: lines.length,
+            lines,
+            estimatedTotalMinor: lines.reduce(
+              (sum, line) => sum + (line.estimatedValueMinor ?? 0),
+              0,
+            ),
+          };
+        })
+        .filter((suggestion) => suggestion.lines.length > 0);
+      if (body.dry_run === true) {
+        return json({
+          dry_run: true,
+          suggestions,
+          report,
+          test_data: config.environment !== "production",
+          correlation_id: cid,
+        });
+      }
+      if (!suggestions.length) {
+        return json(
+          {
+            error: "no-low-stock-orders",
+            message: "No low-stock suggestions match the filters.",
+            report,
+            test_data: config.environment !== "production",
+            correlation_id: cid,
+          },
+          422,
+        );
+      }
+      const errors: string[] = [];
+      for (const suggestion of suggestions) {
+        if (!suggestion.supplierCode) {
+          errors.push(`Missing preferred supplier for SKU(s): ${suggestion.lines.map((line) => line.sku).join(", ")}.`);
+        }
+        for (const line of suggestion.lines) {
+          if (line.estimatedUnitPrice === null) {
+            errors.push(`No recent purchase price for SKU ${line.sku}; set a purchase price before creating a PO.`);
+          }
+        }
+      }
+      if (errors.length) {
+        return problem(422, "draft-po-invalid", errors.join(" "));
+      }
+      const orders = [];
+      for (const suggestion of suggestions) {
+        const created = await tradingErp.createPurchaseOrders({
+          supplierCode: suggestion.supplierCode!,
+          date: asOf,
+          references: suggestion.lines.map((line) => `REORDER-${line.sku}-${asOf}`),
+          lines: suggestion.lines.map((line) => ({
+            sku: line.sku,
+            quantity: line.quantity,
+            unitPrice: line.estimatedUnitPrice!,
+          })),
+        });
+        for (const purchase of created) {
+          orders.push({
+            id: purchase.id,
+            number: purchase.number,
+            reference: purchase.reference,
+            state: purchase.state,
+            totalAmount: purchase.totalAmount,
+            lines: purchase.lines,
+          });
+        }
+      }
+      return json(
+        {
+          orders,
+          suggestions,
+          test_data: config.environment !== "production",
+          correlation_id: cid,
+        },
+        201,
+      );
+    } catch (error) {
+      return problem(502, "draft-po-failed", (error as Error).message);
     }
   }
 
