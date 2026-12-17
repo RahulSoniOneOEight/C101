@@ -11,6 +11,27 @@ http {
   server_tokens off;
   map_hash_bucket_size 256;
 
+  # Console and seller bundles are ~6-7 MB uncompressed. gzip cuts them to ~1.5-1.8 MB on the
+  # wire; gzip_proxied any is required because requests arrive through Cloudflare (Via header).
+  gzip on;
+  gzip_vary on;
+  gzip_proxied any;
+  gzip_comp_level 5;
+  gzip_min_length 1024;
+  gzip_types text/plain text/css text/javascript application/javascript application/json application/xml image/svg+xml application/manifest+json;
+
+  # Only successful, content-hashed asset responses get the one-year immutable cache. A missing
+  # asset is answered by Mercur's SPA fallback with 200 + text/html, so the content type must be
+  # a real asset type too, and a 404/error must never be cached by the browser.
+  map $upstream_http_content_type $asset_type_cacheable {
+    "~^(application/javascript|text/javascript|text/css|font/|application/font|image/|application/json|application/manifest\+json)" 1;
+    default 0;
+  }
+  map "$status:$asset_type_cacheable" $static_asset_cache {
+    "~^(200|206|304):1$" "private, max-age=31536000, immutable";
+    default "no-store";
+  }
+
   limit_req_zone $binary_remote_addr zone=pilot_api:10m rate=10r/s;
   map $http_upgrade $connection_upgrade {
     default upgrade;
@@ -165,20 +186,16 @@ http {
       proxy_pass http://medusa_api;
     }
 
-    # Console static assets are not data and must stay fetchable without an operator session.
-    # After logout (or an expired session) the SPA lazy-loads the login route from
-    # /dashboard/assets; gating it returns the HTML login page, which the browser refuses to
-    # execute as a module ("MIME type text/html"), leaving the user stuck on the dead screen.
-    location ~ ^/dashboard/assets(/|$) {
+    # Console and seller static assets. They must stay fetchable without an operator session:
+    # after logout the SPA lazy-loads the login route from /dashboard/assets, and gating it
+    # returns HTML where a module is expected. Every filename is content-hashed by Vite (361
+    # admin + 316 vendor files, all hashed), so a URL never changes bytes: cache it for a year
+    # and let conditional requests 304, instead of re-downloading the bundle on every console
+    # load. The HTML shells below stay no-store, so a new release always loads new asset URLs.
+    location ~ ^/(dashboard|seller)/assets(/|$) {
       if ($host != $PUBLIC_OPS_HOSTNAME) { return 404; }
-      # A conditional 304 reuses the browser's old module bytes. Force fresh modules while
-      # resolving blank boots, and refuse to execute HTML returned for a missing asset.
-      proxy_set_header If-None-Match "";
-      proxy_set_header If-Modified-Since "";
       proxy_hide_header Cache-Control;
-      proxy_hide_header ETag;
-      proxy_hide_header Last-Modified;
-      add_header Cache-Control "no-store, max-age=0" always;
+      add_header Cache-Control $static_asset_cache always;
       add_header X-Content-Type-Options "nosniff" always;
       proxy_pass http://medusa_api;
     }
@@ -267,20 +284,6 @@ http {
       # anything except DELETE, including POST /auth/session (which is a login).
       mirror /__ops_logout;
       mirror_request_body off;
-      proxy_pass http://medusa_api;
-    }
-
-    # Seller assets are public static modules. Keep them fresh while a seller boot
-    # is being diagnosed, and refuse to execute HTML returned for a missing asset.
-    location ~ ^/seller/assets(/|$) {
-      if ($host != $PUBLIC_OPS_HOSTNAME) { return 404; }
-      proxy_set_header If-None-Match "";
-      proxy_set_header If-Modified-Since "";
-      proxy_hide_header Cache-Control;
-      proxy_hide_header ETag;
-      proxy_hide_header Last-Modified;
-      add_header Cache-Control "no-store, max-age=0" always;
-      add_header X-Content-Type-Options "nosniff" always;
       proxy_pass http://medusa_api;
     }
 
