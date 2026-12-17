@@ -4486,6 +4486,32 @@ const DEFAULT_GST_RATE_PERCENT = 18;
 /** Default GST state for the marketplace seller of record (Rajasthan / 08). */
 const DEFAULT_GST_SELLER_STATE = "08";
 
+let gstCommercePool: pg.Pool | null = null;
+let gstCommercePoolUrl: string | null = null;
+
+/** Read-only commerce DB pool for catalogue metadata (includes draft/archived products). */
+function gstCataloguePool(): pg.Pool | null {
+  if (!config.commerceDatabaseUrl) return null;
+  if (!gstCommercePool || gstCommercePoolUrl !== config.commerceDatabaseUrl) {
+    gstCommercePool = new pg.Pool({ connectionString: config.commerceDatabaseUrl, max: 2 });
+    gstCommercePoolUrl = config.commerceDatabaseUrl;
+  }
+  return gstCommercePool;
+}
+
+function productGstInfoFromRow(title: unknown, metadata: unknown): GstProductInfo {
+  const meta = (metadata && typeof metadata === "object" ? metadata : {}) as Record<string, unknown>;
+  return {
+    hsn: typeof meta.hsn_code === "string" ? meta.hsn_code : null,
+    gstRate:
+      typeof meta.gst_rate === "number" || typeof meta.gst_rate === "string"
+        ? meta.gst_rate
+        : null,
+    uom: typeof meta.unit_of_measure === "string" ? meta.unit_of_measure : null,
+    title: typeof title === "string" ? title : null,
+  };
+}
+
 /**
  * GST returns pack loader (Phase 1.1): completed order groups for the period from the sales
  * register, enriched with product HSN/GST metadata from the store catalogue.
@@ -4517,20 +4543,29 @@ async function loadGstReturnsPack(input: {
   }
   const productInfo = new Map<string, GstProductInfo>();
   let productLookups = 0;
-  for (const productId of productIds) {
+  const missingProductIds = new Set(productIds);
+  const cataloguePool = gstCataloguePool();
+  if (cataloguePool && productIds.size) {
+    try {
+      const result = await cataloguePool.query(
+        "SELECT id, title, metadata FROM product WHERE id = ANY($1::text[])",
+        [[...productIds]],
+      );
+      for (const row of result.rows) {
+        const id = String(row.id);
+        productInfo.set(id, productGstInfoFromRow(row.title, row.metadata));
+        missingProductIds.delete(id);
+        productLookups += 1;
+      }
+    } catch {
+      // Fall through to the storefront API for any products not resolved from the catalogue.
+    }
+  }
+  for (const productId of missingProductIds) {
     try {
       const product = await medusa.getProduct(productId);
       productLookups += 1;
-      const meta = (product.metadata ?? {}) as Record<string, unknown>;
-      const info: GstProductInfo = {
-        hsn: typeof meta.hsn_code === "string" ? meta.hsn_code : null,
-        gstRate:
-          typeof meta.gst_rate === "number" || typeof meta.gst_rate === "string"
-            ? meta.gst_rate
-            : null,
-        uom: typeof meta.unit_of_measure === "string" ? meta.unit_of_measure : null,
-        title: product.title,
-      };
+      const info = productGstInfoFromRow(product.title, product.metadata);
       productInfo.set(productId, info);
       for (const variant of product.variants ?? []) {
         if (variant.sku) productInfo.set(variant.sku, info);
