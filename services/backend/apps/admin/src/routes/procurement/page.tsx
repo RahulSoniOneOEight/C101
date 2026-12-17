@@ -19,6 +19,7 @@ import {
   DetailItem,
   FieldBlock,
   Notice,
+  PermissionNotice,
   StatCard,
   StatRow,
   StatusPill,
@@ -26,6 +27,7 @@ import {
   qty,
 } from "../../components/erp-ui";
 import { erpFetch, inr } from "../../lib/erp-finance";
+import { useErpPermissions } from "../../lib/erp-permissions";
 
 type PurchaseLine = {
   id: number;
@@ -108,6 +110,13 @@ const money = (value: string) => `\u20B9${Number(value || 0).toFixed(2)}`;
 
 export default function ProcurementPage() {
   const queryClient = useQueryClient();
+  const { can, cannot } = useErpPermissions();
+  const canCreatePo = can("inventory-adjustment.submit");
+  const canPostReceiptPerm = can("inventory-adjustment.post");
+  const canPostBillPay = can("finance.configure");
+  const createDenied = cannot("inventory-adjustment.submit");
+  const receiptDenied = cannot("inventory-adjustment.post");
+  const billPayDenied = cannot("finance.configure");
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
   const [selectedId, setSelectedId] = useState<number | null>(null);
@@ -350,6 +359,9 @@ export default function ProcurementPage() {
           />
           <StatCard label="Total POs" value={list.length} />
         </StatRow>
+        <PermissionNotice show={createDenied} permissions={["inventory-adjustment.submit"]} />
+        <PermissionNotice show={receiptDenied} permissions={["inventory-adjustment.post"]} />
+        <PermissionNotice show={billPayDenied} permissions={["finance.configure"]} />
 
         {/* Create PO */}
         <div style={{ padding: "16px 24px", display: "flex", flexDirection: "column", gap: 10 }}>
@@ -408,7 +420,7 @@ export default function ProcurementPage() {
                 placeholder="RESTOCK-DEC"
               />
             </FieldBlock>
-            <Button size="small" variant="primary" onClick={createPurchase} disabled={createBusy}>
+            <Button size="small" variant="primary" onClick={createPurchase} disabled={createBusy || !canCreatePo}>
               {createBusy ? "Creating..." : "Create purchase order"}
             </Button>
           </div>
@@ -564,7 +576,7 @@ export default function ProcurementPage() {
                           <Button
                             size="small"
                             variant="secondary"
-                            disabled={!canReceive || actionBusy}
+                            disabled={!canReceive || !canPostReceiptPerm || actionBusy}
                             onClick={() => setActionTarget({ purchase, action: "receive" })}
                           >
                             Receive all
@@ -572,7 +584,7 @@ export default function ProcurementPage() {
                           <Button
                             size="small"
                             variant="secondary"
-                            disabled={!draftBill || actionBusy}
+                            disabled={!draftBill || !canPostBillPay || actionBusy}
                             onClick={() => setActionTarget({ purchase, action: "bill" })}
                           >
                             Post bill
@@ -580,7 +592,7 @@ export default function ProcurementPage() {
                           <Button
                             size="small"
                             variant="secondary"
-                            disabled={!canPay || actionBusy}
+                            disabled={!canPay || !canPostBillPay || actionBusy}
                             onClick={() => setActionTarget({ purchase, action: "pay" })}
                           >
                             Pay bill

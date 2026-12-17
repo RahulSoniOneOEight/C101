@@ -9,8 +9,11 @@ import {
 import { SingleColumnPage } from "@mercurjs/dashboard-shared";
 import type { InferClientOutput } from "@mercurjs/client";
 import { useQuery } from "@tanstack/react-query";
+import { useState } from "react";
 import { Link, useParams } from "react-router-dom";
+import { Notice } from "../../../components/erp-ui";
 import { client } from "../../../lib/client";
+import { erpDownload } from "../../../lib/erp-finance";
 
 type StatementResponse = InferClientOutput<
   typeof client.admin.buildkart.settlementStatements.$id.query
@@ -34,6 +37,8 @@ const sourceBadge = (line: StatementLine) => {
 
 export default function SettlementStatementDetailPage() {
   const { id } = useParams<{ id: string }>();
+  const [pdfBusy, setPdfBusy] = useState(false);
+  const [pdfError, setPdfError] = useState("");
   const query = useQuery({
     queryKey: ["buildkart", "cod-settlement-statement", id],
     queryFn: () =>
@@ -42,9 +47,34 @@ export default function SettlementStatementDetailPage() {
   });
   const statement = query.data?.statement;
 
+  const downloadPdf = async () => {
+    if (!statement) return;
+    setPdfError("");
+    setPdfBusy(true);
+    try {
+      const query = new URLSearchParams({
+        period: statement.period,
+        seller_id: statement.seller_id,
+      });
+      await erpDownload(
+        `/admin/buildkart/settlement-statements/pdf?${query}`,
+        `bazarbee-cod-statement-${statement.seller_id}-${statement.period}.pdf`,
+      );
+    } catch (error) {
+      setPdfError((error as Error).message);
+    } finally {
+      setPdfBusy(false);
+    }
+  };
+
   return (
     <SingleColumnPage>
       <div className="flex flex-col gap-y-3">
+        {pdfError ? (
+          <Notice tone="error" onDismiss={() => setPdfError("")}>
+            {pdfError}
+          </Notice>
+        ) : null}
         <Container className="divide-y p-0">
           <div className="flex flex-col gap-3 px-6 py-5 md:flex-row md:items-start md:justify-between">
             <div>
@@ -74,9 +104,19 @@ export default function SettlementStatementDetailPage() {
                 the seller policy rate.
               </Text>
             </div>
-            <Button asChild variant="secondary" size="small">
-              <Link to="/settlement-statements">Back to statements</Link>
-            </Button>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                size="small"
+                variant="secondary"
+                disabled={!statement || pdfBusy}
+                onClick={() => void downloadPdf()}
+              >
+                {pdfBusy ? "Preparing PDF..." : "Download statement PDF"}
+              </Button>
+              <Button asChild variant="secondary" size="small">
+                <Link to="/settlement-statements">Back to statements</Link>
+              </Button>
+            </div>
           </div>
 
           {query.isPending ? (

@@ -17,6 +17,7 @@ import {
   ConfirmModal,
   FieldBlock,
   Notice,
+  PermissionNotice,
   StatCard,
   StatRow,
   StatusPill,
@@ -24,6 +25,7 @@ import {
   qty,
 } from "../../components/erp-ui";
 import { erpFetch, inr, todayIso } from "../../lib/erp-finance";
+import { useErpPermissions } from "../../lib/erp-permissions";
 
 type LowStockRow = {
   sku: string;
@@ -103,6 +105,9 @@ export const config: RouteConfig = {
 
 export default function LowStockPage() {
   const queryClient = useQueryClient();
+  const { can, cannot } = useErpPermissions();
+  const canWrite = can("inventory-adjustment.submit");
+  const writeDenied = cannot("inventory-adjustment.submit");
   const [asOf, setAsOf] = useState(todayIso());
   const [activeOnly, setActiveOnly] = useState(true);
 
@@ -311,6 +316,7 @@ export default function LowStockPage() {
               <StatCard label="Suggested order qty" value={qty(data.totals.suggestedOrderQty)} />
               <StatCard label="Estimated value" value={inr(data.totals.estimatedValueMinor)} />
             </StatRow>
+            <PermissionNotice show={writeDenied} permissions={["inventory-adjustment.submit"]} />
 
             {rows.length === 0 ? (
               <div className="px-6 py-8">
@@ -399,14 +405,14 @@ export default function LowStockPage() {
                   <StatusBadge color="grey">
                     {suggestions.length} supplier(s) · {draftTotals.lines} line(s) · {inr(draftTotals.total)}
                   </StatusBadge>
-                  <Button size="small" variant="secondary" onClick={previewDraft} disabled={draftBusy}>
+                  <Button size="small" variant="secondary" onClick={previewDraft} disabled={draftBusy || !canWrite}>
                     {draftBusy ? "Working..." : "Preview draft POs"}
                   </Button>
                   <Button
                     size="small"
                     variant="primary"
                     onClick={() => setConfirmDraft(true)}
-                    disabled={draftBusy || suggestions.length === 0}
+                    disabled={draftBusy || suggestions.length === 0 || !canWrite}
                   >
                     Create draft POs
                   </Button>
@@ -518,7 +524,7 @@ export default function LowStockPage() {
               <Checkbox checked={levelActive} onCheckedChange={(checked) => setLevelActive(checked === true)} />
               Active
             </label>
-            <Button size="small" variant="primary" onClick={saveLevel} disabled={levelBusy}>
+            <Button size="small" variant="primary" onClick={saveLevel} disabled={levelBusy || !canWrite}>
               {levelBusy ? "Saving..." : "Save level"}
             </Button>
           </div>

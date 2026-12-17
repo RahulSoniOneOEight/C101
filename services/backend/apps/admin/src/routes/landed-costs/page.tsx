@@ -17,12 +17,14 @@ import {
   DetailItem,
   FieldBlock,
   Notice,
+  PermissionNotice,
   StatCard,
   StatRow,
   formatDateTime,
   qty,
 } from "../../components/erp-ui";
 import { erpFetch, inr, todayIso } from "../../lib/erp-finance";
+import { useErpPermissions } from "../../lib/erp-permissions";
 
 type Allocation = "value" | "quantity" | "weight";
 
@@ -102,6 +104,9 @@ function parseWeights(text: string): { weights: Record<string, number>; error: s
 
 export default function LandedCostsPage() {
   const queryClient = useQueryClient();
+  const { can, cannot } = useErpPermissions();
+  const canWrite = can("inventory-adjustment.submit");
+  const writeDenied = cannot("inventory-adjustment.submit");
   const [purchaseFilter, setPurchaseFilter] = useState("");
   const [selectedId, setSelectedId] = useState<string | null>(null);
 
@@ -113,6 +118,10 @@ export default function LandedCostsPage() {
   const [weightsText, setWeightsText] = useState("");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ tone: "error" | "success"; text: string } | null>(null);
+  const [inventoryAccount, setInventoryAccount] = useState("1100");
+  const [contraAccount, setContraAccount] = useState("");
+  const [glBusy, setGlBusy] = useState(false);
+  const [glMessage, setGlMessage] = useState<{ tone: "error" | "success"; text: string } | null>(null);
 
   const list = useQuery({
     queryKey: ["buildkart", "landed-costs", purchaseFilter],
@@ -130,6 +139,59 @@ export default function LandedCostsPage() {
     () => items.find((record) => record.id === selectedId) ?? null,
     [items, selectedId],
   );
+
+  const requestGlTrueUp = async () => {
+    if (!selected) return;
+    setGlMessage(null);
+    const inv = inventoryAccount.trim();
+    const contra = contraAccount.trim();
+    if (!/^[A-Za-z0-9._-]{2,20}$/.test(inv) || !/^[A-Za-z0-9._-]{2,20}$/.test(contra)) {
+      setGlMessage({
+        tone: "error",
+        text: "Enter valid inventory and contra account codes (2-20 letters/digits/._-).",
+      });
+      return;
+    }
+    if (selected.totals.chargesTotalMinor <= 0) {
+      setGlMessage({ tone: "error", text: "This allocation has no charges to capitalise." });
+      return;
+    }
+    setGlBusy(true);
+    try {
+      const response = await erpFetch<{
+        voucher: { number: string; status: string; postingReference: string };
+      }>("/admin/buildkart/finance/vouchers", {
+        method: "POST",
+        body: JSON.stringify({
+          kind: "journal",
+          company: "BazarBee Trading",
+          journal: "MISC",
+          date: todayIso(),
+          description: `Landed cost ${selected.reference} GL true-up — PO #${selected.purchaseId}`,
+          lines: [
+            {
+              account: inv,
+              debit_minor: selected.totals.chargesTotalMinor,
+              description: `Landed cost ${selected.reference} capitalised into inventory`,
+            },
+            {
+              account: contra,
+              credit_minor: selected.totals.chargesTotalMinor,
+              description: `Landed cost ${selected.reference} contra`,
+            },
+          ],
+        }),
+      });
+      setGlMessage({
+        tone: "success",
+        text: `Voucher ${response.voucher.number} submitted for maker-checker approval (status ${response.voucher.status}, ref ${response.voucher.postingReference}): Dr ${inv} / Cr ${contra} ${inr(selected.totals.chargesTotalMinor)}. Approve it on Journal vouchers with a different finance operator.`,
+      });
+    } catch (error) {
+      setGlMessage({ tone: "error", text: (error as Error).message });
+    } finally {
+      setGlBusy(false);
+    }
+  };
 
   const updateCharge = (index: number, patch: Partial<ChargeForm>) => {
     setCharges((current) => current.map((charge, i) => (i === index ? { ...charge, ...patch } : charge)));
@@ -222,6 +284,7 @@ export default function LandedCostsPage() {
           </Button>
         </div>
 
+        <PermissionNotice show={writeDenied} permissions={["inventory-adjustment.submit"]} />
         {/* Create */}
         <div style={{ padding: "16px 24px", display: "flex", flexDirection: "column", gap: 12 }}>
           <Text size="small" weight="plus">
@@ -313,7 +376,7 @@ export default function LandedCostsPage() {
             >
               Add charge
             </Button>
-            <Button size="small" variant="primary" onClick={submit} disabled={busy}>
+            <Button size="small" variant="primary" onClick={submit} disabled={busy || !canWrite}>
               {busy ? "Allocating..." : "Allocate landed cost"}
             </Button>
           </div>
@@ -509,6 +572,44 @@ export default function LandedCostsPage() {
                   ))}
                 </Table.Body>
               </Table>
+            </div>
+
+            <div style={{ padding: "14px 24px 4px" }}>
+              <Text size="small" weight="plus" className="mb-2">
+                GL true-up (capitalise charges)
+              </Text>
+              <Text size="xsmall" className="text-ui-fg-subtle">
+                Submits a journal voucher request (maker-checker) to Dr inventory / Cr contra for the
+                charges total {inr(selected.totals.chargesTotalMinor)}. The contra account must come
+                from the company chart (e.g. landed-cost clearing or expense). Nothing posts until a
+                different finance operator approves it on Journal vouchers.
+              </Text>
+            </div>
+            {glMessage ? (
+              <Notice tone={glMessage.tone} onDismiss={() => setGlMessage(null)}>
+                {glMessage.text}
+              </Notice>
+            ) : null}
+            {cannot("finance.configure") ? (
+              <Notice tone="warning">
+                Your account lacks finance.configure; the GL true-up voucher request button is disabled.
+              </Notice>
+            ) : null}
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 10, alignItems: "flex-end", padding: "0 24px 14px" }}>
+              <FieldBlock label="Inventory account (Dr)" width={150}>
+                <Input value={inventoryAccount} onChange={(event) => setInventoryAccount(event.target.value)} placeholder="1100" />
+              </FieldBlock>
+              <FieldBlock label="Contra account (Cr)" width={160}>
+                <Input value={contraAccount} onChange={(event) => setContraAccount(event.target.value)} placeholder="e.g. 5000 / clearing" />
+              </FieldBlock>
+              <Button
+                size="small"
+                variant="secondary"
+                disabled={glBusy || !can("finance.configure")}
+                onClick={() => void requestGlTrueUp()}
+              >
+                {glBusy ? "Submitting..." : "Submit GL true-up voucher request"}
+              </Button>
             </div>
           </div>
         ) : null}

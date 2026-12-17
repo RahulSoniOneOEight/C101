@@ -29,6 +29,7 @@ import {
   DetailItem,
   FieldBlock,
   Notice,
+  PermissionNotice,
   StatCard,
   StatRow,
   StatusPill,
@@ -36,6 +37,7 @@ import {
   qty,
 } from "../../components/erp-ui";
 import { erpFetch } from "../../lib/erp-finance";
+import { useErpPermissions } from "../../lib/erp-permissions";
 import { formatNumber, titleCaseLabel } from "../../lib/format";
 
 type InventoryRequest = {
@@ -102,6 +104,13 @@ function csvEscape(value: unknown): string {
 
 export default function InventoryRequestsPage() {
   const queryClient = useQueryClient();
+  const { can, cannot } = useErpPermissions();
+  const canSubmit = can("inventory-adjustment.submit");
+  const canDecide = can("inventory-adjustment.post");
+  const canReconcile = can("inventory-reconciliation.resolve");
+  const submitDenied = cannot("inventory-adjustment.submit");
+  const decideDenied = cannot("inventory-adjustment.post");
+  const reconcileDenied = cannot("inventory-reconciliation.resolve");
   const requests = useQuery({
     queryKey: ["buildkart", "inventory-requests"],
     queryFn: () =>
@@ -418,6 +427,9 @@ export default function InventoryRequestsPage() {
           <StatCard label="Rejected" value={statusCounts.get("rejected") ?? 0} />
           <StatCard label="Total" value={allRequests.length} />
         </StatRow>
+        <PermissionNotice show={submitDenied} permissions={["inventory-adjustment.submit"]} />
+        <PermissionNotice show={decideDenied} permissions={["inventory-adjustment.post"]} />
+        <PermissionNotice show={reconcileDenied} permissions={["inventory-reconciliation.resolve"]} />
 
         <div className="px-6 py-4">
           <div className="flex flex-wrap items-baseline gap-2">
@@ -484,7 +496,7 @@ export default function InventoryRequestsPage() {
               size="small"
               variant="secondary"
               isLoading={createCount.isPending}
-              disabled={!count.sku.trim() || count.counted === "" || Number(count.counted) < 0 || !count.reason.trim()}
+              disabled={!canSubmit || !count.sku.trim() || count.counted === "" || Number(count.counted) < 0 || !count.reason.trim()}
               onClick={() => createCount.mutate()}
             >
               Request count
@@ -926,6 +938,7 @@ export default function InventoryRequestsPage() {
                     <Button
                       size="small"
                       variant="primary"
+                      disabled={!canDecide}
                       onClick={() => setDecisionTarget({ request: selected, action: "approve" })}
                     >
                       Approve request
@@ -933,7 +946,7 @@ export default function InventoryRequestsPage() {
                     <Button
                       size="small"
                       variant="danger"
-                      disabled={!decisionNote.trim()}
+                      disabled={!canDecide || !decisionNote.trim()}
                       onClick={() => setDecisionTarget({ request: selected, action: "reject" })}
                     >
                       Reject request
@@ -952,7 +965,7 @@ export default function InventoryRequestsPage() {
                   <Button
                     size="small"
                     variant="primary"
-                    disabled={postingBusy === selected.id || postingFor?.status === "posted"}
+                    disabled={!canDecide || postingBusy === selected.id || postingFor?.status === "posted"}
                     onClick={() => void postToTryton(selected.id)}
                   >
                     {postingBusy === selected.id ? "Posting..." : "Post to Tryton"}
@@ -960,7 +973,7 @@ export default function InventoryRequestsPage() {
                   <Button
                     size="small"
                     variant="secondary"
-                    disabled={postingBusy === selected.id || postingFor?.status !== "posted"}
+                    disabled={!canReconcile || postingBusy === selected.id || postingFor?.status !== "posted"}
                     onClick={() => void reconcileRequest(selected.id)}
                   >
                     Reconcile posting

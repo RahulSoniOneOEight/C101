@@ -19,6 +19,7 @@ import {
   DetailItem,
   FieldBlock,
   Notice,
+  PermissionNotice,
   StatCard,
   StatRow,
   StatusPill,
@@ -26,6 +27,7 @@ import {
   qty,
 } from "../../components/erp-ui";
 import { erpFetch, inr, todayIso } from "../../lib/erp-finance";
+import { useErpPermissions } from "../../lib/erp-permissions";
 
 type CycleLine = {
   sku: string;
@@ -151,6 +153,9 @@ function localVariance(lines: CycleLine[], counts: Record<string, string>): Vari
 
 export default function StockCountsPage() {
   const queryClient = useQueryClient();
+  const { can, cannot } = useErpPermissions();
+  const canWrite = can("inventory-adjustment.submit");
+  const writeDenied = cannot("inventory-adjustment.submit");
   const [statusFilter, setStatusFilter] = useState("all");
   const [selectedId, setSelectedId] = useState<string | null>(null);
 
@@ -348,6 +353,7 @@ export default function StockCountsPage() {
           </Button>
         </div>
 
+        <PermissionNotice show={writeDenied} permissions={["inventory-adjustment.submit"]} />
         {/* Create form */}
         <div style={{ padding: "16px 24px", display: "flex", flexDirection: "column", gap: 12 }}>
           <Text size="small" weight="plus">
@@ -403,7 +409,7 @@ export default function StockCountsPage() {
             />
           </FieldBlock>
           <div>
-            <Button size="small" variant="primary" onClick={createCycle} disabled={createBusy}>
+            <Button size="small" variant="primary" onClick={createCycle} disabled={createBusy || !canWrite}>
               {createBusy ? "Creating..." : "Create count cycle"}
             </Button>
           </div>
@@ -678,14 +684,14 @@ export default function StockCountsPage() {
                       padding: "14px 24px 18px",
                     }}
                   >
-                    <Button size="small" variant="primary" onClick={saveCounts} disabled={saveBusy}>
+                    <Button size="small" variant="primary" onClick={saveCounts} disabled={saveBusy || !canWrite}>
                       {saveBusy ? "Saving..." : "Save counts"}
                     </Button>
                     <Button
                       size="small"
                       variant="secondary"
                       onClick={() => setConfirmClose(true)}
-                      disabled={saveBusy || (totals?.uncountedCount ?? 0) > 0}
+                      disabled={saveBusy || !canWrite || (totals?.uncountedCount ?? 0) > 0}
                     >
                       Close cycle
                     </Button>

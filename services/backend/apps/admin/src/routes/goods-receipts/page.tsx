@@ -18,6 +18,7 @@ import {
   DetailItem,
   FieldBlock,
   Notice,
+  PermissionNotice,
   StatCard,
   StatRow,
   StatusPill,
@@ -25,6 +26,7 @@ import {
   qty,
 } from "../../components/erp-ui";
 import { erpFetch, inr, todayIso } from "../../lib/erp-finance";
+import { useErpPermissions } from "../../lib/erp-permissions";
 
 type PurchaseOption = {
   id: number;
@@ -167,6 +169,11 @@ export const config: RouteConfig = {
 
 export default function GrnPage() {
   const queryClient = useQueryClient();
+  const { can, cannot } = useErpPermissions();
+  const canPostGrn = can("inventory-adjustment.post");
+  const canBill = can("finance.configure");
+  const grnDenied = cannot("inventory-adjustment.post");
+  const billDenied = cannot("finance.configure");
   const [purchaseId, setPurchaseId] = useState<number | null>(null);
 
   // Purchase list
@@ -479,6 +486,9 @@ export default function GrnPage() {
           </div>
         </div>
 
+        <PermissionNotice show={grnDenied} permissions={["inventory-adjustment.post"]} />
+        <PermissionNotice show={billDenied} permissions={["finance.configure"]} />
+
         {purchaseId === null ? (
           <div className="px-6 py-8">
             <Text size="small" className="text-ui-fg-subtle">
@@ -642,10 +652,10 @@ export default function GrnPage() {
                 </Table>
               </div>
               <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
-                <Button size="small" variant="secondary" onClick={runPreview} disabled={previewBusy}>
+                <Button size="small" variant="secondary" onClick={runPreview} disabled={previewBusy || !canPostGrn}>
                   {previewBusy ? "Checking..." : "Preview / validate"}
                 </Button>
-                <Button size="small" variant="primary" onClick={() => setConfirmGrn(true)} disabled={grnBusy}>
+                <Button size="small" variant="primary" onClick={() => setConfirmGrn(true)} disabled={grnBusy || !canPostGrn}>
                   Post GRN
                 </Button>
               </div>
@@ -940,6 +950,7 @@ export default function GrnPage() {
                         variant="primary"
                         disabled={
                           billBusy ||
+                          !canBill ||
                           !billDraftOrAbsent ||
                           (m.blocking && !(onlyPriceMismatch && overrideReason.trim().length >= 4))
                         }

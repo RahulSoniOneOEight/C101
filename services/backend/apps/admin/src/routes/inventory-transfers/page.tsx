@@ -18,6 +18,7 @@ import {
   DetailItem,
   FieldBlock,
   Notice,
+  PermissionNotice,
   StatCard,
   StatRow,
   StatusPill,
@@ -25,6 +26,7 @@ import {
   qty,
 } from "../../components/erp-ui";
 import { erpFetch, todayIso } from "../../lib/erp-finance";
+import { useErpPermissions } from "../../lib/erp-permissions";
 
 type TransferStatus = "pending" | "in_transit" | "received" | "cancelled";
 
@@ -98,6 +100,9 @@ const DEFAULT_LOCATIONS: Array<{ id: number; name: string }> = [
 
 export default function InventoryTransfersPage() {
   const queryClient = useQueryClient();
+  const { can, cannot } = useErpPermissions();
+  const canWrite = can("inventory-adjustment.submit");
+  const writeDenied = cannot("inventory-adjustment.submit");
   const [statusFilter, setStatusFilter] = useState<string>("all");
   const [skuFilter, setSkuFilter] = useState("");
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -292,6 +297,7 @@ export default function InventoryTransfersPage() {
           <StatCard label="Received" value={counts.received ?? 0} tone="success" />
           <StatCard label="Cancelled" value={counts.cancelled ?? 0} />
         </StatRow>
+        <PermissionNotice show={writeDenied} permissions={["inventory-adjustment.submit"]} />
 
         {/* Create form */}
         <div style={{ padding: "16px 24px", display: "flex", flexDirection: "column", gap: 12 }}>
@@ -326,7 +332,7 @@ export default function InventoryTransfersPage() {
             <FieldBlock label="Notes (optional)" width={260}>
               <Input value={notes} onChange={(event) => setNotes(event.target.value)} placeholder="e.g. Replenishment" />
             </FieldBlock>
-            <Button size="small" variant="primary" onClick={createTransfer} disabled={formBusy}>
+            <Button size="small" variant="primary" onClick={createTransfer} disabled={formBusy || !canWrite}>
               {formBusy ? "Creating..." : "Create transfer"}
             </Button>
           </div>
@@ -524,7 +530,7 @@ export default function InventoryTransfersPage() {
                             <Button
                               size="small"
                               variant="primary"
-                              disabled={actionBusy}
+                              disabled={actionBusy || !canWrite}
                               onClick={() => setPendingAction({ transfer, action: "dispatch" })}
                             >
                               Dispatch
@@ -532,7 +538,7 @@ export default function InventoryTransfersPage() {
                             <Button
                               size="small"
                               variant="secondary"
-                              disabled={actionBusy}
+                              disabled={actionBusy || !canWrite}
                               onClick={() => setPendingAction({ transfer, action: "cancel" })}
                             >
                               Cancel
@@ -543,7 +549,7 @@ export default function InventoryTransfersPage() {
                           <Button
                             size="small"
                             variant="primary"
-                            disabled={actionBusy}
+                            disabled={actionBusy || !canWrite}
                             onClick={() => setPendingAction({ transfer, action: "receive" })}
                           >
                             Receive

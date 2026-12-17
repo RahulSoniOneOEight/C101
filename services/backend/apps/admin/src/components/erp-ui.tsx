@@ -108,6 +108,23 @@ export function Notice({
   );
 }
 
+export function PermissionNotice({
+  show,
+  permissions,
+}: {
+  show: boolean;
+  permissions: string[];
+}) {
+  if (!show) return null;
+  return (
+    <Notice tone="warning">
+      Your account lacks {permissions.join(", ")} permission — the matching action buttons on
+      this screen are disabled. Ask an administrator for the required BuildKart role if you need
+      to perform these actions.
+    </Notice>
+  );
+}
+
 export function ConfirmModal({
   open,
   title,

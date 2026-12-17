@@ -2,10 +2,12 @@ import { Button, StatusBadge, Table, Text, Textarea } from "@medusajs/ui";
 import { useState } from "react";
 import { ConfirmModal, FieldBlock, Notice, formatDateTime } from "../../../components/erp-ui";
 
+export type CodApprovalAction = "cash_correction" | "commission_override" | "dues_receipt";
+
 export type CodApproval = {
   id: string;
-  action_type: "cash_correction" | "commission_override";
-  order_group_id: string;
+  action_type: CodApprovalAction;
+  order_group_id: string | null;
   seller_id: string | null;
   payload: Record<string, unknown>;
   requested_by: string;
@@ -25,18 +27,39 @@ const money = (minor: number) =>
     maximumFractionDigits: 2,
   }).format((Number(minor) || 0) / 100);
 
+const ACTION_LABELS: Record<CodApprovalAction, string> = {
+  cash_correction: "Cash correction",
+  commission_override: "Commission override",
+  dues_receipt: "Dues receipt",
+};
+
+function approvalTitle(approval: CodApproval, groups: Record<string, CodGroupLite>): string {
+  if (approval.action_type === "dues_receipt") {
+    const period = String(approval.payload.period ?? "");
+    const seller = String(approval.payload.seller_id ?? approval.seller_id ?? "");
+    return `Settlement receipt · ${seller || "seller"} · ${period}`;
+  }
+  const groupId = approval.order_group_id ?? "";
+  return groups[groupId]?.display ?? groupId ?? "-";
+}
+
 /**
- * Maker-checker approval inbox for COD cash corrections above threshold and commission
- * overrides. Decisions are taken through an explicit confirm modal with a note/reason.
+ * Maker-checker approval inbox for COD cash corrections above threshold, commission
+ * overrides and settlement receipts at or above the receipts threshold. Decisions are taken
+ * through an explicit confirm modal with a note/reason.
  */
 export function ApprovalsPanel({
   approvals,
   groups,
   onDecision,
+  canDecide = true,
+  receiptThresholdMinor,
 }: {
   approvals: CodApproval[];
   groups: Record<string, CodGroupLite>;
   onDecision: (approval: CodApproval, decision: "approve" | "reject", note: string) => Promise<void>;
+  canDecide?: boolean;
+  receiptThresholdMinor?: number | null;
 }) {
   const [target, setTarget] = useState<{ approval: CodApproval; decision: "approve" | "reject" } | null>(
     null,
@@ -75,11 +98,18 @@ export function ApprovalsPanel({
     }
   };
 
-  const targetDetail = target
-    ? target.approval.action_type === "cash_correction"
-      ? `Cash correction on ${groups[target.approval.order_group_id]?.display ?? target.approval.order_group_id}: status "${String(target.approval.payload.status ?? "")}" for ${money(Number(target.approval.payload.amount_minor ?? 0))}. Reason: ${String(target.approval.payload.reason ?? "-")}.`
-      : `Commission override on ${groups[target.approval.order_group_id]?.display ?? target.approval.order_group_id}${target.approval.seller_id ? ` for seller ${target.approval.seller_id}` : ""}: ${Number(target.approval.payload.commission_bps ?? 0) / 100}%. Reason: ${String(target.approval.payload.reason ?? "-")}.`
-    : "";
+  const detailFor = (approval: CodApproval): string => {
+    const title = approvalTitle(approval, groups);
+    if (approval.action_type === "cash_correction") {
+      return `Cash correction on ${title}: status "${String(approval.payload.status ?? "")}" for ${money(Number(approval.payload.amount_minor ?? 0))}. Reason: ${String(approval.payload.reason ?? "-")}.`;
+    }
+    if (approval.action_type === "commission_override") {
+      return `Commission override on ${title}${approval.seller_id ? ` for seller ${approval.seller_id}` : ""}: ${Number(approval.payload.commission_bps ?? 0) / 100}%. Reason: ${String(approval.payload.reason ?? "-")}.`;
+    }
+    return `Settlement receipt on ${title}: ${money(Number(approval.payload.amount_minor ?? 0))} with reference ${String(approval.payload.reference ?? "-")}${approval.payload.note ? ` (${String(approval.payload.note)})` : ""}. Approving records the receipt against the seller's statement for that period.`;
+  };
+
+  const targetDetail = target ? detailFor(target.approval) : "";
 
   return (
     <div className="p-0">
@@ -88,11 +118,18 @@ export function ApprovalsPanel({
           Pending finance approvals ({approvals.length})
         </Text>
         <Text size="xsmall" className="text-ui-fg-subtle">
-          Cash corrections above the threshold and every commission override require a different
-          finance operator to approve. The requester cannot approve their own action; approving
-          executes the correction/override immediately, rejecting leaves the ledger untouched.
+          Cash corrections above the threshold, every commission override and settlement receipts at
+          or above {receiptThresholdMinor && receiptThresholdMinor > 0 ? money(receiptThresholdMinor) : "the configured threshold"} require a different finance
+          operator to approve. The requester cannot approve their own action; approving executes
+          the action immediately, rejecting leaves the ledger untouched.
         </Text>
       </div>
+      {!canDecide ? (
+        <Notice tone="warning">
+          Your account lacks the finance approve permission (finance.approve); you can review the
+          queue but Approve / Reject buttons are disabled.
+        </Notice>
+      ) : null}
       {error && !target ? (
         <Notice tone="error" onDismiss={() => setError("")}>
           {error}
@@ -103,7 +140,7 @@ export function ApprovalsPanel({
           <Table.Header>
             <Table.Row>
               <Table.HeaderCell>Action</Table.HeaderCell>
-              <Table.HeaderCell>Order</Table.HeaderCell>
+              <Table.HeaderCell>Reference</Table.HeaderCell>
               <Table.HeaderCell>Detail</Table.HeaderCell>
               <Table.HeaderCell>Maker</Table.HeaderCell>
               <Table.HeaderCell>Requested</Table.HeaderCell>
@@ -114,16 +151,16 @@ export function ApprovalsPanel({
             {approvals.map((approval) => (
               <Table.Row key={approval.id}>
                 <Table.Cell>
-                  <StatusBadge color="orange">
-                    {approval.action_type === "cash_correction" ? "Cash correction" : "Commission override"}
-                  </StatusBadge>
+                  <StatusBadge color="orange">{ACTION_LABELS[approval.action_type]}</StatusBadge>
                 </Table.Cell>
                 <Table.Cell>
                   <Text size="small" weight="plus">
-                    {groups[approval.order_group_id]?.display ?? approval.order_group_id}
+                    {approvalTitle(approval, groups)}
                   </Text>
                   <Text size="xsmall" className="text-ui-fg-subtle">
-                    {groups[approval.order_group_id]?.orderIds ?? ""}
+                    {approval.action_type === "dues_receipt"
+                      ? `seller ${String(approval.payload.seller_id ?? approval.seller_id ?? "-")}`
+                      : groups[approval.order_group_id ?? ""]?.orderIds ?? ""}
                   </Text>
                 </Table.Cell>
                 <Table.Cell>
@@ -137,7 +174,7 @@ export function ApprovalsPanel({
                         {String(approval.payload.reason ?? "")}
                       </Text>
                     </>
-                  ) : (
+                  ) : approval.action_type === "commission_override" ? (
                     <>
                       <Text size="small">
                         {Number(approval.payload.commission_bps ?? 0) / 100}%{" "}
@@ -145,6 +182,17 @@ export function ApprovalsPanel({
                       </Text>
                       <Text size="xsmall" className="text-ui-fg-subtle">
                         {String(approval.payload.reason ?? "")}
+                      </Text>
+                    </>
+                  ) : (
+                    <>
+                      <Text size="small">
+                        {money(Number(approval.payload.amount_minor ?? 0))} · ref{" "}
+                        {String(approval.payload.reference ?? "-")}
+                      </Text>
+                      <Text size="xsmall" className="text-ui-fg-subtle">
+                        period {String(approval.payload.period ?? "-")}
+                        {approval.payload.note ? ` · ${String(approval.payload.note)}` : ""}
                       </Text>
                     </>
                   )}
@@ -158,10 +206,20 @@ export function ApprovalsPanel({
                 <Table.Cell>{formatDateTime(approval.requested_at)}</Table.Cell>
                 <Table.Cell className="text-right">
                   <div className="flex justify-end gap-2">
-                    <Button size="small" variant="primary" onClick={() => open(approval, "approve")}>
+                    <Button
+                      size="small"
+                      variant="primary"
+                      disabled={!canDecide}
+                      onClick={() => open(approval, "approve")}
+                    >
                       Approve
                     </Button>
-                    <Button size="small" variant="secondary" onClick={() => open(approval, "reject")}>
+                    <Button
+                      size="small"
+                      variant="secondary"
+                      disabled={!canDecide}
+                      onClick={() => open(approval, "reject")}
+                    >
                       Reject
                     </Button>
                   </div>
@@ -185,8 +243,8 @@ export function ApprovalsPanel({
         open={target !== null}
         title={
           target?.decision === "approve"
-            ? `Approve ${target.approval.action_type === "cash_correction" ? "cash correction" : "commission override"}?`
-            : `Reject ${target?.approval.action_type === "cash_correction" ? "cash correction" : "commission override"}?`
+            ? `Approve ${target ? ACTION_LABELS[target.approval.action_type].toLowerCase() : "action"}?`
+            : `Reject ${target ? ACTION_LABELS[target.approval.action_type].toLowerCase() : "action"}?`
         }
         confirmLabel={target?.decision === "approve" ? "Approve & execute" : "Reject"}
         danger={target?.decision === "reject"}

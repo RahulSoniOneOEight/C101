@@ -17,12 +17,14 @@ import {
   ConfirmModal,
   FieldBlock,
   Notice,
+  PermissionNotice,
   StatCard,
   StatRow,
   StatusPill,
   formatDateTime,
 } from "../../components/erp-ui";
 import { erpFetch, inr, todayIso } from "../../lib/erp-finance";
+import { useErpPermissions } from "../../lib/erp-permissions";
 
 type Account = {
   accountId: number;
@@ -93,6 +95,50 @@ type Snapshot = {
   explained: boolean;
 };
 
+type SuggestionRule =
+  | "exact_amount"
+  | "exact_amount_reference"
+  | "reference_match"
+  | "amount_tolerance"
+  | "amount_tolerance_reference";
+
+type SuggestionCandidate = {
+  invoiceId: number;
+  invoiceNumber: string;
+  invoiceDate: string;
+  amountToPay: string;
+  amountDifferenceMinor: string;
+  daysOffset: number;
+  rules: SuggestionRule[];
+  score: number;
+  confidence: "high" | "medium" | "low";
+};
+
+type BankLineSuggestion = {
+  lineId: number;
+  lineNumber: string | null;
+  date: string;
+  description: string;
+  amount: string;
+  reason: string | null;
+  suggestions: SuggestionCandidate[];
+};
+
+type BankSuggestionsResponse = {
+  statementId: number;
+  statementName: string;
+  lookbackDays: number;
+  futureDays: number;
+  toleranceMinor: string;
+  lines: BankLineSuggestion[];
+};
+
+type AcceptSuggestionTarget = {
+  statementId: number;
+  line: BankLineSuggestion;
+  candidate: SuggestionCandidate;
+};
+
 export const config: RouteConfig = {
   label: "Bank reconciliation",
   icon: ChartBar,
@@ -114,6 +160,9 @@ function guessCompanyId(name: string): string {
 
 export default function BankReconciliationPage() {
   const queryClient = useQueryClient();
+  const { can, cannot } = useErpPermissions();
+  const canFinance = can("finance.configure");
+  const financeDenied = cannot("finance.configure");
   const [company, setCompany] = useState("BazarBee Trading");
   const [asOf, setAsOf] = useState(defaultAsOf);
   const [companyId, setCompanyId] = useState(() => guessCompanyId("BazarBee Trading"));
@@ -126,6 +175,20 @@ export default function BankReconciliationPage() {
   const [actionError, setActionError] = useState("");
   const [actionNotice, setActionNotice] = useState("");
   const [snapshots, setSnapshots] = useState<Snapshot[]>([]);
+
+  // Rule-window suggestions
+  const [suggestStatementId, setSuggestStatementId] = useState("");
+  const [suggestLookback, setSuggestLookback] = useState("");
+  const [suggestFuture, setSuggestFuture] = useState("");
+  const [suggestTolerance, setSuggestTolerance] = useState("100");
+  const [suggestBusy, setSuggestBusy] = useState(false);
+  const [suggestError, setSuggestError] = useState("");
+  const [suggestResult, setSuggestResult] = useState<BankSuggestionsResponse | null>(null);
+  const [dismissedSuggestions, setDismissedSuggestions] = useState<Set<string>>(new Set());
+  const [acceptTarget, setAcceptTarget] = useState<AcceptSuggestionTarget | null>(null);
+  const [acceptBusy, setAcceptBusy] = useState(false);
+  const [acceptError, setAcceptError] = useState("");
+  const [acceptNotice, setAcceptNotice] = useState("");
 
   // Voucher request for bank fee / interest
   const [entryType, setEntryType] = useState<"fee" | "interest">("fee");
@@ -159,6 +222,67 @@ export default function BankReconciliationPage() {
   }, [statements, statementFilter]);
 
   const draftStatements = statements.filter((statement) => statement.state === "draft");
+
+  const loadSuggestions = async () => {
+    setSuggestError("");
+    setAcceptError("");
+    setAcceptNotice("");
+    const id = suggestStatementId || (draftStatements[0] ? String(draftStatements[0].id) : "");
+    if (!id) {
+      setSuggestError("Choose a draft statement (no draft statements are available for this company).");
+      return;
+    }
+    if (!suggestStatementId) setSuggestStatementId(id);
+    const query = new URLSearchParams();
+    if (suggestLookback.trim()) query.set("lookback_days", suggestLookback.trim());
+    if (suggestFuture.trim()) query.set("future_days", suggestFuture.trim());
+    if (suggestTolerance.trim()) query.set("tolerance_minor", suggestTolerance.trim());
+    if (companyId.trim()) query.set("company_id", companyId.trim());
+    setSuggestBusy(true);
+    try {
+      const result = await erpFetch<BankSuggestionsResponse>(
+        `/admin/buildkart/finance/bank-statements/${encodeURIComponent(id)}/suggestions${query.toString() ? `?${query}` : ""}`,
+      );
+      setSuggestResult(result);
+      setDismissedSuggestions(new Set());
+    } catch (error) {
+      setSuggestResult(null);
+      setSuggestError((error as Error).message);
+    } finally {
+      setSuggestBusy(false);
+    }
+  };
+
+  const acceptSuggestion = async () => {
+    if (!acceptTarget) return;
+    setAcceptBusy(true);
+    setAcceptError("");
+    setAcceptNotice("");
+    try {
+      const body: Record<string, unknown> = {
+        line_id: acceptTarget.line.lineId,
+        invoice_id: acceptTarget.candidate.invoiceId,
+      };
+      const numericCompanyId = Number(companyId);
+      if (Number.isInteger(numericCompanyId) && numericCompanyId > 0) {
+        body.company_id = numericCompanyId;
+      }
+      await erpFetch(
+        `/admin/buildkart/finance/bank-statements/${acceptTarget.statementId}/match-line`,
+        { method: "POST", body: JSON.stringify(body) },
+      );
+      setAcceptNotice(
+        `Line ${acceptTarget.line.lineNumber ?? acceptTarget.line.lineId} (${acceptTarget.line.amount}) linked to invoice ${acceptTarget.candidate.invoiceNumber} (related_to = account.invoice,${acceptTarget.candidate.invoiceId}).`,
+      );
+      setAcceptTarget(null);
+      await queryClient.invalidateQueries({ queryKey: ["buildkart", "bank-reconciliation"] });
+      await loadSuggestions();
+    } catch (error) {
+      setAcceptError((error as Error).message);
+    } finally {
+      setAcceptBusy(false);
+    }
+  };
 
   const runExactMatch = async () => {
     setConfirmMatch(false);
@@ -380,6 +504,8 @@ export default function BankReconciliationPage() {
           </div>
         </div>
 
+        <PermissionNotice show={financeDenied} permissions={["finance.configure"]} />
+
         {data ? (
           <StatRow>
             <StatCard label="GL bank balance" value={inr(data.glMinor)} />
@@ -521,7 +647,7 @@ export default function BankReconciliationPage() {
                 <Button
                   size="small"
                   variant="primary"
-                  disabled={matchBusy || draftStatements.length === 0}
+                  disabled={matchBusy || draftStatements.length === 0 || !canFinance}
                   onClick={() => setConfirmMatch(true)}
                 >
                   {matchBusy ? "Matching..." : `Run exact match on ${draftStatements.length} draft(s)`}
@@ -550,6 +676,209 @@ export default function BankReconciliationPage() {
                     </StatusBadge>
                   ))}
                 </div>
+              ) : null}
+            </div>
+
+            {/* Rule-window suggestions */}
+            <div style={{ margin: "0 24px 14px", border: "1px solid #e5e7eb", borderRadius: 8, padding: 12, display: "flex", flexDirection: "column", gap: 10 }}>
+              <Text size="small" weight="plus">
+                Rule-window suggestions (advisory)
+              </Text>
+              <Text size="xsmall" className="text-ui-fg-subtle">
+                Ranks invoices for unmatched draft lines using exact amount, narration reference
+                (invoice number in the description), amount tolerance and the date window.
+                Suggestions never post anything: Accept writes related_to on the statement line
+                after the server re-validates company, party, account, currency and outstanding
+                amount; Reject dismisses the suggestion in this session only.
+              </Text>
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 10, alignItems: "flex-end" }}>
+                <FieldBlock label="Draft statement" width={280}>
+                  <select
+                    value={suggestStatementId}
+                    onChange={(event) => setSuggestStatementId(event.target.value)}
+                    style={{
+                      height: 32,
+                      border: "1px solid #d1d5db",
+                      borderRadius: 6,
+                      padding: "0 8px",
+                      background: "transparent",
+                      fontSize: 13,
+                      width: "100%",
+                    }}
+                  >
+                    <option value="">Newest draft (auto)</option>
+                    {draftStatements.map((statement) => (
+                      <option key={statement.id} value={statement.id}>
+                        {statement.name} (#{statement.id}, {statement.lineCount} lines)
+                      </option>
+                    ))}
+                  </select>
+                </FieldBlock>
+                <FieldBlock label="Lookback days" width={110}>
+                  <Input value={suggestLookback} onChange={(event) => setSuggestLookback(event.target.value)} placeholder="default 120" />
+                </FieldBlock>
+                <FieldBlock label="Future days" width={100}>
+                  <Input value={suggestFuture} onChange={(event) => setSuggestFuture(event.target.value)} placeholder="0" />
+                </FieldBlock>
+                <FieldBlock label="Tolerance (paise)" width={130}>
+                  <Input value={suggestTolerance} onChange={(event) => setSuggestTolerance(event.target.value)} placeholder="100" />
+                </FieldBlock>
+                <Button
+                  size="small"
+                  variant="primary"
+                  disabled={suggestBusy || draftStatements.length === 0}
+                  onClick={() => void loadSuggestions()}
+                >
+                  {suggestBusy ? "Loading..." : "Load suggestions"}
+                </Button>
+                {draftStatements.length === 0 ? (
+                  <Text size="xsmall" className="text-ui-fg-subtle">
+                    No draft statements to analyse.
+                  </Text>
+                ) : null}
+              </div>
+              {suggestError ? (
+                <Notice tone="error" onDismiss={() => setSuggestError("")}>
+                  {suggestError}
+                </Notice>
+              ) : null}
+              {acceptNotice ? (
+                <Notice tone="success" onDismiss={() => setAcceptNotice("")}>
+                  {acceptNotice}
+                </Notice>
+              ) : null}
+              {acceptError ? (
+                <Notice tone="error" onDismiss={() => setAcceptError("")}>
+                  {acceptError}
+                </Notice>
+              ) : null}
+              {suggestResult ? (
+                <>
+                  <div style={{ display: "flex", flexWrap: "wrap", gap: 6, alignItems: "center" }}>
+                    <StatusBadge color="blue">{suggestResult.statementName}</StatusBadge>
+                    <StatusBadge color="grey">lookback {suggestResult.lookbackDays}d</StatusBadge>
+                    <StatusBadge color="grey">future {suggestResult.futureDays}d</StatusBadge>
+                    <StatusBadge color="grey">
+                      tolerance {inr(Math.round(Number(suggestResult.toleranceMinor) * 100))}
+                    </StatusBadge>
+                    <StatusBadge color="grey">{suggestResult.lines.length} line(s)</StatusBadge>
+                  </div>
+                  {suggestResult.lines.map((line) => {
+                    const visible = line.suggestions.filter(
+                      (candidate) => !dismissedSuggestions.has(`${line.lineId}:${candidate.invoiceId}`),
+                    );
+                    return (
+                      <div key={line.lineId} style={{ border: "1px solid #e5e7eb", borderRadius: 8, padding: 10 }}>
+                        <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
+                          <Text weight="plus">Line {line.lineNumber ?? line.lineId}</Text>
+                          <StatusBadge color="grey">{line.date || "-"}</StatusBadge>
+                          <Text size="small">{line.description || "(no description)"}</Text>
+                          <StatusBadge color={Number(line.amount) < 0 ? "red" : "green"}>
+                            {line.amount}
+                          </StatusBadge>
+                          {line.reason ? (
+                            <StatusBadge color="grey">{line.reason.replace(/_/g, " ")}</StatusBadge>
+                          ) : null}
+                        </div>
+                        {!line.reason && visible.length === 0 ? (
+                          <Text size="xsmall" className="text-ui-fg-subtle">
+                            No rule-window candidates remain for this line.
+                          </Text>
+                        ) : null}
+                        {visible.length > 0 ? (
+                          <div className="overflow-x-auto" style={{ marginTop: 8 }}>
+                            <Table>
+                              <Table.Header>
+                                <Table.Row>
+                                  <Table.HeaderCell>Invoice</Table.HeaderCell>
+                                  <Table.HeaderCell>Invoice date</Table.HeaderCell>
+                                  <Table.HeaderCell className="text-right">Amount to pay</Table.HeaderCell>
+                                  <Table.HeaderCell className="text-right">Diff</Table.HeaderCell>
+                                  <Table.HeaderCell className="text-right">Days offset</Table.HeaderCell>
+                                  <Table.HeaderCell>Rules</Table.HeaderCell>
+                                  <Table.HeaderCell>Confidence</Table.HeaderCell>
+                                  <Table.HeaderCell />
+                                </Table.Row>
+                              </Table.Header>
+                              <Table.Body>
+                                {visible.map((candidate) => (
+                                  <Table.Row key={candidate.invoiceId}>
+                                    <Table.Cell>
+                                      <Text weight="plus">{candidate.invoiceNumber}</Text>
+                                      <Text size="xsmall" className="text-ui-fg-subtle">
+                                        id {candidate.invoiceId}
+                                      </Text>
+                                    </Table.Cell>
+                                    <Table.Cell>{candidate.invoiceDate}</Table.Cell>
+                                    <Table.Cell className="text-right">₹{candidate.amountToPay}</Table.Cell>
+                                    <Table.Cell className="text-right">₹{candidate.amountDifferenceMinor}</Table.Cell>
+                                    <Table.Cell className="text-right">{candidate.daysOffset}</Table.Cell>
+                                    <Table.Cell>
+                                      <div style={{ display: "flex", flexWrap: "wrap", gap: 4 }}>
+                                        {candidate.rules.map((rule) => (
+                                          <StatusBadge
+                                            key={rule}
+                                            color={rule === "amount_tolerance" ? "grey" : "blue"}
+                                          >
+                                            {rule.replace(/_/g, " ")}
+                                          </StatusBadge>
+                                        ))}
+                                      </div>
+                                    </Table.Cell>
+                                    <Table.Cell>
+                                      <StatusBadge
+                                        color={
+                                          candidate.confidence === "high"
+                                            ? "green"
+                                            : candidate.confidence === "medium"
+                                              ? "orange"
+                                              : "grey"
+                                        }
+                                      >
+                                        {candidate.confidence} ({candidate.score})
+                                      </StatusBadge>
+                                    </Table.Cell>
+                                    <Table.Cell>
+                                      <div style={{ display: "flex", gap: 6, justifyContent: "flex-end" }}>
+                                        <Button
+                                          size="small"
+                                          variant="primary"
+                                          disabled={!canFinance}
+                                          onClick={() => {
+                                            setAcceptError("");
+                                            setAcceptNotice("");
+                                            setAcceptTarget({
+                                              statementId: suggestResult.statementId,
+                                              line,
+                                              candidate,
+                                            });
+                                          }}
+                                        >
+                                          Accept
+                                        </Button>
+                                        <Button
+                                          size="small"
+                                          variant="secondary"
+                                          onClick={() =>
+                                            setDismissedSuggestions((current) =>
+                                              new Set(current).add(`${line.lineId}:${candidate.invoiceId}`),
+                                            )
+                                          }
+                                        >
+                                          Reject
+                                        </Button>
+                                      </div>
+                                    </Table.Cell>
+                                  </Table.Row>
+                                ))}
+                              </Table.Body>
+                            </Table>
+                          </div>
+                        ) : null}
+                      </div>
+                    );
+                  })}
+                </>
               ) : null}
             </div>
 
@@ -608,7 +937,7 @@ export default function BankReconciliationPage() {
                     placeholder="e.g. Quarterly account charges + GST"
                   />
                 </FieldBlock>
-                <Button size="small" variant="secondary" onClick={submitVoucherRequest} disabled={entryBusy}>
+                <Button size="small" variant="secondary" onClick={submitVoucherRequest} disabled={entryBusy || !canFinance}>
                   {entryBusy ? "Submitting..." : "Submit voucher request"}
                 </Button>
               </div>
@@ -750,6 +1079,44 @@ export default function BankReconciliationPage() {
             unmatched lines stay for manual review.
           </div>
         </div>
+      </ConfirmModal>
+
+      <ConfirmModal
+        open={acceptTarget !== null}
+        title={`Accept suggestion for line ${acceptTarget?.line.lineNumber ?? acceptTarget?.line.lineId ?? ""}?`}
+        confirmLabel="Match line to invoice"
+        busy={acceptBusy}
+        onCancel={() => {
+          setAcceptTarget(null);
+          setAcceptError("");
+        }}
+        onConfirm={() => void acceptSuggestion()}
+      >
+        {acceptTarget ? (
+          <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+            <div>
+              Statement line{" "}
+              <strong>{acceptTarget.line.lineNumber ?? acceptTarget.line.lineId}</strong> (
+              {acceptTarget.line.date || "no date"}, amount {acceptTarget.line.amount},"{" "}
+              {acceptTarget.line.description || "no description"}) will be linked to invoice{" "}
+              <strong>{acceptTarget.candidate.invoiceNumber}</strong> (id{" "}
+              {acceptTarget.candidate.invoiceId}, {acceptTarget.candidate.invoiceDate}, amount to pay ₹
+              {acceptTarget.candidate.amountToPay}, difference ₹{acceptTarget.candidate.amountDifferenceMinor}
+              ).
+            </div>
+            <div>
+              Rules: {acceptTarget.candidate.rules.join(", ")} · confidence{" "}
+              {acceptTarget.candidate.confidence} · score {acceptTarget.candidate.score} · days offset{" "}
+              {acceptTarget.candidate.daysOffset}.
+            </div>
+            <div>
+              This writes related_to on the statement line only; the statement is not posted. The
+              server re-validates company, party, account, currency and outstanding amount before
+              accepting.
+            </div>
+            {acceptError ? <Notice tone="error">{acceptError}</Notice> : null}
+          </div>
+        ) : null}
       </ConfirmModal>
     </SingleColumnPage>
   );

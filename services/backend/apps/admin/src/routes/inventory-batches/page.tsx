@@ -17,6 +17,7 @@ import {
   DetailItem,
   FieldBlock,
   Notice,
+  PermissionNotice,
   StatCard,
   StatRow,
   StatusPill,
@@ -24,6 +25,7 @@ import {
   qty,
 } from "../../components/erp-ui";
 import { erpFetch, todayIso } from "../../lib/erp-finance";
+import { useErpPermissions } from "../../lib/erp-permissions";
 
 type Batch = {
   id: string;
@@ -80,6 +82,9 @@ export const config: RouteConfig = {
 
 export default function InventoryBatchesPage() {
   const queryClient = useQueryClient();
+  const { can, cannot } = useErpPermissions();
+  const canWrite = can("inventory-adjustment.submit");
+  const writeDenied = cannot("inventory-adjustment.submit");
   const [asOf, setAsOf] = useState(todayIso());
   const [warnDays, setWarnDays] = useState("30");
   const [statusFilter, setStatusFilter] = useState("all");
@@ -253,6 +258,7 @@ export default function InventoryBatchesPage() {
           <StatCard label="OK" value={counts.ok ?? 0} tone="success" />
           <StatCard label="No expiry" value={counts.no_expiry ?? 0} />
         </StatRow>
+        <PermissionNotice show={writeDenied} permissions={["inventory-adjustment.submit"]} />
 
         {/* Barcode scan */}
         <div style={{ padding: "16px 24px", display: "flex", flexDirection: "column", gap: 10 }}>
@@ -409,7 +415,7 @@ export default function InventoryBatchesPage() {
             <FieldBlock label="Notes" width={190}>
               <Input value={notes} onChange={(event) => setNotes(event.target.value)} placeholder="Optional" />
             </FieldBlock>
-            <Button size="small" variant="primary" onClick={registerBatch} disabled={registerBusy}>
+            <Button size="small" variant="primary" onClick={registerBatch} disabled={registerBusy || !canWrite}>
               {registerBusy ? "Registering..." : "Register"}
             </Button>
           </div>

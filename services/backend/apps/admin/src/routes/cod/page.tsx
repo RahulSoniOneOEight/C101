@@ -12,7 +12,9 @@ import type { RouteConfig } from "@mercurjs/dashboard-sdk";
 import { SingleColumnPage } from "@mercurjs/dashboard-shared";
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
+import { PermissionNotice } from "../../components/erp-ui";
 import { client } from "../../lib/client";
+import { useErpPermissions } from "../../lib/erp-permissions";
 import { ApprovalsPanel } from "./components/approvals-panel";
 import { CollectionsTable } from "./components/collections-table";
 
@@ -73,8 +75,8 @@ type Statement = {
 
 type Approval = {
   id: string;
-  action_type: "cash_correction" | "commission_override";
-  order_group_id: string;
+  action_type: "cash_correction" | "commission_override" | "dues_receipt";
+  order_group_id: string | null;
   seller_id: string | null;
   payload: Record<string, unknown>;
   requested_by: string;
@@ -124,9 +126,17 @@ async function api<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export default function CodPage() {
+  const { can, cannot } = useErpPermissions();
+  const canDecide = can("finance.approve");
+  const canCash = can("cash.correct");
+  const canConfigure = can("finance.configure");
+  const decideDenied = cannot("finance.approve");
+  const cashDenied = cannot("cash.correct");
+  const configureDenied = cannot("finance.configure");
   const [tab, setTab] = useState<"collections" | "policies" | "statements" | "approvals">("collections");
   const [collections, setCollections] = useState<Collection[]>([]);
   const [approvals, setApprovals] = useState<Approval[]>([]);
+  const [receiptThresholdMinor, setReceiptThresholdMinor] = useState<number | null>(null);
   const [policies, setPolicies] = useState<Policy[]>([]);
   const [statements, setStatements] = useState<Statement[]>([]);
   const [sellers, setSellers] = useState<Array<{ id: string; name: string }>>([]);
@@ -170,8 +180,15 @@ export default function CodPage() {
     setPolicies(data.policies ?? []);
   };
   const loadApprovals = async () => {
-    const data = await api<{ approvals: Approval[] }>("/admin/buildkart/cod/approvals");
+    const data = await api<{
+      approvals: Approval[];
+      cash_threshold_minor?: number;
+      receipt_threshold_minor?: number;
+    }>("/admin/buildkart/cod/approvals");
     setApprovals(data.approvals ?? []);
+    if (typeof data.receipt_threshold_minor === "number") {
+      setReceiptThresholdMinor(data.receipt_threshold_minor);
+    }
   };
   const loadStatements = async (nextPeriod = period) => {
     const data = await api<{ statements: Statement[] }>(
@@ -603,6 +620,10 @@ export default function CodPage() {
           {notice ? <Text size="small" className="px-6 pb-4 text-ui-fg-subtle">{notice}</Text> : null}
         </Container>
 
+        <PermissionNotice show={cashDenied} permissions={["cash.correct"]} />
+        <PermissionNotice show={configureDenied} permissions={["finance.configure"]} />
+        <PermissionNotice show={decideDenied} permissions={["finance.approve"]} />
+
         {tab === "collections" ? (
           <>
             <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
@@ -706,6 +727,7 @@ export default function CodPage() {
                 sellerName={sellerName}
                 onOpenCash={(collection) => void openCash(collection as Collection)}
                 onReceipt={(collection) => openReceipt(collection as Collection)}
+                canRecordCash={canCash}
               />
             </Container>
 
@@ -722,7 +744,7 @@ export default function CodPage() {
                   <Input value={overrideForm.reason} onChange={(event) => setOverrideForm({ ...overrideForm, reason: event.target.value })} placeholder="Reason (required)" />
                 </div>
                 <div className="mt-3">
-                  <Button size="small" onClick={() => void saveCommissionOverride()}>Set override</Button>
+                  <Button size="small" disabled={!canConfigure} onClick={() => void saveCommissionOverride()}>Set override</Button>
                 </div>
               </div>
             </Container>
@@ -736,7 +758,7 @@ export default function CodPage() {
                 <Text size="small" weight="plus">Seller COD policies</Text>
                 <Text size="xsmall" className="text-ui-fg-subtle">Opt-in, caps, pincodes, fee and commission.</Text>
               </div>
-              <Button size="small" onClick={() => startEdit(null)}>New policy</Button>
+              <Button size="small" disabled={!canConfigure} onClick={() => startEdit(null)}>New policy</Button>
             </div>
             <div style={{ overflowX: "auto" }}>
               <Table>
@@ -758,7 +780,7 @@ export default function CodPage() {
                       <Table.Cell>{(policy.commission_bps / 100).toFixed(2)}%</Table.Cell>
                       <Table.Cell>{policy.max_order_minor ? money(policy.max_order_minor) : "Global cap"}</Table.Cell>
                       <Table.Cell>{policy.pincodes.length ? policy.pincodes.join(", ") : "All"}</Table.Cell>
-                      <Table.Cell className="text-right"><Button size="small" variant="secondary" onClick={() => startEdit(policy)}>Edit</Button></Table.Cell>
+                      <Table.Cell className="text-right"><Button size="small" variant="secondary" disabled={!canConfigure} onClick={() => startEdit(policy)}>Edit</Button></Table.Cell>
                     </Table.Row>
                   ))}
                 </Table.Body>
@@ -813,7 +835,7 @@ export default function CodPage() {
                   <Input value={form.blocked} onChange={(event) => setForm({ ...form, blocked: event.target.value })} />
                 </label>
                 <div className="flex gap-2 md:col-span-3">
-                  <Button size="small" onClick={() => void savePolicy()}>Save policy</Button>
+                  <Button size="small" disabled={!canConfigure} onClick={() => void savePolicy()}>Save policy</Button>
                   <Button size="small" variant="secondary" onClick={() => { setEditing(null); setCreating(false); }}>Cancel</Button>
                 </div>
               </div>
@@ -874,7 +896,13 @@ export default function CodPage() {
 
         {tab === "approvals" ? (
           <Container className="p-0">
-            <ApprovalsPanel approvals={approvals} groups={groups} onDecision={decideApproval} />
+            <ApprovalsPanel
+              approvals={approvals}
+              groups={groups}
+              onDecision={decideApproval}
+              receiptThresholdMinor={receiptThresholdMinor}
+              canDecide={canDecide}
+            />
           </Container>
         ) : null}
       </div>

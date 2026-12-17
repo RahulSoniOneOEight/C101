@@ -19,6 +19,7 @@ import {
   DetailItem,
   FieldBlock,
   Notice,
+  PermissionNotice,
   StatCard,
   StatRow,
   StatusPill,
@@ -26,6 +27,7 @@ import {
   qty,
 } from "../../components/erp-ui";
 import { erpFetch, inr } from "../../lib/erp-finance";
+import { useErpPermissions } from "../../lib/erp-permissions";
 
 type RfqLine = {
   lineNo: number;
@@ -154,6 +156,9 @@ function priceString(value: string): string | null {
 
 export default function RfqsPage() {
   const queryClient = useQueryClient();
+  const { can, cannot } = useErpPermissions();
+  const canWrite = can("inventory-adjustment.submit");
+  const writeDenied = cannot("inventory-adjustment.submit");
   const [statusFilter, setStatusFilter] = useState("all");
   const [selectedId, setSelectedId] = useState<string | null>(null);
 
@@ -391,6 +396,7 @@ export default function RfqsPage() {
           </Button>
         </div>
 
+        <PermissionNotice show={writeDenied} permissions={["inventory-adjustment.submit"]} />
         {/* Create RFQ */}
         <div style={{ padding: "16px 24px", display: "flex", flexDirection: "column", gap: 12 }}>
           <Text size="small" weight="plus">
@@ -487,7 +493,7 @@ export default function RfqsPage() {
             >
               Add line
             </Button>
-            <Button size="small" variant="primary" onClick={createRfq} disabled={createBusy}>
+            <Button size="small" variant="primary" onClick={createRfq} disabled={createBusy || !canWrite}>
               {createBusy ? "Creating..." : "Create RFQ"}
             </Button>
           </div>
@@ -797,7 +803,7 @@ export default function RfqsPage() {
                       </Table>
                     </div>
                     <div>
-                      <Button size="small" variant="primary" onClick={submitQuote} disabled={quoteBusy}>
+                      <Button size="small" variant="primary" onClick={submitQuote} disabled={quoteBusy || !canWrite}>
                         {quoteBusy ? "Saving quote..." : "Save quote"}
                       </Button>
                     </div>
@@ -876,6 +882,7 @@ export default function RfqsPage() {
                                   <Button
                                     size="small"
                                     variant={row.isRecommended ? "primary" : "secondary"}
+                                    disabled={!canWrite}
                                     onClick={() => {
                                       setAwardTarget({ row, quote });
                                       setAllowExpired(false);

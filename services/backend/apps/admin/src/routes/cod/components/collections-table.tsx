@@ -52,12 +52,14 @@ export function CollectionsTable({
   sellerName,
   onOpenCash,
   onReceipt,
+  canRecordCash = true,
 }: {
   collections: CodCollectionRow[];
   groups: Record<string, CodGroupInfo>;
   sellerName: (sellerId: string) => string;
   onOpenCash: (collection: CodCollectionRow) => void;
   onReceipt: (collection: CodCollectionRow) => void;
+  canRecordCash?: boolean;
 }) {
   return (
     <div className="cod-collections-scroll" style={{ overflowX: "auto" }}>
@@ -122,7 +124,7 @@ export function CollectionsTable({
                     <Button
                       size="small"
                       variant="secondary"
-                      disabled={collection.status === "refused"}
+                      disabled={collection.status === "refused" || !canRecordCash}
                       onClick={() => onOpenCash(collection)}
                     >
                       {collection.status === "pending" ? "Record cash" : "Correct"}

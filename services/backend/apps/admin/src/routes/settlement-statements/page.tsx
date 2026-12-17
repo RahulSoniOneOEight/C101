@@ -19,12 +19,14 @@ import {
   ConfirmModal,
   FieldBlock,
   Notice,
+  PermissionNotice,
   StatCard,
   StatRow,
   formatDateTime,
 } from "../../components/erp-ui";
 import { client } from "../../lib/client";
 import { erpFetch } from "../../lib/erp-finance";
+import { useErpPermissions } from "../../lib/erp-permissions";
 
 declare const __BACKEND_URL__: string;
 
@@ -42,6 +44,14 @@ type SettlementResponse = InferClientOutput<
 >;
 type SettlementStatement = SettlementResponse["statements"][number];
 
+type ReceiptResponse = {
+  receipt?: { id: string };
+  requires_approval?: boolean;
+  approval?: { id: string; status?: string };
+  threshold_minor?: number;
+  message?: string;
+};
+
 const money = (minor: number, currencyCode: string) =>
   new Intl.NumberFormat("en-IN", {
     style: "currency",
@@ -58,6 +68,13 @@ function statementTone(status: string): "green" | "red" | "orange" | "blue" | "g
 }
 
 export default function SettlementStatementsPage() {
+  const { can, cannot } = useErpPermissions();
+  const canReceipts = can("dues.reconcile");
+  const canClosePeriod = can("period.close");
+  const canPostLedger = can("finance.configure");
+  const receiptDenied = cannot("dues.reconcile");
+  const closeDenied = cannot("period.close");
+  const postDenied = cannot("finance.configure");
   const [searchParams] = useSearchParams();
   const [period, setPeriod] = useState(
     searchParams.get("period") ?? new Date().toISOString().slice(0, 7),
@@ -181,14 +198,23 @@ export default function SettlementStatementsPage() {
       if (selected.period_closed) {
         throw new Error(`${selected.period} is closed; receipts cannot be added.`);
       }
-      await client.admin.buildkart.cod.receipts.mutate({
-        seller_id: receiptForm.seller,
-        period: loadedPeriod,
-        amount_minor: amountMinor,
-        reference: receiptForm.reference.trim(),
-        note: receiptForm.note.trim() || null,
-      } as never);
-      setNotice(`Receipt saved for ${sellerLabel(receiptForm.seller)} (${receiptForm.reference.trim()}).`);
+      const response = await erpFetch<ReceiptResponse>("/admin/buildkart/cod/receipts", {
+        method: "POST",
+        body: JSON.stringify({
+          seller_id: receiptForm.seller,
+          period: loadedPeriod,
+          amount_minor: amountMinor,
+          reference: receiptForm.reference.trim(),
+          note: receiptForm.note.trim() || null,
+        }),
+      });
+      if (response.requires_approval) {
+        setNotice(
+          `Receipt for ${sellerLabel(receiptForm.seller)} (${money(amountMinor, selected.currency)}, ref ${receiptForm.reference.trim()}) is at or above the approval threshold and was queued for a second finance operator (request ${response.approval?.id ?? "pending"}). Approve it in COD collections → Approvals; the balance stays unchanged until approved.`,
+        );
+      } else {
+        setNotice(`Receipt saved for ${sellerLabel(receiptForm.seller)} (${receiptForm.reference.trim()}).`);
+      }
       setReceiptForm({ seller: "", amount: "", reference: "", note: "" });
       await refreshStatements();
     } catch (caught) {
@@ -258,18 +284,29 @@ export default function SettlementStatementsPage() {
         continue;
       }
       try {
-        await client.admin.buildkart.cod.receipts.mutate({
-          seller_id: statement.seller_id,
-          period: loadedPeriod,
-          amount_minor: statement.balance_minor,
-          reference,
-          note: runNote.trim() || "Receipts run",
-        } as never);
-        results.push({
-          seller: sellerLabel(statement.seller_id),
-          ok: true,
-          message: `Receipt ${reference} recorded for ${money(statement.balance_minor, statement.currency)}`,
+        const response = await erpFetch<ReceiptResponse>("/admin/buildkart/cod/receipts", {
+          method: "POST",
+          body: JSON.stringify({
+            seller_id: statement.seller_id,
+            period: loadedPeriod,
+            amount_minor: statement.balance_minor,
+            reference,
+            note: runNote.trim() || "Receipts run",
+          }),
         });
+        if (response.requires_approval) {
+          results.push({
+            seller: sellerLabel(statement.seller_id),
+            ok: true,
+            message: `Queued for second finance approval (request ${response.approval?.id ?? "pending"}) — ${money(statement.balance_minor, statement.currency)}, ref ${reference}. Not yet recorded; approve in COD collections → Approvals.`,
+          });
+        } else {
+          results.push({
+            seller: sellerLabel(statement.seller_id),
+            ok: true,
+            message: `Receipt ${reference} recorded for ${money(statement.balance_minor, statement.currency)}`,
+          });
+        }
       } catch (caught) {
         results.push({
           seller: sellerLabel(statement.seller_id),
@@ -283,7 +320,9 @@ export default function SettlementStatementsPage() {
     setRunRefs({});
     setRunNote("");
     const okCount = results.filter((item) => item.ok).length;
-    setNotice(`Receipts run: ${okCount} of ${results.length} receipt(s) recorded for ${loadedPeriod}.`);
+    setNotice(
+      `Receipts run: ${okCount} of ${results.length} receipt(s) recorded or queued for second finance approval for ${loadedPeriod}.`,
+    );
     if (results.some((item) => !item.ok)) setActionError("Some receipts could not be recorded — see results below.");
     await refreshStatements();
     setBusy(false);
@@ -494,6 +533,9 @@ export default function SettlementStatementsPage() {
   return (
     <SingleColumnPage>
       <div className="flex flex-col gap-y-3">
+        <PermissionNotice show={receiptDenied} permissions={["dues.reconcile"]} />
+        <PermissionNotice show={closeDenied} permissions={["period.close"]} />
+        <PermissionNotice show={postDenied} permissions={["finance.configure"]} />
         <Container className="divide-y p-0">
           <div className="flex flex-col gap-3 px-6 py-5 md:flex-row md:items-start md:justify-between">
             <div>
@@ -573,7 +615,7 @@ export default function SettlementStatementsPage() {
             <Button
               size="small"
               variant="secondary"
-              disabled={busy || posting || periodClosed || !statements.length}
+              disabled={busy || posting || periodClosed || !statements.length || !canClosePeriod}
               onClick={() => setConfirmClose(true)}
             >
               Close period
@@ -582,7 +624,7 @@ export default function SettlementStatementsPage() {
               size="small"
               variant="primary"
               onClick={() => setConfirmPost(true)}
-              disabled={posting || !statements.length}
+              disabled={posting || !statements.length || !canPostLedger}
             >
               {posting ? "Posting..." : "Post to Tryton"}
             </Button>
@@ -628,7 +670,7 @@ export default function SettlementStatementsPage() {
                   <Button
                     size="small"
                     variant="primary"
-                    disabled={busy || selectedSellers.length === 0}
+                    disabled={busy || selectedSellers.length === 0 || !canReceipts}
                     onClick={() => setConfirmRun(true)}
                   >
                     Record receipts ({selectedSellers.length})
@@ -713,7 +755,12 @@ export default function SettlementStatementsPage() {
               </Text>
               <Text size="xsmall" className="text-ui-fg-subtle">
                 Allocate a partial or full UPI, NEFT or cash receipt to this seller&apos;s {loadedPeriod}{" "}
-                statement. The receipt is blocked after the period is closed.
+                statement. The receipt is blocked after the period is closed. Receipts at or
+                above the configured threshold need a second finance operator&apos;s approval in{" "}
+                <Link to="/cod" className="text-ui-fg-interactive">
+                  COD collections → Approvals
+                </Link>
+                ; smaller receipts record immediately.
               </Text>
               <div className="mt-3 grid grid-cols-1 gap-3 fin-grid-4">
                 <label className="flex flex-col gap-1">
@@ -761,7 +808,7 @@ export default function SettlementStatementsPage() {
                   size="small"
                   variant="primary"
                   onClick={() => void saveReceipt()}
-                  disabled={!receiptForm.seller || !receiptForm.amount || !receiptForm.reference.trim()}
+                  disabled={!canReceipts || !receiptForm.seller || !receiptForm.amount || !receiptForm.reference.trim()}
                 >
                   Save receipt
                 </Button>
