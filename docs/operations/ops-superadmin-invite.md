@@ -156,3 +156,23 @@ email were refreshed:
 | Active super admins after | 6 (row stays `invited` until TOTP enrolment is confirmed) |
 
 Throwaway scripts copied into the experience-api container for the reissue were removed after use.
+
+## Record — 2026-12-17, `anubhavdangra11@gmail.com` ("No Mercur account yet")
+
+Owner reported the "No Mercur account yet" notice for Anubhav Jain. Live logs showed the
+active `anubhavdangra11@gmail.com` row (TOTP enrolled 16:50:24 UTC) hitting `/ops/sso -> 403`
+because its only Mercur invite had expired on 2026-12-15 and no Mercur admin user existed.
+Reissued using the same fallback path:
+
+| Step | What happened |
+|---|---|
+| Directory row | `ops_dd17b127-c0d5-4781-bc49-8dea5f0baa2d`, **Anubhav jain**, roles `super_admin`, status `active`, TOTP enrolled |
+| Cloudflare Access | already in `BazarBee Staff`; no change |
+| Mercur invite | `invite_01MA2ERVAR972QA8MB3XQ4QY2Q` via CHG-111 `reissueInvite`; replaced expired `invite_01M9TV23CBMKJ7MNBW0JMT56XY`; valid until 2026-12-18 16:53 UTC |
+| Setup email | sent via Resend, subject "Your BazarBee admin access" |
+| Audit | `staff.invite_reissued` by `service:reissue-invite` at 2026-12-17 16:53:37 UTC (`email_sent: true`) |
+| Active super admins after | 7 |
+
+Note: the lookalike `anubhavdangara11@gmail.com` row (extra "a") is a separate, already-disabled
+account and was offboarded again from the staff page at 16:52 UTC; it is not the account used
+for Anubhav's login.
