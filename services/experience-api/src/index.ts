@@ -91,6 +91,12 @@ import {
 } from "./finance/e-invoice.js";
 import { EinvoiceStore } from "./store/e-invoice-store.js";
 import {
+  buildPartyStatement,
+  classifyReference,
+  type PartyStatementLineInput,
+} from "./finance/party-statement.js";
+import { buildCreditDebitNotePosting } from "./finance/credit-debit-note.js";
+import {
   generatePickupOtp,
   hashPickupOtp,
   maskBuyerEmail,
@@ -4637,6 +4643,47 @@ async function loadSellerProfileForPortal(): Promise<{
 
 function safeFilenamePart(value: string): string {
   return value.replace(/[^A-Za-z0-9._-]+/g, "_").slice(0, 80) || "payload";
+}
+
+/** Receivable/payable control accounts for a company (Tryton 8 account.account.type flags). */
+async function loadPartyControlAccounts(
+  client: ReturnType<typeof trytonCompanies.clientFor>,
+  companyId: number,
+): Promise<Map<number, "receivable" | "payable">> {
+  const kindByAccount = new Map<number, "receivable" | "payable">();
+  const typeIds = await client.search("account.account.type", [], 100);
+  const accountTypes = typeIds.length
+    ? await client.read("account.account.type", typeIds, ["id", "receivable", "payable"])
+    : [];
+  const receivableTypeIds = accountTypes
+    .filter((row) => row.receivable === true)
+    .map((row) => Number(row.id));
+  const payableTypeIds = accountTypes
+    .filter((row) => row.payable === true)
+    .map((row) => Number(row.id));
+  if (receivableTypeIds.length) {
+    const ids = await client.search(
+      "account.account",
+      [
+        ["company", "=", companyId],
+        ["type", "in", receivableTypeIds],
+      ],
+      500,
+    );
+    for (const id of ids) kindByAccount.set(id, "receivable");
+  }
+  if (payableTypeIds.length) {
+    const ids = await client.search(
+      "account.account",
+      [
+        ["company", "=", companyId],
+        ["type", "in", payableTypeIds],
+      ],
+      500,
+    );
+    for (const id of ids) kindByAccount.set(id, "payable");
+  }
+  return kindByAccount;
 }
 
 /** Resolve a Tryton company id by the company party name. */
@@ -9623,6 +9670,270 @@ ${input.body}
       });
     } catch (error) {
       return problem(502, "einvoice-entry-read-failed", (error as Error).message);
+    }
+  }
+
+  // Party statement (Phase 1.3): posted AR/AP movements for one party with opening/running balance.
+  if (url.pathname === "/v1/admin/finance/reports/party-statement" && req.method === "GET") {
+    const operator = await requireAnyRole(req, ["super_admin", "finance_operator"]);
+    if ("response" in operator) return operator.response;
+    const partyCode = (url.searchParams.get("party") ?? "").trim();
+    if (!/^[A-Za-z0-9._/-]{2,60}$/.test(partyCode)) {
+      return problem(400, "invalid-party", "party must be a Tryton party code (for example SUP-001).");
+    }
+    const companyName = url.searchParams.get("company")?.trim() || "BazarBee Trading";
+    const periodParam = (url.searchParams.get("period") ?? "").trim();
+    let from = (url.searchParams.get("from") ?? "").trim();
+    let to = (url.searchParams.get("to") ?? "").trim();
+    if (periodParam) {
+      if (!/^\d{4}-\d{2}$/.test(periodParam)) {
+        return problem(400, "invalid-period", "period must be YYYY-MM.");
+      }
+      from = from || `${periodParam}-01`;
+      to = to || lastDayOfPeriod(periodParam);
+    } else if (!from && !to) {
+      const period = currentPeriod();
+      from = `${period}-01`;
+      to = lastDayOfPeriod(period);
+    } else {
+      from = from || `${currentPeriod()}-01`;
+      to = to || lastDayOfPeriod(from.slice(0, 7));
+    }
+    const datePattern = /^\d{4}-\d{2}-\d{2}$/;
+    if (!datePattern.test(from) || !datePattern.test(to)) {
+      return problem(400, "invalid-date-range", "from and to must be YYYY-MM-DD dates.");
+    }
+    if (from > to) {
+      return problem(400, "invalid-date-range", "from must be on or before to.");
+    }
+    try {
+      const client = trytonCompanies.clientFor(companyName);
+      const companyId = await resolveTrytonCompanyId(client, companyName);
+      if (!companyId) {
+        return problem(404, "company-not-found", `Unknown Tryton company: ${companyName}`);
+      }
+      await client.clearRuleCache().catch(() => undefined);
+      client.setContext({ company: companyId, companies: [companyId] });
+      const partyIds = await client.search("party.party", [["code", "=", partyCode]], 1);
+      if (!partyIds.length) {
+        return problem(404, "party-not-found", `Unknown party code: ${partyCode}`);
+      }
+      const [partyRow] = await client.read("party.party", [partyIds[0]], ["code", "name"]);
+      const controlAccounts = await loadPartyControlAccounts(client, companyId);
+      const controlIds = [...controlAccounts.keys()];
+      const lineIds = controlIds.length
+        ? await client.search(
+            "account.move.line",
+            [
+              ["party", "=", partyIds[0]],
+              ["move_state", "=", "posted"],
+              ["account", "in", controlIds],
+            ],
+            5000,
+          )
+        : [];
+      const lines: PartyStatementLineInput[] = [];
+      let openingMinor = 0;
+      if (lineIds.length) {
+        const rows = await client.read("account.move.line", lineIds, [
+          "id",
+          "move",
+          "account",
+          "debit",
+          "credit",
+          "description",
+          "maturity_date",
+        ]);
+        const moveIds = [
+          ...new Set(rows.map((row) => trytonRefId(row.move)).filter((id): id is number => id !== null)),
+        ];
+        const accountIds = [
+          ...new Set(rows.map((row) => trytonRefId(row.account)).filter((id): id is number => id !== null)),
+        ];
+        const moves = moveIds.length
+          ? await client.read("account.move", moveIds, [
+              "id",
+              "number",
+              "date",
+              "journal",
+              "description",
+              "bazarbee_reference",
+              "state",
+            ])
+          : [];
+        const accounts = accountIds.length
+          ? await client.read("account.account", accountIds, ["id", "code", "name"])
+          : [];
+        const journalIds = [
+          ...new Set(moves.map((row) => trytonRefId(row.journal)).filter((id): id is number => id !== null)),
+        ];
+        const journals = journalIds.length
+          ? await client.read("account.journal", journalIds, ["id", "code", "name"])
+          : [];
+        const moveById = new Map(moves.map((row) => [Number(row.id), row]));
+        const accountById = new Map(accounts.map((row) => [Number(row.id), row]));
+        const journalById = new Map(journals.map((row) => [Number(row.id), row]));
+        for (const row of rows) {
+          const accountId = trytonRefId(row.account) ?? -1;
+          if (!controlAccounts.has(accountId)) continue;
+          const move = moveById.get(trytonRefId(row.move) ?? -1);
+          if (!move || String(move.state ?? "") !== "posted") continue;
+          const date = parseTrytonDate(move.date);
+          if (!date) continue;
+          const debitMinor = parseTrytonMinor(row.debit);
+          const creditMinor = parseTrytonMinor(row.credit);
+          if (date < from) {
+            openingMinor += debitMinor - creditMinor;
+            continue;
+          }
+          if (date > to) continue;
+          const account = accountById.get(accountId);
+          const journal = journalById.get(trytonRefId(move.journal) ?? -1);
+          const reference =
+            typeof move.bazarbee_reference === "string" ? move.bazarbee_reference : null;
+          lines.push({
+            lineId: Number(row.id),
+            moveId: Number(move.id),
+            moveNumber: typeof move.number === "string" ? move.number : null,
+            date,
+            journalCode: typeof journal?.code === "string" ? journal.code : "",
+            journalName: typeof journal?.name === "string" ? journal.name : "",
+            accountCode: typeof account?.code === "string" ? account.code : "",
+            accountName: typeof account?.name === "string" ? account.name : "",
+            documentType: classifyReference(reference),
+            reference,
+            description:
+              typeof row.description === "string"
+                ? row.description
+                : typeof move.description === "string"
+                  ? move.description
+                  : null,
+            debitMinor,
+            creditMinor,
+            maturityDate: parseTrytonDate(row.maturity_date) || null,
+          });
+        }
+      }
+      const statement = buildPartyStatement({
+        party: {
+          code: typeof partyRow?.code === "string" ? partyRow.code : partyCode,
+          name: typeof partyRow?.name === "string" ? partyRow.name : null,
+        },
+        company: companyName,
+        from,
+        to,
+        openingMinor,
+        lines,
+      });
+      return json({
+        statement,
+        party: { id: partyIds[0], code: statement.party.code, name: statement.party.name },
+        company: companyName,
+        control_accounts: controlIds.length,
+        source: "tryton_gl",
+        test_data: config.environment !== "production",
+        correlation_id: cid,
+      });
+    } catch (error) {
+      return problem(502, "party-statement-failed", (error as Error).message);
+    }
+  }
+
+  // Credit / debit notes (Phase 1.4): validated double-entry posted idempotently via the outbox.
+  if (url.pathname === "/v1/admin/finance/credit-debit-notes" && req.method === "GET") {
+    const operator = await requireAnyRole(req, ["super_admin", "finance_operator"]);
+    if ("response" in operator) return operator.response;
+    if (!trytonOutbox) {
+      return problem(503, "tryton-posting-disabled", "Tryton posting is not enabled in this environment.");
+    }
+    const typeRaw = (url.searchParams.get("type") ?? "all").trim().toLowerCase();
+    if (typeRaw !== "all" && typeRaw !== "credit" && typeRaw !== "debit") {
+      return problem(400, "invalid-type", "type must be credit, debit or all.");
+    }
+    const parsedLimit = Number.parseInt(url.searchParams.get("limit") ?? "100", 10);
+    const limit = Math.max(1, Math.min(Number.isFinite(parsedLimit) ? parsedLimit : 100, 200));
+    try {
+      const entries =
+        typeRaw === "all"
+          ? [
+              ...(await trytonOutbox.listByReferencePrefix("CN:", limit)),
+              ...(await trytonOutbox.listByReferencePrefix("DN:", limit)),
+            ]
+              .sort((a, b) => b.id - a.id)
+              .slice(0, limit)
+          : await trytonOutbox.listByReferencePrefix(typeRaw === "credit" ? "CN:" : "DN:", limit);
+      return json({
+        items: entries.map((entry) => ({
+          ...entry,
+          note_type: entry.reference.startsWith("DN:") ? "debit" : "credit",
+        })),
+        count: entries.length,
+        test_data: config.environment !== "production",
+        correlation_id: cid,
+      });
+    } catch (error) {
+      return problem(502, "credit-debit-notes-list-failed", (error as Error).message);
+    }
+  }
+
+  if (url.pathname === "/v1/admin/finance/credit-debit-notes" && req.method === "POST") {
+    const operator = await requireAnyRole(req, ["super_admin", "finance_operator"]);
+    if ("response" in operator) return operator.response;
+    if (!trytonOutbox) {
+      return problem(503, "tryton-posting-disabled", "Tryton posting is not enabled in this environment.");
+    }
+    let body: unknown;
+    try {
+      body = await req.json();
+    } catch {
+      return problem(400, "invalid-request-body", "Expected a JSON body.");
+    }
+    const built = buildCreditDebitNotePosting(body);
+    if (!built.ok) {
+      return problem(422, "invalid-credit-debit-note", built.errors.join(" "));
+    }
+    try {
+      const existing = await trytonOutbox.get(built.posting.reference);
+      if (existing) {
+        return json({
+          note: built.note,
+          entry: existing,
+          duplicate: true,
+          posted: existing.status === "posted",
+          test_data: config.environment !== "production",
+          correlation_id: cid,
+        });
+      }
+      await trytonOutbox.enqueue(built.posting);
+      await trytonOutbox.postPending(500);
+      const entry = await trytonOutbox.get(built.posting.reference);
+      if (entry?.status === "posted") {
+        return json(
+          {
+            note: built.note,
+            entry,
+            posted: true,
+            test_data: config.environment !== "production",
+            correlation_id: cid,
+          },
+          201,
+        );
+      }
+      return json(
+        {
+          note: built.note,
+          entry,
+          posted: false,
+          error:
+            entry?.lastError ??
+            "The note was queued in the outbox but has not been posted yet. Retry from the outbox monitor.",
+          test_data: config.environment !== "production",
+          correlation_id: cid,
+        },
+        502,
+      );
+    } catch (error) {
+      return problem(502, "credit-debit-note-posting-failed", (error as Error).message);
     }
   }
 

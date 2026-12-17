@@ -132,6 +132,20 @@ export class TrytonPostingOutbox {
     return result.rows.map((row) => toEntry(row));
   }
 
+  /** List outbox entries whose reference starts with `prefix` (e.g. "CN:" or "DN:"). */
+  async listByReferencePrefix(prefix: string, limit = 100): Promise<OutboxEntry[]> {
+    const capped = Math.max(1, Math.min(limit, 500));
+    const result = await this.db.query(
+      `SELECT id, reference, status, attempts, last_error, move_id, move_number,
+              created_at, updated_at, posted_at
+         FROM tryton_posting_outbox
+        WHERE reference LIKE $1
+        ORDER BY id DESC LIMIT $2`,
+      [`${prefix}%`, capped],
+    );
+    return result.rows.map((row) => toEntry(row));
+  }
+
   async counts(): Promise<OutboxCounts> {
     const result = await this.db.query(
       `SELECT status, count(*)::int AS total FROM tryton_posting_outbox GROUP BY status`,
