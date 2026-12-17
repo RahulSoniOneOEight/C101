@@ -283,6 +283,35 @@ async function loadInvoiceCandidates(
   return candidates;
 }
 
+function isMissingRecordError(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error);
+  return /don't exist|doesn't exist|does not exist|trying to read record|not found/i.test(message);
+}
+
+async function readStatementOrThrow(
+  client: TrytonStatementRpc,
+  statementId: number,
+): Promise<Record<string, unknown>> {
+  try {
+    const [statement] = await client.read("account.statement", [statementId], [
+      "id",
+      "name",
+      "state",
+      "company",
+      "date",
+      "lines",
+    ]);
+    if (!statement) throw new StatementNotFoundError(`Bank statement ${statementId} was not found`);
+    return statement;
+  } catch (error) {
+    if (error instanceof StatementNotFoundError) throw error;
+    if (isMissingRecordError(error)) {
+      throw new StatementNotFoundError(`Bank statement ${statementId} was not found`);
+    }
+    throw error;
+  }
+}
+
 export async function matchBankStatement(
   client: TrytonStatementRpc,
   statementId: number,
@@ -291,15 +320,7 @@ export async function matchBankStatement(
     throw new Error("statementId must be a positive integer");
   }
 
-  const [statement] = await client.read("account.statement", [statementId], [
-    "id",
-    "name",
-    "state",
-    "company",
-    "date",
-    "lines",
-  ]);
-  if (!statement) throw new StatementNotFoundError(`Bank statement ${statementId} was not found`);
+  const statement = await readStatementOrThrow(client, statementId);
   if (String(statement.state) !== "draft") {
     throw new StatementNotDraftError(
       `Bank statement ${statementId} is ${String(statement.state)}; only draft statements can be matched`,
@@ -607,15 +628,7 @@ export async function suggestBankStatementMatches(
   if (!Number.isSafeInteger(statementId) || statementId <= 0) {
     throw new Error("statementId must be a positive integer");
   }
-  const [statement] = await client.read("account.statement", [statementId], [
-    "id",
-    "name",
-    "state",
-    "company",
-    "date",
-    "lines",
-  ]);
-  if (!statement) throw new StatementNotFoundError(`Bank statement ${statementId} was not found`);
+  const statement = await readStatementOrThrow(client, statementId);
   if (String(statement.state) !== "draft") {
     throw new StatementNotDraftError(
       `Bank statement ${statementId} is ${String(statement.state)}; suggestions are available only for draft statements`,
@@ -751,15 +764,7 @@ export async function matchBankStatementLine(
   if (!Number.isSafeInteger(invoiceId) || invoiceId <= 0) {
     throw new StatementLineMatchError("invalid-invoice", 400, "invoice_id must be a positive integer");
   }
-  const [statement] = await client.read("account.statement", [statementId], [
-    "id",
-    "name",
-    "state",
-    "company",
-    "date",
-    "lines",
-  ]);
-  if (!statement) throw new StatementNotFoundError(`Bank statement ${statementId} was not found`);
+  const statement = await readStatementOrThrow(client, statementId);
   if (String(statement.state) !== "draft") {
     throw new StatementNotDraftError(
       `Bank statement ${statementId} is ${String(statement.state)}; only draft statements can be matched`,
@@ -797,17 +802,25 @@ export async function matchBankStatementLine(
       `Statement line ${lineId} is already related to ${String(line.related_to)}`,
     );
   }
-  const [invoice] = await client.read("account.invoice", [invoiceId], [
-    "id",
-    "number",
-    "party",
-    "account",
-    "currency",
-    "state",
-    "amount_to_pay",
-    "invoice_date",
-    "company",
-  ]);
+  let invoice: Record<string, unknown> | undefined;
+  try {
+    [invoice] = await client.read("account.invoice", [invoiceId], [
+      "id",
+      "number",
+      "party",
+      "account",
+      "currency",
+      "state",
+      "amount_to_pay",
+      "invoice_date",
+      "company",
+    ]);
+  } catch (error) {
+    if (isMissingRecordError(error)) {
+      throw new StatementLineMatchError("invoice-not-found", 404, `Invoice ${invoiceId} was not found`);
+    }
+    throw error;
+  }
   if (!invoice) {
     throw new StatementLineMatchError("invoice-not-found", 404, `Invoice ${invoiceId} was not found`);
   }
