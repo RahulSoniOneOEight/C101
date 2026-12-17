@@ -557,6 +557,12 @@ export default function JournalVouchersPage() {
           <StatCard label="Total vouchers" value={counts.all ?? 0} />
         </StatRow>
 
+        {mode !== "submit" && formMessage ? (
+          <Notice tone={formMessage.tone} onDismiss={() => setFormMessage(null)}>
+            {formMessage.text}
+          </Notice>
+        ) : null}
+
         {mode === "submit" ? (
           <div style={{ padding: "16px 24px", display: "flex", flexDirection: "column", gap: 14 }}>
             <Text size="small" weight="plus">

@@ -452,9 +452,22 @@ export default function CodPage() {
   };
 
   const openReceipt = (collection: Collection) => {
+    const esc = (value: unknown) =>
+      String(value ?? "").replace(/[&<>"']/g, (character) =>
+        character === "&"
+          ? "&amp;"
+          : character === "<"
+            ? "&lt;"
+            : character === ">"
+              ? "&gt;"
+              : character === '"'
+                ? "&quot;"
+                : "&#39;",
+      );
     const group = groups[collection.order_group_id];
     const sellers = (group?.sellerIds ?? []).map(sellerName).join(", ") || "-";
-    const html = `<!doctype html><html><head><meta charset="utf-8" /><title>COD receipt ${collection.order_group_id}</title>
+    const title = `COD receipt ${esc(collection.order_group_id)}`;
+    const html = `<!doctype html><html><head><meta charset="utf-8" /><title>${title}</title>
       <style>
         body { font-family: Arial, Helvetica, sans-serif; margin: 32px; color: #111827; }
         h1 { font-size: 20px; margin: 0 0 4px; }
@@ -466,20 +479,20 @@ export default function CodPage() {
         @media print { .noprint { display: none; } }
       </style></head><body>
       <h1>BazarBee COD collection receipt</h1>
-      <div class="muted">Order group ${collection.order_group_id}${group?.display ? ` · ${group.display}` : ""}</div>
+      <div class="muted">Order group ${esc(collection.order_group_id)}${group?.display ? ` · ${esc(group.display)}` : ""}</div>
       <table>
-        <tr><td>Customer</td><td>${group?.customer ?? "-"}</td></tr>
-        <tr><td>Orders</td><td>${group?.orderIds ?? collection.order_group_id}</td></tr>
-        <tr><td>Seller(s)</td><td>${sellers}</td></tr>
-        <tr><td>Status</td><td>${collection.status}</td></tr>
-        <tr><td>Collector</td><td>${collection.collector_kind ?? "-"}</td></tr>
-        <tr><td>Expected</td><td>${money(collection.expected_minor, collection.currency)}</td></tr>
-        <tr class="total"><td>Collected</td><td>${money(collection.collected_minor, collection.currency)}</td></tr>
-        <tr><td>Proof reference</td><td>${collection.proof_ref ?? "-"}</td></tr>
-        <tr><td>Collected at</td><td>${collection.collected_at ? new Date(collection.collected_at).toLocaleString("en-IN") : "-"}</td></tr>
-        <tr><td>Collection id</td><td>${collection.id}</td></tr>
+        <tr><td>Customer</td><td>${esc(group?.customer ?? "-")}</td></tr>
+        <tr><td>Orders</td><td>${esc(group?.orderIds ?? collection.order_group_id)}</td></tr>
+        <tr><td>Seller(s)</td><td>${esc(sellers)}</td></tr>
+        <tr><td>Status</td><td>${esc(collection.status)}</td></tr>
+        <tr><td>Collector</td><td>${esc(collection.collector_kind ?? "-")}</td></tr>
+        <tr><td>Expected</td><td>${esc(money(collection.expected_minor, collection.currency))}</td></tr>
+        <tr class="total"><td>Collected</td><td>${esc(money(collection.collected_minor, collection.currency))}</td></tr>
+        <tr><td>Proof reference</td><td>${esc(collection.proof_ref ?? "-")}</td></tr>
+        <tr><td>Collected at</td><td>${esc(collection.collected_at ? new Date(collection.collected_at).toLocaleString("en-IN") : "-")}</td></tr>
+        <tr><td>Collection id</td><td>${esc(collection.id)}</td></tr>
       </table>
-      <p class="muted">Generated ${new Date().toLocaleString("en-IN")} from the BazarBee ops console. Cash collected at the door; seller dues statement explains commission, GST, TCS and fees.</p>
+      <p class="muted">Generated ${esc(new Date().toLocaleString("en-IN"))} from the BazarBee ops console. Cash collected at the door; seller dues statement explains commission, GST, TCS and fees.</p>
       <button class="noprint" onclick="window.print()" style="margin-top:16px;padding:6px 12px;">Print / Save as PDF</button>
       <script>setTimeout(function(){ try { window.print(); } catch (e) {} }, 300);</script>
       </body></html>`;
