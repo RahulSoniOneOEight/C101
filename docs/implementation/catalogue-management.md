@@ -16,8 +16,13 @@ edit, ranking editor, delete dialog and audit history — ship **English-only co
 the other BuildKart custom screens (Product Studio, Job prompts, Ops staff). The admin bundle
 registers only the upstream Mercur `en` translation set (`apps/admin/src/i18n/index.ts`); there is
 no Hindi resource for custom strings. Customer-facing bilingual copy stays in
-**Merchandising → Category presentation**, which stores separate `en-IN` / `hi-IN` documents and is
-unchanged by this scope. A Hindi admin bundle is a separate console-wide i18n project.
+**Catalog → Category presentation** (`/categories/presentation`), which stores separate `en-IN` /
+`hi-IN` documents and is unchanged by this scope. A Hindi admin bundle is a separate console-wide
+i18n project.
+
+All category-related modules live under **Catalog** only: **Categories** and **Category
+presentation** (moved out of Merchandising; old `/merchandising/category-presentation` and
+`/editorial/category-presentation` links redirect, preserving the query string).
 
 ## Categories and subcategories — Catalog -> Categories
 
@@ -39,11 +44,18 @@ storefront only shows two levels (top-level aisle → direct subcategories).
 
 ### Create a category or subcategory
 
+The modal header shows **Create category** (or **Add subcategory** when opened with a parent) and the
+form lists numbered steps: **1. Name the category · 2. Check the URL handle · 3. Choose top level or a
+parent category**. Fields follow that order — Name, URL handle, Parent category, Description, Advanced
+settings — so opening the parent picker never covers the Name or URL handle fields.
+
 1. **Catalog -> Categories -> Create** (or **[parent category] -> Add subcategory**, which opens the
    same form with the parent preselected via `?parent_category_id=`).
 2. Enter a name; the suggested URL handle can be edited (lowercase letters, numbers and single
-   hyphens; up to 120 characters). Optionally enter a description (up to 2000 characters); expand
-   **Advanced settings** for status or visibility.
+   hyphens; up to 120 characters) and explains that it becomes the storefront URL path. Keep
+   **Parent category** as **Top-level category (no parent)** for a main aisle, or choose a root to
+   make this a subcategory (heading switches to **New subcategory of …**). Optionally enter a
+   description (up to 2000 characters); expand **Advanced settings** for status or visibility.
 3. **Create subcategory / Create category**, or **Create & add another** for a subcategory to keep
    the parent and advanced settings, clear the name/handle and focus Name again.
 
@@ -187,7 +199,7 @@ reorder.
 |---|---|
 | Catalog -> Categories | the tree: list/filter/bulk, quick create, validated edit, ranking editor, impact-aware delete |
 | Category detail (sidebar) | Recent changes audit history |
-| Merchandising -> Category presentation | per-aisle label, supporting copy, description, icon, hero alt, banners; list actions and the editor header include **Preview on storefront** (`/search?cat=<handle>`) |
+| Catalog -> Category presentation | per-aisle label, supporting copy, description, icon, hero alt, banners; list actions and the editor header include **Preview on storefront** (`/search?cat=<handle>`). Lives at `/categories/presentation`; old `/merchandising/category-presentation` links redirect. |
 | Merchandising -> Banners | banner records, including category banners |
 | Merchandising -> Storefront layouts | product rails on the home page |
 | Merchandising -> Job prompts | the "Start with the job" chips (validated against live aisles) |

@@ -1,20 +1,14 @@
-import type { RouteConfig } from "@mercurjs/dashboard-sdk";
-import { ContentPropertyPage } from "../../content/content-property-page";
+import { Navigate, useSearchParams } from "react-router-dom";
 
 /**
- * Category presentation — per-aisle label, supporting copy, description, icon, hero alt and banners.
+ * Old location. Category presentation now lives under Catalog → Category presentation with the
+ * Categories module (`/categories/presentation`). Any bookmark, document or saved link to this
+ * path keeps working: the query string (locale, channel, view) is carried across unchanged.
  *
- * Categories are managed in one place: it belongs under Catalog (Catalogue), alongside Categories
- * and Collections, not under Merchandising. The URL path stays `/merchandising/category-presentation`
- * so existing bookmarks, content-model links and CMS editors keep working.
+ * No route config: this path is deliberately absent from the navigation.
  */
-// eslint-disable-next-line react-refresh/only-export-components
-export const config: RouteConfig = {
-  label: "Category presentation",
-  rank: 6,
-  nested: "/products",
-};
-
-export default function CategoryPresentationPage() {
-  return <ContentPropertyPage kind="category-editorial" />;
+export default function LegacyMerchandisingCategoryPresentationRedirect() {
+  const [searchParams] = useSearchParams();
+  const query = searchParams.toString();
+  return <Navigate to={`/categories/presentation${query ? `?${query}` : ""}`} replace />;
 }
