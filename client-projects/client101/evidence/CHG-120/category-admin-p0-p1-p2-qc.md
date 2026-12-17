@@ -53,6 +53,43 @@ production rollout.
   production medusa image did not include `ffeb808f` finance routes; rolling back would also roll
   those back.)
 
+## Follow-up UI / navigation fix (2026-12-17, commit `3d40e906`)
+
+User feedback after go-live: Categories/Category presentation appeared under both Catalog and
+Merchandising, and the Create category flow was unclear (the parent picker was the first field and
+its open menu covered Name/URL handle).
+
+- **Navigation**: Category presentation moved from Merchandising to **Catalog** alongside
+  Collections and Categories. New canonical route `/categories/presentation` (config
+  `nested: "/products"`); old `/merchandising/category-presentation` and
+  `/editorial/category-presentation` paths remain as redirects preserving the query string
+  (`locale`, `channel`, `view`). `content-model.ts` and `banner-model.ts` category-details links
+  updated. Merchandising now lists only Banners, Storefront layouts, Bought together, Job prompts.
+- **Create flow**: modal header **Create category** / **Add subcategory**; body heading **New
+  top-level category** (switches to **New subcategory of …** when a parent is chosen); numbered
+  steps line (**1. Name the category · 2. Check the URL handle · 3. Choose top level or a parent
+  category**); fields reordered to **Name → URL handle → Parent category → Description → Advanced
+  settings**; parent option renamed **Top-level category (no parent)** with clearer helper copy;
+  URL handle hint explains it becomes the storefront URL path. Opening the parent picker now only
+  overlays Description/Advanced, never Name or URL handle.
+- **QC**: admin typecheck pass, admin production build pass, admin bundle tests **18 pass, 0 fail**;
+  Playwright harness **108 checks: 104 pass, 0 fail, 4 info**, 0 page errors, 0 unhandled rejections.
+  New checks: **B2b** (numbered steps + Name → URL → Parent field order), **N1** (Category
+  presentation under Catalog between Categories and Inventory), **N2** (Merchandising no longer
+  lists Category presentation/Categories), **H4/H5** (legacy merchandising/editorial URLs redirect
+  preserving query). Screenshots reviewed: `03-create-root`, `03a-create-parent-open`,
+  `35-nav-catalog-category-presentation`, `36-nav-merchandising-without-categories`.
+- **Live deployment**: commit `3d40e906` was built as `bazarbee-prod-medusa:3d40e906-catflow` and
+  also landed inside the parallel finance/e-invoice release image
+  **`bazarbee-prod-medusa:dac85f0e-einv`** (descendant of `3d40e906`). Production was pinned to
+  `dac85f0e-einv` for `medusa-api` + `medusa-worker` at 2026-12-17 20:59 UTC (with matching
+  `experience-api:dac85f0e-einv`). Post-deploy verification on the live container: served bundle
+  `mercur-admin-C3enabkF.js` contains `New top-level category`, `1. Name the category`,
+  `Top-level category (no parent)`, `/categories/presentation`; old `Choose the parent here` is
+  absent; `/dashboard/` index 200 with all 11 assets 200; no API/worker errors;
+  `https://api.gobazarbee.com/health` 200; `https://ops.gobazarbee.com/dashboard/login` 302 to
+  Cloudflare Access. Current production medusa pin: `bazarbee-prod-medusa:dac85f0e-einv`.
+
 ## Scope
 
 All P0, P1 and P2 findings from the category/subcategory creation & edit flow QC and the independent
@@ -247,5 +284,7 @@ Screenshots reviewed (in `C:\Users\LENOVO\AppData\Local\Temp\opencode\catfixqc\`
 - Commits: `f079d7bd` (implementation), `ba83dcc0` (docs), `e23d7140` (read-only detail menu guard +
   English-only copy scope), `fbb361ac` (real-rehearsal fixes: validatedBody sync, transactional
   reorder, path normalization, tests, docs) on `feat/product-media-upload`.
-- Production tag: `bazarbee-prod-medusa:067d0de3-fin` (descendant of `fbb361ac`), pinned
-  2026-12-17 20:24 UTC; previous medusa tag `bazarbee-prod-medusa:673da5f4-pickup5`.
+- Production tag initially `bazarbee-prod-medusa:067d0de3-fin` (descendant of `fbb361ac`), pinned
+  2026-12-17 20:24 UTC; current production tag since 20:59 UTC is
+  `bazarbee-prod-medusa:dac85f0e-einv`, a descendant of `3d40e906` (follow-up UI/navigation fix)
+  and `fbb361ac`; original pre-CHG-120 tag `bazarbee-prod-medusa:673da5f4-pickup5`.

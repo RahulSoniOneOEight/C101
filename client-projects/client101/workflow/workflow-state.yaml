@@ -1394,11 +1394,16 @@ active_changes:
   production_release:
     status: deployed-verified
     deployed_at_utc: '2026-12-17T20:24:00Z'
-    image: bazarbee-prod-medusa:067d0de3-fin
+    followup_deployed_at_utc: '2026-12-17T20:59:00Z'
+    image: bazarbee-prod-medusa:dac85f0e-einv
+    initial_image: bazarbee-prod-medusa:067d0de3-fin
+    follows_up_commit: 3d40e906
     previous_image: bazarbee-prod-medusa:673da5f4-pickup5
     services: medusa-api, medusa-worker
-    approval_source: chat-can-push-and-make-live
+    approval_source: chat-can-push-and-make-live + post-launch UI feedback
     note: >-
-      Converged with parallel finance deploy on 067d0de3-fin (descendant of fbb361ac; verified to
-      contain CHG-120 admin/API artifacts). Medusa api+worker healthy; public api/web 200;
-      ops/seller 302 to Cloudflare Access; no production DB writes for QC.
+      CHG-120 live at 20:24 UTC; follow-up commit 3d40e906 (Category presentation under Catalog;
+      clearer create flow) included in dac85f0e-einv pinned at 20:59 UTC. Live bundle
+      mercur-admin-C3enabkF.js verified with new flow/route markers; old copy absent; api+worker
+      healthy, no errors; public api/web 200; ops login 302; no production DB writes for QC.
+    followup_qc: 104-pass-0-fail-4-info (108 checks); admin_tests 18-pass; admin_build pass

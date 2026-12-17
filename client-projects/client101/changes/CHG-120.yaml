@@ -1,5 +1,5 @@
 change_id: CHG-120
-revision: 3
+revision: 4
 status: production-deployed-verified
 request: >-
   Fix all P0, P1 and P2 findings from the category and subcategory creation/edit flow QC and
@@ -40,6 +40,12 @@ scope_lock:
   - services/backend/apps/admin/src/routes/categories/**
   - services/backend/apps/admin/src/routes/content/content-property-page.tsx
   - services/backend/apps/admin/src/routes/content/[kind]/[documentId]/page.tsx
+  - services/backend/apps/admin/src/routes/content/content-model.ts
+  - services/backend/apps/admin/src/routes/content/banner-studio/banner-model.ts
+  - services/backend/apps/admin/src/routes/editorial/category-presentation/page.tsx
+  - services/backend/apps/admin/src/routes/merchandising/category-presentation/page.tsx
+  - services/backend/apps/admin/src/routes/merchandising/page.tsx
+  - services/backend/apps/admin/src/routes/categories/presentation/page.tsx
   - services/backend/apps/admin/src/widgets/category-audit-history.tsx
   - services/backend/apps/admin/src/widgets/category-detail-permission-guard.tsx
   - services/backend/apps/admin/tests/category-organizer-model.test.ts
@@ -92,14 +98,21 @@ preview_result:
 production_release:
   status: deployed-verified
   deployed_at_utc: '2026-12-17T20:24:00Z'
-  image: bazarbee-prod-medusa:067d0de3-fin
+  followup_deployed_at_utc: '2026-12-17T20:59:00Z'
+  image: bazarbee-prod-medusa:dac85f0e-einv
+  follows_up_commit: 3d40e906
+  initial_image: bazarbee-prod-medusa:067d0de3-fin
   previous_image: bazarbee-prod-medusa:673da5f4-pickup5
-  services: medusa-api, medusa-worker (no other services touched)
+  services: medusa-api, medusa-worker (no other services touched by this change)
   note: >-
-    Built bazarbee-prod-medusa:eef59425-catadmin from eef59425 (including CHG-120 + ffeb808f finance
-    routes); a parallel finance deploy built 067d0de3-fin and the two compose runs collided. Converged
-    on 067d0de3-fin (descendant of fbb361ac, verified to contain CHG-120 admin/API artifacts and
-    vendor seller origin). Both medusa services healthy; admin assets served with CHG-120 markers;
-    public api/web 200, ops/seller 302 to Cloudflare Access; no DB writes made for QC.
-  rollback: pin PROD_MEDUSA_IMAGE=bazarbee-prod-medusa:673da5f4-pickup5 and recreate medusa-api + medusa-worker (also rolls back ffeb808f finance routes)
+    CHG-120 first went live at 20:24 UTC via 067d0de3-fin (converged with parallel finance deploy).
+    Follow-up commit 3d40e906 moved Category presentation from Merchandising to Catalog
+    (/categories/presentation with legacy redirects), clarified the create flow (numbered steps,
+    Name -> URL handle -> Parent order, clearer copy/labels). Post-launch feedback from user; built
+    as 3d40e906-catflow and included in the parallel finance release dac85f0e-einv (descendant of
+    3d40e906), which pinned medusa-api + medusa-worker at 20:59 UTC. Live bundle
+    mercur-admin-C3enabkF.js verified to contain the new create flow and /categories/presentation
+    route, old copy absent; API/worker healthy, no errors, public api/web 200, ops login 302.
+  followup_qc: 104-pass-0-fail-4-info (108 checks); admin tests 18-pass; admin build pass
+  rollback: pin PROD_MEDUSA_IMAGE=bazarbee-prod-medusa:673da5f4-pickup5 and recreate medusa-api + medusa-worker (also rolls back ffeb808f+ finance routes); previous medusa tag before follow-up was b351e63e-ledger
 evidence: client-projects/client101/evidence/CHG-120/category-admin-p0-p1-p2-qc.md

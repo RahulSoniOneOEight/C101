@@ -9,7 +9,7 @@ subcategories, 22 live categories in total**, no grandchildren. Some older top-l
 contain `&` (for example `seeds-&-fertilizers`); those legacy handles stay valid while unchanged.
 
 The quick-create flow was first released on 2026-12-08 (`bazarbee-prod-medusa:5297dd36-catflow`).
-The P0/P1/P2 admin hardening described below (CHG-120) is **live in production** since 2026-12-17 20:24 UTC (`bazarbee-prod-medusa:067d0de3-fin`, which includes commit `fbb361ac`).
+The P0/P1/P2 admin hardening described below (CHG-120) is **live in production** since 2026-12-17 20:24 UTC; the current production medusa tag is `bazarbee-prod-medusa:dac85f0e-einv` (includes `fbb361ac` and the 20:59 UTC follow-up `3d40e906`).
 
 **Language scope (explicit):** the custom ops-console screens — Catalog → Categories list, create,
 edit, ranking editor, delete dialog and audit history — ship **English-only copy**, consistent with
@@ -221,13 +221,17 @@ reorder.
   The rehearsal fixed three issues found only against real middleware/DB: normalized payloads must be
   written to `req.validatedBody`, transactional reorder replaces the rank-shifting module batch, and
   empty `mpath` values left by move-to-top are repaired.
-  Production release: `bazarbee-prod-medusa:067d0de3-fin` (descendant of CHG-120 commit `fbb361ac`,
-  converged with a parallel finance deploy; includes `ffeb808f` finance routes) pinned for
-  `medusa-api` and `medusa-worker`; previous tag `673da5f4-pickup5`. Post-deploy checks: both
-  containers healthy, no API/worker errors, served admin chunk carries the CHG-120 screens/guard,
-  API category routes built, new routes return 401 unauthenticated as expected, public api/web 200,
-  ops/seller 302 to Cloudflare Access, 22 live categories unchanged. No production DB writes were
-  made for QC; audit table is created on first category write.
+  Production release: first live as `bazarbee-prod-medusa:067d0de3-fin` (descendant of CHG-120
+  commit `fbb361ac`, converged with a parallel finance deploy; includes `ffeb808f` finance routes)
+  at 20:24 UTC; current tag since 20:59 UTC is **`bazarbee-prod-medusa:dac85f0e-einv`** (includes
+  follow-up `3d40e906`: Category presentation moved from Merchandising to Catalog at
+  `/categories/presentation` with legacy redirects; create flow clarified with numbered steps and
+  Name → URL handle → Parent field order). Follow-up QC: 108 checks (104 pass, 0 fail, 4 info),
+  admin tests 18 pass, admin build pass. Post-deploy checks: both containers healthy, no
+  API/worker errors, served admin chunk carries the CHG-120 screens/guard and new create
+  flow/route, API category routes built, new routes return 401 unauthenticated as expected, public
+  api/web 200, ops/seller 302 to Cloudflare Access, 22 live categories unchanged. No production DB
+  writes were made for QC; audit table is created on first category write.
 - **2026-12-08 (`bazarbee-prod-medusa:5297dd36-catflow`)** — quick-create flow: parent-first form,
   Add subcategory widget, duplicate warnings, Create & add another, read-only category reference
   extension with direct children and ranks. Original verification: disposable Postgres/Redis
