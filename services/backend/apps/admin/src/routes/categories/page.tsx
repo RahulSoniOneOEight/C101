@@ -439,6 +439,7 @@ export default function CategoriesListPage() {
                           <Link
                             to={`/categories/${encodeURIComponent(node.id)}`}
                             className="cat-name-link"
+                            title={node.name}
                           >
                             {node.name}
                           </Link>

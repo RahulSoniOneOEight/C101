@@ -237,7 +237,7 @@ export function CategoryOrganizer({ focusId, backTo }: { focusId?: string; backT
                       <div className="cat-org-root-row">
                         <span className="cat-org-index" aria-hidden="true">{rootIndex + 1}</span>
                         <div className="cat-org-main">
-                          <span className="cat-org-name" data-testid={`organizer-name-${root.id}`}>{root.name}</span>
+                          <span className="cat-org-name" title={root.name} data-testid={`organizer-name-${root.id}`}>{root.name}</span>
                           <span className={`cat-badge ${root.is_active ? "is-green" : "is-red"}`}>
                             {root.is_active ? "Active" : "Inactive"}
                           </span>
@@ -314,7 +314,7 @@ export function CategoryOrganizer({ focusId, backTo }: { focusId?: string; backT
                               >
                                 <span className="cat-org-main">
                                   <span className="cat-org-child-dot" aria-hidden="true" />
-                                  <span className="cat-org-name" data-testid={`organizer-name-${child.id}`}>{child.name}</span>
+                                  <span className="cat-org-name" title={child.name} data-testid={`organizer-name-${child.id}`}>{child.name}</span>
                                   <span className={`cat-badge ${child.is_active ? "is-green" : "is-red"}`}>
                                     {child.is_active ? "Active" : "Inactive"}
                                   </span>

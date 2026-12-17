@@ -11,6 +11,14 @@ contain `&` (for example `seeds-&-fertilizers`); those legacy handles stay valid
 The quick-create flow was first released on 2026-12-08 (`bazarbee-prod-medusa:5297dd36-catflow`).
 The P0/P1/P2 admin hardening described below (CHG-120) is implemented locally and pending deploy.
 
+**Language scope (explicit):** the custom ops-console screens — Catalog → Categories list, create,
+edit, ranking editor, delete dialog and audit history — ship **English-only copy**, consistent with
+the other BuildKart custom screens (Product Studio, Job prompts, Ops staff). The admin bundle
+registers only the upstream Mercur `en` translation set (`apps/admin/src/i18n/index.ts`); there is
+no Hindi resource for custom strings. Customer-facing bilingual copy stays in
+**Merchandising → Category presentation**, which stores separate `en-IN` / `hi-IN` documents and is
+unchanged by this scope. A Hindi admin bundle is a separate console-wide i18n project.
+
 ## Categories and subcategories — Catalog -> Categories
 
 The console manages a Medusa category tree: a category with a parent is a subcategory, and the
