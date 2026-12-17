@@ -5683,22 +5683,49 @@ async function handle(req: Request, url: URL, cid: string): Promise<Response> {
           actorEmail: auth.actor.email,
           reason: baseReason,
         });
-        const warning = await syncOpsStaff(created);
-        if (warning) return back("error", warning);
-        const mercur = await createMercurInvite(created.email);
-        if (mercur.status === "created") {
+        const [warning, mercur, emailWarning] = await Promise.all([
+          syncOpsStaff(created),
+          createMercurInvite(created.email),
+          sendStaffInviteEmail({ email: created.email, name: created.name }),
+        ]);
+        if (created.roles.includes("super_admin")) {
+          alertPrivilegeChange({
+            action: "super_admin granted (second approval)",
+            actor: auth.actor.email,
+            target: created.email,
+            detail: `Approved request ${request.id} by ${request.requestedBy}; roles: ${created.roles.join(", ")}`,
+          });
+        }
+        const mercurDetail =
+          mercur.status === "created"
+            ? inviteCreatedDetail(mercur.id, mercur.replacedInviteIds)
+            : mercur.status === "failed"
+              ? `Mercur invite failed: ${mercur.error}. Create the user in Mercur manually.`
+              : "Mercur invite automation is not configured; create the user in Mercur manually.";
+        if (warning) {
           return renderStaffPage(auth.actor, {
-            message: `Approved: ${created.email} created and synced.`,
+            message: `Approved: ${created.email} created.`,
+            report: [
+              { label: "cloudflare groups", ok: false, detail: warning },
+              { label: "mercur invite", ok: mercur.status === "created", detail: mercurDetail },
+              {
+                label: "invite email",
+                ok: !emailWarning,
+                detail: emailWarning ?? "sent",
+              },
+            ],
             inviteEmail: created.email,
-            inviteUrl: mercur.url,
+            inviteUrl: mercur.status === "created" ? mercur.url : undefined,
           });
         }
         return renderStaffPage(auth.actor, {
           message: `Approved: ${created.email} created and synced.`,
+          inviteEmail: created.email,
+          inviteUrl: mercur.status === "created" ? mercur.url : undefined,
           inviteWarning:
-            mercur.status === "failed"
-              ? `Mercur invite failed: ${mercur.error}. Create the user in Mercur manually.`
-              : "Mercur invite automation is not configured; create the user in Mercur manually.",
+            mercur.status !== "created"
+              ? mercurDetail
+              : emailWarning ?? undefined,
         });
       }
       if (request.action === "roles") {
@@ -5724,6 +5751,14 @@ async function handle(req: Request, url: URL, cid: string): Promise<Response> {
         const updated = result.staff;
         const warning = await syncOpsStaff(updated);
         if (warning) return back("error", warning);
+        if (roles.includes("super_admin")) {
+          alertPrivilegeChange({
+            action: "operator roles changed (second approval)",
+            actor: auth.actor.email,
+            target: updated.email,
+            detail: `Approved request ${request.id} by ${request.requestedBy}; roles: ${updated.roles.join(", ") || "(none)"}`,
+          });
+        }
         return back("message", `Approved: roles updated for ${updated.email}.`);
       }
       if (request.action === "status") {

@@ -3,26 +3,29 @@ import type { OpsStaff } from "./ops-staff.js";
 /**
  * Staff management approval policy.
  *
- * The operator directory is maintained by a single active superadmin: invite, role change,
- * disable/enable and TOTP reset all apply immediately, including for `super_admin` targets and
- * when granting `super_admin`.
+ * Granting or removing `super_admin` is the one change a single operator must not make alone:
+ * `create` and `roles` requests that touch `super_admin` need a second active super_admin to
+ * approve them (`/ops/staff/approvals`, requester can never approve their own request).
+ *
+ * Everything else — ordinary role changes, disable/enable, TOTP reset, invite reissue — applies
+ * immediately; the audit trail records actor and reason.
  *
  * Lockout safety is separate from approval and lives in `superadminChangeGuard`
  * (`index.ts`): nobody can disable or demote themselves, and the last active superadmin cannot be
- * disabled or demoted. That guard is what keeps a one-person policy safe.
- *
- * The second-approval machinery (`ops_staff_request`, `/ops/staff/approvals`) is retained so the
- * policy can be reinstated without a schema or route change. No requests are created while this
- * returns false.
+ * disabled or demoted.
  */
 
 export type OpsStaffAction = "create" | "roles" | "status" | "reset_totp";
 
 export function needsSecondApproval(
-  _action: OpsStaffAction,
-  _target: OpsStaff | null,
-  _roles: readonly string[] = [],
+  action: OpsStaffAction,
+  target: OpsStaff | null,
+  roles: readonly string[] = [],
 ): boolean {
+  if (action === "create") return roles.includes("super_admin");
+  if (action === "roles") {
+    return roles.includes("super_admin") || Boolean(target?.roles.includes("super_admin"));
+  }
   return false;
 }
 

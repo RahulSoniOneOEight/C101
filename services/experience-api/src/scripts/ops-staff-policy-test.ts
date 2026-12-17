@@ -3,8 +3,9 @@ import { needsSecondApproval, superadminChangeError } from "../auth/ops-staff-po
 import type { OpsStaff } from "../auth/ops-staff.js";
 
 /**
- * Approval policy: one active superadmin is enough for every staff action, including creating,
- * promoting, disabling and resetting the authenticator of a super_admin.
+ * Approval policy: granting or removing super_admin needs a second active super_admin to
+ * approve it. Every other staff action — ordinary role change, disable/enable, TOTP reset,
+ * invite reissue — applies immediately and is recorded in the audit trail.
  *
  * Lockout protection is covered by `superadminChangeGuard` in `index.ts` and is not an approval:
  * the last active superadmin cannot be disabled or demoted, and nobody can do either to
@@ -37,27 +38,28 @@ const operator: OpsStaff = {
   roles: ["marketplace_operator"],
 };
 
-assert.equal(needsSecondApproval("create", null, ["super_admin"]), false);
+assert.equal(needsSecondApproval("create", null, ["super_admin"]), true);
 assert.equal(needsSecondApproval("create", null, ["marketplace_operator"]), false);
 assert.equal(needsSecondApproval("create", null, []), false);
 
-assert.equal(needsSecondApproval("roles", superadmin, ["super_admin"]), false);
-assert.equal(needsSecondApproval("roles", operator, ["super_admin"]), false);
-assert.equal(needsSecondApproval("roles", superadmin, ["marketplace_operator"]), false);
+assert.equal(needsSecondApproval("roles", superadmin, ["super_admin"]), true);
+assert.equal(needsSecondApproval("roles", operator, ["super_admin"]), true);
+assert.equal(needsSecondApproval("roles", superadmin, ["marketplace_operator"]), true);
+assert.equal(needsSecondApproval("roles", operator, ["marketplace_operator"]), false);
 
 assert.equal(needsSecondApproval("status", superadmin), false);
 assert.equal(needsSecondApproval("reset_totp", superadmin), false);
 
-// The policy is action-independent and must not silently start requiring approval again.
+// Super-admin grants and removals need a second approver; nothing else does.
 for (const action of ["create", "roles", "status", "reset_totp"] as const) {
   assert.equal(
     needsSecondApproval(action, superadmin, ["super_admin"]),
-    false,
-    `${action} must not require a second approval`,
+    action === "create" || action === "roles",
+    `${action} second-approval expectation`,
   );
 }
 
-console.log("PASS one-superadmin approval policy: no staff action requires a second approval");
+console.log("PASS super_admin changes require a second approval; other staff actions stay immediate");
 
 /*
  * Lockout rail. Approval was removed, so these two rules are now the only protection against
