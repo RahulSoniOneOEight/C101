@@ -1269,3 +1269,23 @@ active_changes:
   production_release:
     status: not-deployed
     reason: Awaiting explicit approval; requires medusa rebuild (API + admin/vendor dashboards).
+
+- change_id: CHG-117
+  status: implemented-local-qc-awaiting-release-approval
+  approval_required: true
+  implementation_authorized: true
+  production_release_authorized: false
+  scope: product-studio-overview-edit-actions
+  related: [CHG-114, CHG-115, CHG-116]
+  lane: A
+  proposal: client-projects/client101/changes/CHG-117.yaml
+  evidence: client-projects/client101/evidence/CHG-117/overview-edit-actions-qc.md
+  qc:
+    admin_build: pass
+    vendor_build: pass
+    admin_studio_media_harness: pass-with-overview-edit-checks
+    vendor_studio_harness: pass-with-overview-edit-check
+    page_errors: 0
+  production_release:
+    status: not-deployed
+    reason: Awaiting explicit approval; requires medusa rebuild (admin/vendor dashboards bundled).

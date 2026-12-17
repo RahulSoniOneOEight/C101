@@ -1,0 +1,46 @@
+change_id: CHG-117
+revision: 1
+status: implemented-local-qc-awaiting-release-approval
+request: >-
+  Add Edit buttons in the Product Studio Overview leading to the respective edit space.
+type: product-studio-overview-edit-actions
+related:
+- CHG-114
+- CHG-115
+- CHG-116
+requested_by: human-requester
+requested_at_utc: '2026-12-17'
+approval_required: true
+implementation_authorized: true
+production_release_authorized: false
+
+lane: A
+environment: local-preview
+scope_lock:
+  allowed_paths:
+  - services/backend/apps/admin/src/routes/product-studio/studio-form.tsx
+  - services/backend/apps/vendor/src/routes/product-studio/studio-form.tsx
+  - client-projects/client101/changes/CHG-117.yaml
+  - client-projects/client101/evidence/CHG-117/overview-edit-actions-qc.md
+  - client-projects/client101/workflow/workflow-state.yaml
+
+outcome:
+  - Overview Media section now has an Edit button; it switches to Variants & offers, opens the first SKU with media (or the first SKU), and scrolls to the SKU media editor.
+  - Overview inline sections (Product details, Organisation, Specifications, Search listing) now have an Edit button that opens the section, scrolls to it and focuses its first field.
+  - Added in both Admin Product Studio and Seller Product Studio; section header action is placed beside Save when present.
+
+verification_plan:
+  - Admin and vendor production-mode builds.
+  - Playwright admin Studio harness from Overview (inline Edit + Media Edit) and vendor Studio harness (Overview Media Edit).
+  - Confirm zero page/console errors.
+
+preview_result:
+  admin_build: pass
+  vendor_build: pass
+  admin_studio_media_harness: pass (0a inline Edit, 0b Media Edit, existing 3 checks)
+  vendor_studio_harness: pass (overview Media Edit + 3 existing checks)
+  page_errors: 0
+production_release:
+  status: not-deployed
+  reason: Awaiting explicit deploy approval; requires medusa rebuild (admin/vendor dashboards bundled).
+evidence: client-projects/client101/evidence/CHG-117/overview-edit-actions-qc.md

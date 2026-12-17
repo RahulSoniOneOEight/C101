@@ -548,6 +548,8 @@ function Section({
   ignoreStoredState = false,
   attention,
   summary,
+  inlineEdit = false,
+  onEdit,
   children,
 }: {
   id?: string;
@@ -559,6 +561,8 @@ function Section({
   ignoreStoredState?: boolean;
   attention?: string;
   summary?: string;
+  inlineEdit?: boolean;
+  onEdit?: () => void;
   children: React.ReactNode;
 }) {
   const saveContext = useContext(StudioSaveContext);
@@ -585,6 +589,18 @@ function Section({
       }
       return next;
     });
+  };
+  const startInlineEdit = () => {
+    setOpen(true);
+    if (storageKey) window.sessionStorage.setItem(storageKey, "open");
+    window.setTimeout(() => {
+      const root = id ? document.getElementById(id) : null;
+      root?.scrollIntoView({ behavior: "smooth", block: "start" });
+      const field = root?.querySelector<HTMLElement>(
+        "input:not([type='hidden']), textarea, select",
+      );
+      field?.focus({ preventScroll: true });
+    }, 80);
   };
   return (
     <section
@@ -645,6 +661,17 @@ function Section({
           onClick={() => saveSection.onSave()}
         >
           Save
+        </Button>
+      ) : null}
+      {onEdit || inlineEdit ? (
+        <Button
+          size="small"
+          type="button"
+          variant="secondary"
+          data-testid={id ? `${id}-edit` : undefined}
+          onClick={onEdit ?? startInlineEdit}
+        >
+          Edit
         </Button>
       ) : null}
       </div>
@@ -2769,6 +2796,22 @@ export function ProductStudioForm({
     }
   };
 
+  const editMedia = () => {
+    if (variants.length === 0) return;
+    const withMedia = variants.findIndex(
+      (variant) =>
+        (variant.images ?? []).some((value) => value.trim()) ||
+        Boolean(variant.video_url.trim()),
+    );
+    setOpenVariantIndex(withMedia >= 0 ? withMedia : 0);
+    navigateView("variants");
+    window.setTimeout(() => {
+      const target =
+        document.getElementById("studio-variant-media") ??
+        document.getElementById("studio-variants");
+      target?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }, 250);
+  };
   const previewTitle = form.title.trim() || "Untitled product";
   const previewCategory =
     meta.data?.categories.find((category) => category.id === form.category_id)
@@ -2935,6 +2978,7 @@ export function ProductStudioForm({
               defaultOpen
               ignoreStoredState={!productId}
               summary={sectionOneDone ? "✓ Complete" : "Needs title and category"}
+              inlineEdit
             >
               <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
                 <div className="md:col-span-2">
@@ -2984,6 +3028,7 @@ export function ProductStudioForm({
               defaultOpen={false}
               ignoreStoredState={!productId}
               summary={coverImage ? "Cover set" : "No cover"}
+              onEdit={editMedia}
             >
               <div className="flex flex-wrap items-start gap-4">
                 {coverImage ? (
@@ -3022,6 +3067,7 @@ export function ProductStudioForm({
               defaultOpen={false}
               ignoreStoredState={!productId}
               summary={form.category_id ? "Category set" : "Category required"}
+              inlineEdit
             >
               <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
                 <Field label="Category" required>
@@ -3160,6 +3206,7 @@ export function ProductStudioForm({
                   ? `${tags.length} tag${tags.length === 1 ? "" : "s"}`
                   : "Optional"
               }
+              inlineEdit
             >
               <div className="flex flex-wrap gap-2">
                 {tags.map((tag) => (
@@ -3242,6 +3289,7 @@ export function ProductStudioForm({
                   ? `${validSpecs.length} value${validSpecs.length === 1 ? "" : "s"}`
                   : "Optional"
               }
+              inlineEdit
             >
               <div className="flex flex-col gap-2">
                 {specs.map((spec, index) => (
@@ -3673,7 +3721,11 @@ export function ProductStudioForm({
                             placeholder="What the buyer should see for this variant"
                           />
                         </label>
-                        <div className="flex flex-col gap-2 rounded-lg border border-ui-border-base p-3 md:col-span-2">
+                        <div
+                          id="studio-variant-media"
+                          data-testid="studio-variant-media"
+                          className="flex flex-col gap-2 rounded-lg border border-ui-border-base p-3 md:col-span-2"
+                        >
                           <span className="text-xs font-medium text-ui-fg-base">
                             SKU media — up to 3 image URLs + 1 video URL
                           </span>
