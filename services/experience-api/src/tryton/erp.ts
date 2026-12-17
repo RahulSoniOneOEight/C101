@@ -665,6 +665,7 @@ export class TrytonErp {
       quantity,
       company,
       postValuation: true,
+      includePricing: false,
     });
     return {
       moveId: move.moveId,
@@ -907,6 +908,7 @@ export class TrytonErp {
     costPrice?: string;
     postValuation?: boolean;
     originMoveId?: number;
+    includePricing?: boolean;
   }): Promise<{ moveId: number; state: string; quantity: number }> {
     const unit = await this.uomId();
     const currencies = await this.client.search(
@@ -916,6 +918,7 @@ export class TrytonErp {
     );
     const currency = currencies.length ? currencies[0] : 1;
     const today = new Date().toISOString().slice(0, 10);
+    const includePricing = input.includePricing !== false;
     const moveId = await this.client.create("stock.move", {
       product: input.product,
       from_location: input.fromLocation,
@@ -923,9 +926,8 @@ export class TrytonErp {
       quantity: Math.abs(input.quantity),
       unit,
       company: input.company,
-      currency,
-      unit_price: 0,
-      ...(input.costPrice !== undefined && input.costPrice !== ""
+      ...(includePricing ? { currency, unit_price: 0 } : {}),
+      ...(includePricing && input.costPrice !== undefined && input.costPrice !== ""
         ? { cost_price: input.costPrice }
         : {}),
       effective_date: today,
