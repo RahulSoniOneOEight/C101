@@ -1314,3 +1314,29 @@ active_changes:
       uploads), 4.0s MP4 dummy video uploaded; API detail/list confirm images=3 and video duration
       4 with poster=image1; live PDP has gallery + 4 thumbnails; asset URLs return 200.
     checks: pin-guard-ok; compose-config-ok; api-health-200; medusa-api-healthy; medusa-worker-running; restarts-0; admin-vendor-bundles-contain-studio-variant-media
+
+- change_id: CHG-118
+  status: preview-verified-awaiting-deploy-approval
+  approval_required: true
+  implementation_authorized: true
+  production_release_authorized: false
+  approved_by: human-requester
+  approved_at_utc: '2026-12-17'
+  approval_source: chat-can-do-p0-fixed
+  scope: pdp-gallery-scroll-p0
+  related: [CHG-114, CHG-117]
+  lane: A
+  proposal: client-projects/client101/changes/CHG-118.yaml
+  evidence: client-projects/client101/evidence/CHG-118/pdp-gallery-scroll-p0.md
+  qc:
+    web_typecheck: pass
+    web_build: pass
+    pdp_qc_viewports: 10
+    page_errors: 0
+    horizontal_overflow: none
+    gallery_interactions: pass-all-viewports
+    regression_smoke: 20-checks-200-0-errors
+    screenshots_reviewed: yes
+  production_release:
+    status: pending-human-approval
+    note: web image rebuild/deploy (bazarbee-prod-web) requires explicit approval; prod untouched

@@ -1,0 +1,54 @@
+change_id: CHG-118
+revision: 1
+status: preview-verified-awaiting-deploy-approval
+request: >-
+  Implement the P0 fixes from the live PDP gallery and scroll benchmark on
+  /products/prod_01M98KPG4KAKTZCC1V88HWHB6Y: mobile first-screen product context,
+  desktop sticky/fold gallery fit, and fixed-overlay collisions.
+type: pdp-gallery-scroll-p0
+related:
+- CHG-114
+- CHG-117
+requested_by: human-requester
+requested_at_utc: '2026-12-17'
+approval_required: true
+implementation_authorized: true
+production_release_authorized: false
+approval_source: chat-can-do-p0-fixed
+
+lane: A
+environment: local-production-build-preview
+scope_lock:
+  allowed_paths:
+  - apps/web/app/globals.css
+  - client-projects/client101/changes/CHG-118.yaml
+  - client-projects/client101/evidence/CHG-118/pdp-gallery-scroll-p0.md
+  - client-projects/client101/workflow/workflow-state.yaml
+
+outcome:
+  - Mobile/tablet PDP (<=1024px) shows category eyebrow, H1, variants, price and stock before the gallery; buy box, save row, assurance, description and fulfilment follow.
+  - On <=900px PDP the promo strip and top mobile search are hidden (the bottom tabbar already carries Search) and the breadcrumb collapses to one line; 901-1024 keeps the search row.
+  - Mobile thumbs are 64px with an 8px gap, so four thumbs stay in one row down to 320px and clear the chat launcher.
+  - Desktop gallery is capped to viewport height (clamp(280px, 100vh - 376px, 100%)) so stage, thumbs and assurance fit above the fold at 1280x720, 1366x768, 1440x900 and 1920x1080; short-desktop --header-h matches the real 91px header.
+  - Short desktop (<=820px height) clamps the product lede to 3 lines and tightens buy-box spacing so Add to cart / Buy now are visible at 1280x720 and 1366x768.
+  - Chat launcher collapses to a 47px icon bubble below 1600px, floats above the mobile tabbar at <=900px, and a PDP-only 72px right gutter at 1025-1366px keeps it clear of buy-box controls.
+
+verification_plan:
+  - npm run typecheck and npm run build in apps/web (EXPERIENCE_API_BASE_URL=https://api.gobazarbee.com).
+  - Production-build Playwright QC at 1920x1080, 1600x900, 1440x900, 1366x768, 1280x720, 960x900, 768x1024, 390x844, 360x800, 320x640.
+  - Sticky probes, gallery/video interaction, FAB overlap sampling, horizontal overflow, console errors.
+  - Regression smoke on /, /search, /trade, /trade/pdp/<id>, /cart at 1280x720, 1440x900, 768x1024, 390x844.
+
+preview_result:
+  typecheck: pass
+  build: pass
+  pdp_qc: pass (10 viewports, 0 console/page errors, no horizontal overflow)
+  interactions: thumb switch + video tab pass on every viewport
+  regression_smoke: 20 route-viewport checks HTTP 200, 0 console/page errors
+  screenshots_reviewed: yes
+production_release:
+  status: pending-human-approval
+  note: >-
+    Web container image rebuild + deploy (bazarbee-prod-web) requires explicit human
+    approval. Production was not modified by this change.
+evidence: client-projects/client101/evidence/CHG-118/pdp-gallery-scroll-p0.md
