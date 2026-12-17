@@ -90,6 +90,10 @@ export default defineConfig(({ mode }) => {
           // so they are also the ones worth keeping in the browser cache.
           manualChunks(id) {
             if (!id.includes("node_modules")) return;
+            // The prebuilt Mercur admin package is one ~6 MB chunk. Keeping it in its own
+            // content-hashed file means it only changes when Mercur changes: app-only releases
+            // reuse the browser's immutable copy instead of re-downloading the whole console.
+            if (id.includes("@mercurjs/admin") || id.includes("@mercurjs/dashboard-shared")) return "mercur-admin";
             if (id.includes("node_modules/react-router")) return "react-router";
             if (id.includes("node_modules/react-dom")) return "react";
             if (id.includes("node_modules/react/")) return "react";

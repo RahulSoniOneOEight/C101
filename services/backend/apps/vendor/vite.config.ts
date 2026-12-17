@@ -82,6 +82,9 @@ export default defineConfig(({ mode }) => {
           // in the entry chunk and stay cached across deploys.
           manualChunks(id) {
             if (!id.includes("node_modules")) return;
+            // The prebuilt Mercur vendor package is one ~6 MB chunk. Its own content-hashed file
+            // only changes when Mercur changes, so app-only releases reuse the cached copy.
+            if (id.includes("@mercurjs/vendor") || id.includes("@mercurjs/dashboard-shared")) return "mercur-vendor";
             if (id.includes("node_modules/react-router")) return "react-router";
             if (id.includes("node_modules/react-dom")) return "react";
             if (id.includes("node_modules/react/")) return "react";
