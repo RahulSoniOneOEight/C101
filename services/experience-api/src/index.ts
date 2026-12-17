@@ -65,6 +65,12 @@ import {
   type GstReturnsReport,
 } from "./finance/gst-returns.js";
 import {
+  buildAccountLedger,
+  buildVoucherDetail,
+  type LedgerLineInput,
+  type VoucherLineInput,
+} from "./finance/ledger.js";
+import {
   generatePickupOtp,
   hashPickupOtp,
   maskBuyerEmail,
@@ -4590,6 +4596,26 @@ async function loadGstReturnsPack(input: {
   return { report, orderGroupsScanned: groups.length, productLookups };
 }
 
+/** Resolve a Tryton company id by the company party name. */
+async function resolveTrytonCompanyId(
+  client: ReturnType<typeof trytonCompanies.clientFor>,
+  companyName: string,
+): Promise<number | null> {
+  const partyIds = await client.search("party.party", [["name", "=", companyName]], 5);
+  for (const partyId of partyIds) {
+    const companyIds = await client.search("company.company", [["party", "=", partyId]], 1);
+    if (companyIds.length) return companyIds[0];
+  }
+  return null;
+}
+
+/** Last calendar day of a YYYY-MM period. */
+function lastDayOfPeriod(period: string): string {
+  const [year, month] = period.split("-").map(Number);
+  const day = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  return `${period}-${String(day).padStart(2, "0")}`;
+}
+
 async function productGstRate(
   productId: unknown,
 ): Promise<{ rate: number; source: "product" | "default" }> {
@@ -8802,6 +8828,284 @@ ${input.body}
       return attachment(await exportGstReturns(loaded.report, format));
     } catch (error) {
       return problem(502, "gst-returns-export-failed", (error as Error).message);
+    }
+  }
+
+  // Account ledger drill-down (Phase 1.7): account -> posted moves -> running balance.
+  if (url.pathname === "/v1/admin/finance/reports/ledger" && req.method === "GET") {
+    const operator = await requireAnyRole(req, ["super_admin", "finance_operator"]);
+    if ("response" in operator) return operator.response;
+    const accountCode = (url.searchParams.get("account") ?? "").trim();
+    if (!/^[0-9A-Za-z._-]{2,20}$/.test(accountCode)) {
+      return problem(400, "invalid-account", "account must be an account code (for example 5040).");
+    }
+    const companyName = url.searchParams.get("company")?.trim() || "BazarBee India";
+    const periodParam = (url.searchParams.get("period") ?? "").trim();
+    let from = (url.searchParams.get("from") ?? "").trim();
+    let to = (url.searchParams.get("to") ?? "").trim();
+    if (periodParam) {
+      if (!/^\d{4}-\d{2}$/.test(periodParam)) {
+        return problem(400, "invalid-period", "period must be YYYY-MM.");
+      }
+      from = from || `${periodParam}-01`;
+      to = to || lastDayOfPeriod(periodParam);
+    } else if (!from && !to) {
+      const period = currentPeriod();
+      from = `${period}-01`;
+      to = lastDayOfPeriod(period);
+    } else {
+      from = from || `${currentPeriod()}-01`;
+      to = to || lastDayOfPeriod(from.slice(0, 7));
+    }
+    const datePattern = /^\d{4}-\d{2}-\d{2}$/;
+    if (!datePattern.test(from) || !datePattern.test(to)) {
+      return problem(400, "invalid-date-range", "from and to must be YYYY-MM-DD dates.");
+    }
+    if (from > to) {
+      return problem(400, "invalid-date-range", "from must be on or before to.");
+    }
+    try {
+      const client = trytonCompanies.clientFor(companyName);
+      const companyId = await resolveTrytonCompanyId(client, companyName);
+      if (!companyId) {
+        return problem(404, "company-not-found", `Unknown Tryton company: ${companyName}`);
+      }
+      await client.clearRuleCache().catch(() => undefined);
+      client.setContext({ company: companyId, companies: [companyId] });
+      const accountIds = await client.search(
+        "account.account",
+        [
+          ["code", "=", accountCode],
+          ["company", "=", companyId],
+        ],
+        1,
+      );
+      if (!accountIds.length) {
+        return problem(404, "account-not-found", `Unknown account code: ${accountCode}`);
+      }
+      const [accountRow] = await client.read("account.account", [accountIds[0]], [
+        "code",
+        "name",
+        "type",
+      ]);
+      const lineIds = await client.search(
+        "account.move.line",
+        [
+          ["account", "=", accountIds[0]],
+          ["move_state", "=", "posted"],
+        ],
+        5000,
+      );
+      const ledgerLines: LedgerLineInput[] = [];
+      let openingMinor = 0;
+      if (lineIds.length) {
+        const rows = await client.read("account.move.line", lineIds, [
+          "id",
+          "move",
+          "account",
+          "party",
+          "debit",
+          "credit",
+          "description",
+        ]);
+        const moveIds = [
+          ...new Set(
+            rows.map((row) => trytonRefId(row.move)).filter((id): id is number => id !== null),
+          ),
+        ];
+        const partyIds = [
+          ...new Set(
+            rows.map((row) => trytonRefId(row.party)).filter((id): id is number => id !== null),
+          ),
+        ];
+        const moves = moveIds.length
+          ? await client.read("account.move", moveIds, [
+              "id",
+              "number",
+              "date",
+              "journal",
+              "description",
+              "bazarbee_reference",
+              "state",
+            ])
+          : [];
+        const journalIds = [
+          ...new Set(
+            moves
+              .map((row) => trytonRefId(row.journal))
+              .filter((id): id is number => id !== null),
+          ),
+        ];
+        const journals = journalIds.length
+          ? await client.read("account.journal", journalIds, ["id", "code", "name"])
+          : [];
+        const parties = partyIds.length
+          ? await client.read("party.party", partyIds, ["id", "code", "name"])
+          : [];
+        const moveById = new Map(moves.map((row) => [Number(row.id), row]));
+        const journalById = new Map(journals.map((row) => [Number(row.id), row]));
+        const partyById = new Map(parties.map((row) => [Number(row.id), row]));
+        for (const row of rows) {
+          const move = moveById.get(trytonRefId(row.move) ?? -1);
+          if (!move || String(move.state ?? "") !== "posted") continue;
+          const date = typeof move.date === "string" ? move.date.slice(0, 10) : "";
+          if (!date) continue;
+          const debitMinor = parseTrytonMinor(row.debit);
+          const creditMinor = parseTrytonMinor(row.credit);
+          if (date < from) {
+            openingMinor += debitMinor - creditMinor;
+            continue;
+          }
+          if (date > to) continue;
+          const journal = journalById.get(trytonRefId(move.journal) ?? -1);
+          const party = partyById.get(trytonRefId(row.party) ?? -1);
+          ledgerLines.push({
+            lineId: Number(row.id),
+            moveId: Number(move.id),
+            moveNumber: typeof move.number === "string" ? move.number : null,
+            date,
+            journalCode: typeof journal?.code === "string" ? journal.code : "",
+            journalName: typeof journal?.name === "string" ? journal.name : "",
+            accountCode: typeof accountRow?.code === "string" ? accountRow.code : accountCode,
+            partyCode: typeof party?.code === "string" ? party.code : null,
+            partyName: typeof party?.name === "string" ? party.name : null,
+            description: typeof row.description === "string" ? row.description : null,
+            reference:
+              typeof move.bazarbee_reference === "string" ? move.bazarbee_reference : null,
+            debitMinor,
+            creditMinor,
+          });
+        }
+      }
+      const ledger = buildAccountLedger({
+        accountCode: typeof accountRow?.code === "string" ? accountRow.code : accountCode,
+        accountName: typeof accountRow?.name === "string" ? accountRow.name : accountCode,
+        company: companyName,
+        from,
+        to,
+        openingMinor,
+        lines: ledgerLines,
+      });
+      return json({
+        ledger,
+        company: companyName,
+        accountId: accountIds[0],
+        accountType: typeof accountRow?.type === "string" ? accountRow.type : null,
+        source: "tryton_gl",
+        test_data: config.environment !== "production",
+        correlation_id: cid,
+      });
+    } catch (error) {
+      return problem(502, "account-ledger-failed", (error as Error).message);
+    }
+  }
+
+  // Voucher / move detail (Phase 1.7): account ledger rows drill into the full Tryton move.
+  const financeMoveMatch = /^\/v1\/admin\/finance\/moves\/(\d+)$/.exec(url.pathname);
+  if (financeMoveMatch && req.method === "GET") {
+    const operator = await requireAnyRole(req, ["super_admin", "finance_operator"]);
+    if ("response" in operator) return operator.response;
+    const moveId = Number(financeMoveMatch[1]);
+    const companyName = url.searchParams.get("company")?.trim() || "BazarBee India";
+    try {
+      const client = trytonCompanies.clientFor(companyName);
+      const companyId = await resolveTrytonCompanyId(client, companyName);
+      if (!companyId) {
+        return problem(404, "company-not-found", `Unknown Tryton company: ${companyName}`);
+      }
+      await client.clearRuleCache().catch(() => undefined);
+      client.setContext({ company: companyId, companies: [companyId] });
+      let move: Record<string, unknown>;
+      try {
+        const [row] = await client.read("account.move", [moveId], [
+          "id",
+          "number",
+          "date",
+          "journal",
+          "description",
+          "bazarbee_reference",
+          "state",
+        ]);
+        if (!row) return problem(404, "move-not-found", `Unknown move: ${moveId}`);
+        move = row;
+      } catch (error) {
+        const message = (error as Error).message;
+        return problem(
+          /trying to read record|not found|doesn.t exist|does not exist/i.test(message) ? 404 : 502,
+          "move-read-failed",
+          message,
+        );
+      }
+      const lineIds = await client.search("account.move.line", [["move", "=", moveId]], 500);
+      const rows = lineIds.length
+        ? await client.read("account.move.line", lineIds, [
+            "id",
+            "account",
+            "party",
+            "debit",
+            "credit",
+            "description",
+          ])
+        : [];
+      const accountIds = [
+        ...new Set(
+          rows.map((row) => trytonRefId(row.account)).filter((id): id is number => id !== null),
+        ),
+      ];
+      const partyIds = [
+        ...new Set(
+          rows.map((row) => trytonRefId(row.party)).filter((id): id is number => id !== null),
+        ),
+      ];
+      const journalId = trytonRefId(move.journal);
+      const journalIds = journalId !== null ? [journalId] : [];
+      const accounts = accountIds.length
+        ? await client.read("account.account", accountIds, ["id", "code", "name"])
+        : [];
+      const parties = partyIds.length
+        ? await client.read("party.party", partyIds, ["id", "code", "name"])
+        : [];
+      const journals = journalIds.length
+        ? await client.read("account.journal", journalIds, ["id", "code", "name"])
+        : [];
+      const accountById = new Map(accounts.map((row) => [Number(row.id), row]));
+      const partyById = new Map(parties.map((row) => [Number(row.id), row]));
+      const journal = journals[0];
+      const voucherLines: VoucherLineInput[] = rows.map((row) => {
+        const account = accountById.get(trytonRefId(row.account) ?? -1);
+        const party = partyById.get(trytonRefId(row.party) ?? -1);
+        return {
+          lineId: Number(row.id),
+          accountCode: typeof account?.code === "string" ? account.code : "",
+          accountName: typeof account?.name === "string" ? account.name : "",
+          partyCode: typeof party?.code === "string" ? party.code : null,
+          partyName: typeof party?.name === "string" ? party.name : null,
+          description: typeof row.description === "string" ? row.description : null,
+          debitMinor: parseTrytonMinor(row.debit),
+          creditMinor: parseTrytonMinor(row.credit),
+        };
+      });
+      const voucher = buildVoucherDetail({
+        moveId: Number(move.id),
+        number: typeof move.number === "string" ? move.number : null,
+        date: typeof move.date === "string" ? move.date.slice(0, 10) : "",
+        state: typeof move.state === "string" ? move.state : "",
+        journalCode: typeof journal?.code === "string" ? journal.code : "",
+        journalName: typeof journal?.name === "string" ? journal.name : "",
+        description: typeof move.description === "string" ? move.description : null,
+        reference:
+          typeof move.bazarbee_reference === "string" ? move.bazarbee_reference : null,
+        lines: voucherLines,
+      });
+      return json({
+        voucher,
+        company: companyName,
+        source: "tryton_gl",
+        test_data: config.environment !== "production",
+        correlation_id: cid,
+      });
+    } catch (error) {
+      return problem(502, "voucher-detail-failed", (error as Error).message);
     }
   }
 
