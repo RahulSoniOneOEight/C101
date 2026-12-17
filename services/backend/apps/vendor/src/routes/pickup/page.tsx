@@ -160,8 +160,8 @@ export default function PickupQueuePage() {
       });
       setNotice(
         result.email_warning
-          ? `Collection code issued for ${order.orderNumber ?? shortReference(order.orderGroupId)}. ${result.email_warning}`
-          : `Collection code issued and emailed to the buyer for ${order.orderNumber ?? shortReference(order.orderGroupId)}.`,
+          ? `Collection code issued for ${order.orderNumber ?? shortReference("OG", order.orderGroupId)}. ${result.email_warning}`
+          : `Collection code issued and emailed to the buyer for ${order.orderNumber ?? shortReference("OG", order.orderGroupId)}.`,
       );
       await load();
     } catch (caught) {
@@ -185,8 +185,8 @@ export default function PickupQueuePage() {
       });
       setNotice(
         result.cod_warning
-          ? `Collected ${order.orderNumber ?? shortReference(order.orderGroupId)}. Payment was taken, but the COD ledger did not record it: ${result.cod_warning}`
-          : `Collected ${order.orderNumber ?? shortReference(order.orderGroupId)} (${method.toUpperCase()}).`,
+          ? `Collected ${order.orderNumber ?? shortReference("OG", order.orderGroupId)}. Payment was taken, but the COD ledger did not record it: ${result.cod_warning}`
+          : `Collected ${order.orderNumber ?? shortReference("OG", order.orderGroupId)} (${method.toUpperCase()}).`,
       );
       setAction(null);
       setOtp("");
@@ -266,7 +266,7 @@ export default function PickupQueuePage() {
                       <Table.Row key={order.orderGroupId}>
                         <Table.Cell>
                           <Text size="small" weight="plus">
-                            {order.orderNumber ?? shortReference(order.orderGroupId)}
+                            {order.orderNumber ?? shortReference("OG", order.orderGroupId)}
                           </Text>
                           <Text size="xsmall" className="text-ui-fg-subtle">
                             {when(order.createdAt ?? null)}
