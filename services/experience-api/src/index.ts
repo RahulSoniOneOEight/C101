@@ -53,6 +53,7 @@ import { PickupStore, type PickupResolution } from "./store/pickup-store.js";
 import { PickupOrderStore, type PickupOrder, type PickupOrderSeed } from "./store/pickup-order-store.js";
 import { FinanceConfigStore } from "./store/finance-config-store.js";
 import { DEFAULT_TCS_RATE_BPS, formatRatePercent } from "./finance/tax-config.js";
+import { buildJournalPosting } from "./finance/journal-entry.js";
 import {
   generatePickupOtp,
   hashPickupOtp,
@@ -8474,6 +8475,64 @@ ${input.body}
       );
     } catch (error) {
       return problem(422, "tax-config-invalid", (error as Error).message);
+    }
+  }
+
+  // Manual journal entry (Phase 1.4): validated here, posted idempotently through the outbox.
+  if (url.pathname === "/v1/admin/finance/journal-entries" && req.method === "POST") {
+    const operator = await requireAnyRole(req, ["super_admin", "finance_operator"]);
+    if ("response" in operator) return operator.response;
+    if (!trytonOutbox) {
+      return problem(503, "tryton-posting-disabled", "Tryton posting is not enabled in this environment.");
+    }
+    let body: Record<string, unknown>;
+    try {
+      body = (await req.json()) as Record<string, unknown>;
+    } catch {
+      return problem(400, "invalid-request-body", "Expected a JSON body.");
+    }
+    const built = buildJournalPosting(body);
+    if (!built.ok) {
+      return problem(422, "invalid-journal-entry", built.errors.join(" "));
+    }
+    try {
+      const existing = await trytonOutbox.get(built.posting.reference);
+      if (existing) {
+        return json({
+          entry: existing,
+          duplicate: true,
+          test_data: config.environment !== "production",
+          correlation_id: cid,
+        });
+      }
+      await trytonOutbox.enqueue(built.posting);
+      await trytonOutbox.postPending(500);
+      const entry = await trytonOutbox.get(built.posting.reference);
+      if (entry?.status === "posted") {
+        return json(
+          {
+            entry,
+            posted: true,
+            test_data: config.environment !== "production",
+            correlation_id: cid,
+          },
+          201,
+        );
+      }
+      return json(
+        {
+          entry,
+          posted: false,
+          error:
+            entry?.lastError ??
+            "The journal entry was queued in the outbox but has not been posted yet. Retry from the outbox monitor.",
+          test_data: config.environment !== "production",
+          correlation_id: cid,
+        },
+        502,
+      );
+    } catch (error) {
+      return problem(502, "journal-posting-failed", (error as Error).message);
     }
   }
 
