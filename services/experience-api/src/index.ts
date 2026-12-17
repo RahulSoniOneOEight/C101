@@ -8575,7 +8575,6 @@ ${input.body}
         "account.move.line",
         [
           ["move_state", "=", "posted"],
-          ["account.type", "in", ["receivable", "payable"]],
           ["reconciliation", "=", null],
         ],
         2000,
@@ -9104,7 +9103,11 @@ ${input.body}
       });
     } catch (error) {
       const message = (error as Error).message;
-      return problem(/not found/i.test(message) ? 404 : 502, "purchase-detail-failed", message);
+      return problem(
+        /not found|doesn't exist|does not exist/i.test(message) ? 404 : 502,
+        "purchase-detail-failed",
+        message,
+      );
     }
   }
 
