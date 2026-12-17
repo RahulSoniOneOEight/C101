@@ -1315,6 +1315,45 @@ export class TrytonErp {
     return this.getPurchase(purchaseId);
   }
 
+  /**
+   * Create one confirmed/processed purchase order per line (used when awarding an RFQ quote).
+   * Validates the supplier and every SKU before creating anything; references make retries
+   * idempotent (an existing purchase with the same reference is returned instead of duplicated).
+   */
+  async createPurchaseOrders(input: {
+    supplierCode: string;
+    date?: string;
+    references?: string[];
+    lines: Array<{ sku: string; quantity: number; unitPrice: string }>;
+  }): Promise<PurchaseSummary[]> {
+    if (!input.lines.length) throw new Error("At least one purchase line is required");
+    const company = await this.procurementCompanyId();
+    await this.setCompanyContext(company);
+    const supplierCode = input.supplierCode.trim();
+    const supplierIds = await this.client.search("party.party", [["code", "=", supplierCode]], 1);
+    if (!supplierIds.length) throw new Error(`Unknown supplier code: ${supplierCode}`);
+    const missing: string[] = [];
+    for (const line of input.lines) {
+      const ids = await this.client.search("product.template", [["code", "=", line.sku.trim()]], 1);
+      if (!ids.length) missing.push(line.sku);
+    }
+    if (missing.length) throw new Error(`Unknown SKU(s): ${missing.join(", ")}`);
+    const purchases: PurchaseSummary[] = [];
+    for (let index = 0; index < input.lines.length; index += 1) {
+      const line = input.lines[index];
+      const purchase = await this.createPurchase({
+        supplierCode,
+        sku: line.sku.trim(),
+        quantity: line.quantity,
+        unitPrice: line.unitPrice,
+        ...(input.date ? { date: input.date } : {}),
+        ...(input.references?.[index] ? { reference: input.references[index] } : {}),
+      });
+      purchases.push(purchase);
+    }
+    return purchases;
+  }
+
   async receivePurchase(purchaseId: number): Promise<PurchaseSummary> {
     const purchase = await this.getPurchase(purchaseId);
     const pending = purchase.moves

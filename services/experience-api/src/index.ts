@@ -93,6 +93,14 @@ import { EinvoiceStore } from "./store/e-invoice-store.js";
 import { GrnStore } from "./store/grn-store.js";
 import { buildGrnPlan, buildThreeWayMatch } from "./finance/grn.js";
 import {
+  awardQuote,
+  compareQuotes,
+  validateQuoteInput,
+  validateRfqInput,
+  type RfqQuoteView,
+} from "./finance/rfq.js";
+import { RfqStore, type RfqStatus } from "./store/rfq-store.js";
+import {
   buildPartyStatement,
   classifyReference,
   type PartyStatementLineInput,
@@ -301,6 +309,7 @@ const pickupOrderStore = new PickupOrderStore(config.experienceDatabaseUrl);
 const financeConfigStore = new FinanceConfigStore(config.experienceDatabaseUrl);
 const einvoiceStore = new EinvoiceStore(config.experienceDatabaseUrl);
 const grnStore = new GrnStore(config.experienceDatabaseUrl);
+const rfqStore = new RfqStore(config.experienceDatabaseUrl);
 const events = new EventStore(config.experienceDatabaseUrl);
 const reservations = new ReservationStore(config.experienceDatabaseUrl);
 const inventoryRequests = new InventoryRequestStore(config.experienceDatabaseUrl);
@@ -10328,6 +10337,285 @@ ${input.body}
         return problem(409, "bank-statement-not-draft", error.message);
       }
       return problem(502, "bank-statement-match-failed", (error as Error).message);
+    }
+  }
+
+  // ---- RFQ → supplier quotation comparison → award-to-PO (Phase 3.4) ----
+
+  if (url.pathname === "/v1/admin/procurement/rfqs" && req.method === "GET") {
+    const operator = await requireAnyRole(req, [
+      "marketplace_operator",
+      "erp_operator",
+      "finance_operator",
+      "super_admin",
+    ]);
+    if ("response" in operator) return operator.response;
+    const statusRaw = (url.searchParams.get("status") ?? "").trim();
+    const statuses = ["open", "quoted", "awarded", "cancelled"];
+    if (statusRaw && !statuses.includes(statusRaw)) {
+      return problem(400, "invalid-status", `status must be one of: ${statuses.join(", ")}.`);
+    }
+    const parsedLimit = Number.parseInt(url.searchParams.get("limit") ?? "100", 10);
+    const limit = Math.max(1, Math.min(Number.isFinite(parsedLimit) ? parsedLimit : 100, 500));
+    try {
+      const items = await rfqStore.list(
+        statusRaw ? (statusRaw as RfqStatus) : null,
+        limit,
+      );
+      return json({
+        items,
+        count: items.length,
+        test_data: config.environment !== "production",
+        correlation_id: cid,
+      });
+    } catch (error) {
+      return problem(502, "rfq-list-failed", (error as Error).message);
+    }
+  }
+
+  if (url.pathname === "/v1/admin/procurement/rfqs" && req.method === "POST") {
+    const operator = await requireAnyRole(req, ["erp_operator", "super_admin"]);
+    if ("response" in operator) return operator.response;
+    let body: unknown;
+    try {
+      body = await req.json();
+    } catch {
+      return problem(400, "invalid-request-body", "Expected a JSON body.");
+    }
+    const built = validateRfqInput(body);
+    if (!built.ok) return problem(422, "rfq-invalid", built.errors.join(" "));
+    try {
+      const { seq, number } = await rfqStore.nextNumber();
+      const rfq = await rfqStore.insert({
+        seq,
+        number,
+        title: built.value.title,
+        notes: built.value.notes,
+        requiredBy: built.value.requiredBy,
+        lines: built.value.lines,
+        createdBy: operator.user.email ?? operator.user.id ?? null,
+      });
+      return json(
+        {
+          rfq,
+          test_data: config.environment !== "production",
+          correlation_id: cid,
+        },
+        201,
+      );
+    } catch (error) {
+      return problem(502, "rfq-create-failed", (error as Error).message);
+    }
+  }
+
+  const rfqComparisonMatch = /^\/v1\/admin\/procurement\/rfqs\/([A-Za-z0-9_-]+)\/comparison$/.exec(
+    url.pathname,
+  );
+  if (rfqComparisonMatch && req.method === "GET") {
+    const operator = await requireAnyRole(req, [
+      "marketplace_operator",
+      "erp_operator",
+      "finance_operator",
+      "super_admin",
+    ]);
+    if ("response" in operator) return operator.response;
+    try {
+      const rfq = await rfqStore.get(rfqComparisonMatch[1]);
+      if (!rfq) return problem(404, "rfq-not-found", "RFQ not found.");
+      const quotes = await rfqStore.listQuotes(rfq.id);
+      const asOf = url.searchParams.get("as_of")?.trim() || undefined;
+      const comparison = compareQuotes(rfq, quotes, asOf ? { asOf } : {});
+      return json({
+        rfq_id: rfq.id,
+        rfq_number: rfq.number,
+        status: rfq.status,
+        comparison,
+        quotes,
+        test_data: config.environment !== "production",
+        correlation_id: cid,
+      });
+    } catch (error) {
+      return problem(502, "rfq-comparison-failed", (error as Error).message);
+    }
+  }
+
+  const rfqQuotesMatch = /^\/v1\/admin\/procurement\/rfqs\/([A-Za-z0-9_-]+)\/quotes$/.exec(
+    url.pathname,
+  );
+  if (rfqQuotesMatch && req.method === "POST") {
+    const operator = await requireAnyRole(req, ["erp_operator", "super_admin"]);
+    if ("response" in operator) return operator.response;
+    let body: unknown;
+    try {
+      body = await req.json();
+    } catch {
+      return problem(400, "invalid-request-body", "Expected a JSON body.");
+    }
+    try {
+      const rfq = await rfqStore.get(rfqQuotesMatch[1]);
+      if (!rfq) return problem(404, "rfq-not-found", "RFQ not found.");
+      if (rfq.status === "awarded" || rfq.status === "cancelled") {
+        return problem(409, "rfq-closed", `RFQ ${rfq.number} is ${rfq.status}; quotes can no longer be added.`);
+      }
+      const built = validateQuoteInput(body, rfq.lines);
+      if (!built.ok) return problem(422, "quote-invalid", built.errors.join(" "));
+      const { quote, created } = await rfqStore.upsertQuote({
+        rfqId: rfq.id,
+        supplierCode: built.value.supplierCode,
+        supplierName: built.value.supplierName,
+        leadTimeDays: built.value.leadTimeDays,
+        validUntil: built.value.validUntil,
+        notes: built.value.notes,
+        lines: built.value.lines,
+        totalMinor: built.value.totalMinor,
+        createdBy: operator.user.email ?? operator.user.id ?? null,
+      });
+      const quotes = await rfqStore.listQuotes(rfq.id);
+      const comparison = compareQuotes(rfq, quotes);
+      return json(
+        {
+          quote,
+          created,
+          comparison,
+          test_data: config.environment !== "production",
+          correlation_id: cid,
+        },
+        created ? 201 : 200,
+      );
+    } catch (error) {
+      return problem(502, "rfq-quote-failed", (error as Error).message);
+    }
+  }
+
+  const rfqAwardMatch = /^\/v1\/admin\/procurement\/rfqs\/([A-Za-z0-9_-]+)\/award$/.exec(
+    url.pathname,
+  );
+  if (rfqAwardMatch && req.method === "POST") {
+    const operator = await requireAnyRole(req, ["erp_operator", "super_admin"]);
+    if ("response" in operator) return operator.response;
+    let body: Record<string, unknown>;
+    try {
+      body = (await req.json()) as Record<string, unknown>;
+    } catch {
+      return problem(400, "invalid-request-body", "Expected a JSON body.");
+    }
+    const quoteId = typeof body.quote_id === "string" ? body.quote_id.trim() : "";
+    if (!quoteId) return problem(400, "quote-id-required", "quote_id is required.");
+    try {
+      const rfq = await rfqStore.get(rfqAwardMatch[1]);
+      if (!rfq) return problem(404, "rfq-not-found", "RFQ not found.");
+      if (rfq.status === "awarded") {
+        return json(
+          {
+            error: "rfq-already-awarded",
+            message: `RFQ ${rfq.number} is already awarded.`,
+            detail: `RFQ ${rfq.number} is already awarded.`,
+            rfq,
+            award_result: rfq.awardResult,
+            test_data: config.environment !== "production",
+            correlation_id: cid,
+          },
+          409,
+        );
+      }
+      const quote = await rfqStore.getQuote(quoteId);
+      if (!quote) return problem(404, "quote-not-found", "Quote not found.");
+      if (quote.rfqId !== rfq.id) {
+        return problem(422, "quote-rfq-mismatch", "Quote does not belong to this RFQ.");
+      }
+      const decided = awardQuote(rfq, quote as RfqQuoteView, {
+        allowExpired: body.allow_expired === true,
+      });
+      if (!decided.ok) {
+        return problem(422, "award-invalid", decided.errors.join(" "));
+      }
+      const award = decided.value;
+      const references = award.lines.map((_, index) => `${rfq.number}-L${index + 1}`);
+      let purchases;
+      try {
+        purchases = await tradingErp.createPurchaseOrders({
+          supplierCode: award.supplierCode,
+          date: new Date().toISOString().slice(0, 10),
+          references,
+          lines: award.lines.map((line) => ({
+            sku: line.sku,
+            quantity: line.quantity,
+            unitPrice: line.unitPrice,
+          })),
+        });
+      } catch (error) {
+        return problem(502, "award-po-failed", (error as Error).message);
+      }
+      const awardResult = {
+        quoteId: award.quoteId,
+        supplierCode: award.supplierCode,
+        supplierName: award.supplierName,
+        totalMinor: award.totalMinor,
+        allowExpiredUsed: award.allowExpiredUsed,
+        awardedAt: new Date().toISOString(),
+        awardedBy: operator.user.email ?? operator.user.id ?? null,
+        lines: award.lines,
+        purchases: purchases.map((purchase) => ({
+          id: purchase.id,
+          number: purchase.number,
+          reference: purchase.reference,
+          state: purchase.state,
+          totalAmount: purchase.totalAmount,
+          lines: purchase.lines,
+        })),
+      };
+      const updated = await rfqStore.award(rfq.id, quote.id, awardResult);
+      if (!updated) {
+        return json(
+          {
+            error: "rfq-already-awarded",
+            message: "RFQ was awarded concurrently; purchase orders were created idempotently by reference.",
+            detail: "RFQ was awarded concurrently; purchase orders were created idempotently by reference.",
+            rfq: await rfqStore.get(rfq.id),
+            award_result: awardResult,
+            test_data: config.environment !== "production",
+            correlation_id: cid,
+          },
+          409,
+        );
+      }
+      return json({
+        rfq: updated,
+        award: awardResult,
+        test_data: config.environment !== "production",
+        correlation_id: cid,
+      });
+    } catch (error) {
+      return problem(502, "rfq-award-failed", (error as Error).message);
+    }
+  }
+
+  const rfqDetailMatch = /^\/v1\/admin\/procurement\/rfqs\/([A-Za-z0-9_-]+)$/.exec(
+    url.pathname,
+  );
+  if (rfqDetailMatch && req.method === "GET") {
+    const operator = await requireAnyRole(req, [
+      "marketplace_operator",
+      "erp_operator",
+      "finance_operator",
+      "super_admin",
+    ]);
+    if ("response" in operator) return operator.response;
+    try {
+      const rfq = await rfqStore.get(rfqDetailMatch[1]);
+      if (!rfq) return problem(404, "rfq-not-found", "RFQ not found.");
+      const quotes = await rfqStore.listQuotes(rfq.id);
+      const asOf = url.searchParams.get("as_of")?.trim() || undefined;
+      const comparison = compareQuotes(rfq, quotes, asOf ? { asOf } : {});
+      return json({
+        rfq,
+        quotes,
+        comparison,
+        test_data: config.environment !== "production",
+        correlation_id: cid,
+      });
+    } catch (error) {
+      return problem(502, "rfq-detail-failed", (error as Error).message);
     }
   }
 
