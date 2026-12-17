@@ -1340,3 +1340,25 @@ active_changes:
   production_release:
     status: pending-human-approval
     note: web image rebuild/deploy (bazarbee-prod-web) requires explicit approval; prod untouched
+
+- change_id: CHG-119
+  status: preview-verified-awaiting-deploy-approval
+  approval_required: true
+  implementation_authorized: true
+  production_release_authorized: false
+  approved_by: human-requester
+  approved_at_utc: '2026-12-17'
+  approval_source: chat-consider-new-user-mercur-login
+  scope: ops-onboarding-mercur-login-redirect
+  related: [CHG-105, CHG-106, CHG-111]
+  lane: E
+  proposal: client-projects/client101/changes/CHG-119.yaml
+  evidence: client-projects/client101/evidence/CHG-119/mercur-login-onboarding-fix.md
+  qc:
+    staged_nginx_syntax: pass
+    staged_routing_checks: 12-of-12-pass
+    temp_container_removed: true
+    production_modified: false
+  production_release:
+    status: pending-human-approval
+    note: proxy template reload only (bind-mounted nginx.conf.template); no image rebuild; prod untouched

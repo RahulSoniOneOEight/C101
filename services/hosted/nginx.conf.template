@@ -221,19 +221,27 @@ http {
       # Asset and API paths are separate locations and are never redirected to an HTML page.
       set $bz_console_entry 0;
       if ($uri ~ ^/dashboard(/|$)) { set $bz_console_entry 1; }
-      # Login and invite pages must stay reachable: an invitee has no console session yet, and a
-      # failed mint must fall back to the password form instead of looping.
+      # Invite acceptance must stay reachable: an invitee has no console session yet and gets the
+      # invite token from /ops/sso. The login page is handled by the login-entry rules below.
       if ($uri ~ ^/dashboard/(login|invite)) { set $bz_console_entry 0; }
       if ($http_accept !~* text/html) { set $bz_console_entry 0; }
-      # Reaching the login page means "signed out": end the operator session here too, so a
-      # logout that only deleted the Mercur session cannot be silently re-minted by /ops/sso.
-      if ($uri = /dashboard/login) {
-        add_header Set-Cookie "bz_ops_session=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0" always;
-      }
       # One bounce is enough: if the session cookie did not stick, fall through to the login form
       # instead of redirecting forever.
       if ($arg_sso = 1) { set $bz_console_entry 0; }
       if ($bz_console_entry = 1) { return 302 /ops/sso?next=$request_uri; }
+
+      # Mercur's invite success screen sends new operators to /dashboard/login. When they hold an
+      # operator session, route them through passwordless SSO (same destination as /dashboard/)
+      # instead of showing Mercur's email/password form. That page used to clear bz_ops_session,
+      # which bounced freshly enrolled operators back to TOTP in a loop after invite acceptance.
+      # /ops/sso verifies the session server-side, so a revoked/logged-out session is never
+      # re-minted here; a cookie-less request still hits the gate below and goes to TOTP first.
+      set $bz_login_entry 0;
+      if ($uri = /dashboard/login) { set $bz_login_entry 1; }
+      if ($request_method != GET) { set $bz_login_entry 0; }
+      if ($cookie_bz_ops_session = "") { set $bz_login_entry 0; }
+      if ($http_accept !~* text/html) { set $bz_login_entry 0; }
+      if ($bz_login_entry = 1) { return 302 /ops/sso?next=/dashboard/; }
 
       # The console shell must not be reused across releases with different hashed module
       # names. In particular, a stale HTML shell can ask for an asset no longer in the image.

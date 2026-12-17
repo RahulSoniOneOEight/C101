@@ -1,0 +1,71 @@
+change_id: CHG-119
+revision: 1
+status: preview-verified-awaiting-deploy-approval
+request: >-
+  Fix new-operator onboarding after Mercur invite acceptance: the invite success screen
+  leads to /dashboard/login (Mercur email/password screen), which also cleared the ops
+  session and bounced freshly enrolled operators back to TOTP.
+type: ops-onboarding-mercur-login-redirect
+related:
+- CHG-105
+- CHG-106
+- CHG-111
+requested_by: human-requester
+requested_at_utc: '2026-12-17'
+approval_required: true
+implementation_authorized: true
+production_release_authorized: false
+approval_source: chat-consider-new-user-mercur-login
+
+lane: E
+environment: staged-nginx-production-network
+scope_lock:
+  allowed_paths:
+  - services/hosted/nginx.conf.template
+  - client-projects/client101/changes/CHG-119.yaml
+  - client-projects/client101/evidence/CHG-119/mercur-login-onboarding-fix.md
+  - client-projects/client101/workflow/workflow-state.yaml
+
+root_cause: >-
+  After a new operator accepts the Mercur invite, the dashboard success view links to
+  /dashboard/login. nginx intentionally excluded /dashboard/(login|invite) from the
+  passwordless /ops/sso bounce and cleared bz_ops_session on /dashboard/login (CHG-105
+  logout hardening). A freshly enrolled operator therefore saw Mercur's email/password
+  form, and every fresh TOTP verification redirected back to /dashboard/login, clearing
+  the ops cookie again. Observed live for nihar1008.nj@gmail.com on 2026-12-17
+  16:11-16:13 UTC (three TOTP verify -> /dashboard/login -> /ops/login loops); the session
+  finally minted only when /dashboard/ was opened directly.
+
+outcome:
+  - GET /dashboard/login (HTML, valid bz_ops_session cookie present) redirects to /ops/sso?next=/dashboard/ so operators enter through passwordless SSO, or land on their pending invite when no Mercur account exists yet.
+  - GET /dashboard/login without an ops cookie, with non-HTML Accept, or non-GET keeps the existing gate/TOTP behaviour.
+  - /dashboard/login no longer clears bz_ops_session; logout is still enforced by /ops/logout and the DELETE /auth/session mirror revoking the ops session server-side, so /ops/sso cannot re-mint a logged-out session.
+  - /dashboard/invite remains reachable for invite acceptance (excluded from SSO bounce; gate maps unauthenticated invite hits to /ops/login?next=/ops/invite).
+  - /dashboard/, deep links, admin API JSON 401, origin lock and /health unchanged.
+
+verification_plan:
+  - Staged nginx container on the production private network (same image and envsubst entrypoint as compose) with nginx -t and routing checks.
+  - Production deploy after explicit approval; verify live redirects, storefront 200, health 200, Access perimeter and a fresh-operator authenticated UAT (invite accept -> dashboard without Mercur login screen).
+  - Rollback by restoring the backed-up template and reloading.
+
+preview_result:
+  staged_nginx_syntax: pass
+  login_html_cookie: 302-/ops/sso?next=/dashboard/
+  login_html_no_cookie: 302-/ops/login?next=/dashboard/login
+  login_html_cookie_sso1: 302-/ops/sso?next=/dashboard/
+  login_json_cookie: 302-/ops/login?next=/dashboard/login
+  login_post_cookie: 302-/ops/login?next=/dashboard/login
+  dashboard_root_html: 302-/ops/sso?next=/dashboard/
+  dashboard_deep_link_html: 302-/ops/sso?next=/dashboard/orders
+  invite_html_cookie: 302-/ops/login?next=/ops/invite
+  admin_api: 401-application/json
+  wrong_host: 404
+  health: 200-json
+  missing_edge_header: 403
+  temp_container_removed: true
+production_release:
+  status: pending-human-approval
+  note: >-
+    Proxy template reload only (bind-mounted /opt/bazarbee-production/nginx.conf.template);
+    no image rebuild. Production was not modified by this change yet.
+evidence: client-projects/client101/evidence/CHG-119/mercur-login-onboarding-fix.md
