@@ -1333,11 +1333,25 @@ export class TrytonErp {
     const supplierIds = await this.client.search("party.party", [["code", "=", supplierCode]], 1);
     if (!supplierIds.length) throw new Error(`Unknown supplier code: ${supplierCode}`);
     const missing: string[] = [];
+    const incomplete: string[] = [];
     for (const line of input.lines) {
       const ids = await this.client.search("product.template", [["code", "=", line.sku.trim()]], 1);
-      if (!ids.length) missing.push(line.sku);
+      if (!ids.length) {
+        missing.push(line.sku);
+        continue;
+      }
+      const [template] = await this.client.read("product.template", [ids[0]], [
+        "id",
+        "account_category",
+      ]);
+      if (!idOf(template?.account_category)) incomplete.push(line.sku);
     }
     if (missing.length) throw new Error(`Unknown SKU(s): ${missing.join(", ")}`);
+    if (incomplete.length) {
+      throw new Error(
+        `SKU(s) without a product account category: ${incomplete.join(", ")} (configure them in Tryton before awarding)`,
+      );
+    }
     const purchases: PurchaseSummary[] = [];
     for (let index = 0; index < input.lines.length; index += 1) {
       const line = input.lines[index];

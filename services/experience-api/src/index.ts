@@ -53,7 +53,7 @@ import { CodStore, currentPeriod, type CodOrderDue } from "./store/cod-store.js"
 import { PickupStore, type PickupResolution } from "./store/pickup-store.js";
 import { PickupOrderStore, type PickupOrder, type PickupOrderSeed } from "./store/pickup-order-store.js";
 import { FinanceConfigStore } from "./store/finance-config-store.js";
-import { DEFAULT_TCS_RATE_BPS, formatRatePercent } from "./finance/tax-config.js";
+import { DEFAULT_TCS_RATE_BPS, formatRatePercent, indiaDate } from "./finance/tax-config.js";
 import { buildJournalPosting } from "./finance/journal-entry.js";
 import {
   buildAgeingReport,
@@ -10423,8 +10423,8 @@ ${input.body}
       const rfq = await rfqStore.get(rfqComparisonMatch[1]);
       if (!rfq) return problem(404, "rfq-not-found", "RFQ not found.");
       const quotes = await rfqStore.listQuotes(rfq.id);
-      const asOf = url.searchParams.get("as_of")?.trim() || undefined;
-      const comparison = compareQuotes(rfq, quotes, asOf ? { asOf } : {});
+      const asOf = url.searchParams.get("as_of")?.trim() || indiaDate();
+      const comparison = compareQuotes(rfq, quotes, { asOf });
       return json({
         rfq_id: rfq.id,
         rfq_number: rfq.number,
@@ -10471,7 +10471,7 @@ ${input.body}
         createdBy: operator.user.email ?? operator.user.id ?? null,
       });
       const quotes = await rfqStore.listQuotes(rfq.id);
-      const comparison = compareQuotes(rfq, quotes);
+      const comparison = compareQuotes(rfq, quotes, { asOf: indiaDate() });
       return json(
         {
           quote,
@@ -10524,6 +10524,7 @@ ${input.body}
         return problem(422, "quote-rfq-mismatch", "Quote does not belong to this RFQ.");
       }
       const decided = awardQuote(rfq, quote as RfqQuoteView, {
+        asOf: indiaDate(),
         allowExpired: body.allow_expired === true,
       });
       if (!decided.ok) {
@@ -10605,8 +10606,8 @@ ${input.body}
       const rfq = await rfqStore.get(rfqDetailMatch[1]);
       if (!rfq) return problem(404, "rfq-not-found", "RFQ not found.");
       const quotes = await rfqStore.listQuotes(rfq.id);
-      const asOf = url.searchParams.get("as_of")?.trim() || undefined;
-      const comparison = compareQuotes(rfq, quotes, asOf ? { asOf } : {});
+      const asOf = url.searchParams.get("as_of")?.trim() || indiaDate();
+      const comparison = compareQuotes(rfq, quotes, { asOf });
       return json({
         rfq,
         quotes,
