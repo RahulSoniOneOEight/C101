@@ -153,6 +153,12 @@ import {
   type PartyStatementLineInput,
 } from "./finance/party-statement.js";
 import { buildCreditDebitNotePosting } from "./finance/credit-debit-note.js";
+import { validateAttachmentInput, validateVoucherDecision } from "./finance/voucher-workflow.js";
+import {
+  FinanceVoucherStore,
+  type VoucherKind,
+  type VoucherStatus,
+} from "./store/finance-voucher-store.js";
 import {
   generatePickupOtp,
   hashPickupOtp,
@@ -360,6 +366,7 @@ const rfqStore = new RfqStore(config.experienceDatabaseUrl);
 const vendorPaymentStore = new VendorPaymentStore(config.experienceDatabaseUrl);
 const inventoryStore = new InventoryStore(config.experienceDatabaseUrl);
 const inventoryDepthStore = new InventoryDepthStore(config.experienceDatabaseUrl);
+const financeVoucherStore = new FinanceVoucherStore(config.experienceDatabaseUrl);
 const events = new EventStore(config.experienceDatabaseUrl);
 const reservations = new ReservationStore(config.experienceDatabaseUrl);
 const inventoryRequests = new InventoryRequestStore(config.experienceDatabaseUrl);
@@ -11866,6 +11873,440 @@ ${input.body}
       });
     } catch (error) {
       return problem(502, "count-cycle-read-failed", (error as Error).message);
+    }
+  }
+
+  // ---- Journal voucher requests: attachments + maker-checker approval (Phase 1.4 workflow) ----
+
+  if (url.pathname === "/v1/admin/finance/vouchers" && req.method === "GET") {
+    const operator = await requireAnyRole(req, ["super_admin", "finance_operator"]);
+    if ("response" in operator) return operator.response;
+    const statusRaw = url.searchParams.get("status")?.trim() || "";
+    if (statusRaw && !["pending_approval", "approved", "rejected", "posted", "failed"].includes(statusRaw)) {
+      return problem(400, "invalid-status", "status must be pending_approval, approved, rejected, posted or failed.");
+    }
+    const kindRaw = url.searchParams.get("kind")?.trim() || "";
+    if (kindRaw && !["journal", "credit_note", "debit_note"].includes(kindRaw)) {
+      return problem(400, "invalid-kind", "kind must be journal, credit_note or debit_note.");
+    }
+    const parsedLimit = Number.parseInt(url.searchParams.get("limit") ?? "100", 10);
+    const limit = Math.max(1, Math.min(Number.isFinite(parsedLimit) ? parsedLimit : 100, 500));
+    try {
+      const items = await financeVoucherStore.list({
+        ...(statusRaw ? { status: statusRaw as VoucherStatus } : {}),
+        ...(kindRaw ? { kind: kindRaw as VoucherKind } : {}),
+        limit,
+      });
+      return json({
+        items,
+        count: items.length,
+        test_data: config.environment !== "production",
+        correlation_id: cid,
+      });
+    } catch (error) {
+      return problem(502, "vouchers-list-failed", (error as Error).message);
+    }
+  }
+
+  if (url.pathname === "/v1/admin/finance/vouchers" && req.method === "POST") {
+    const operator = await requireAnyRole(req, ["super_admin", "finance_operator"]);
+    if ("response" in operator) return operator.response;
+    let body: unknown;
+    try {
+      body = await req.json();
+    } catch {
+      return problem(400, "invalid-request-body", "Expected a JSON body.");
+    }
+    if (!body || typeof body !== "object" || Array.isArray(body)) {
+      return problem(422, "voucher-invalid", "Expected a JSON object.");
+    }
+    const raw = body as Record<string, unknown>;
+    const kindRaw = typeof raw.kind === "string" && raw.kind.trim() ? raw.kind.trim().toLowerCase() : "journal";
+    if (!["journal", "credit_note", "debit_note"].includes(kindRaw)) {
+      return problem(422, "voucher-invalid", "kind must be journal, credit_note or debit_note.");
+    }
+    let posting: JournalPosting;
+    let summary: Record<string, unknown>;
+    try {
+      if (kindRaw === "journal") {
+        const built = buildJournalPosting(raw);
+        if (!built.ok) return problem(422, "voucher-invalid", built.errors.join(" "));
+        posting = built.posting;
+        const debit = posting.lines.reduce((sum, line) => sum + Number(line.debit ?? 0), 0);
+        const credit = posting.lines.reduce((sum, line) => sum + Number(line.credit ?? 0), 0);
+        summary = {
+          company: posting.company,
+          journal: posting.journal,
+          date: posting.date,
+          description: posting.description,
+          reference: posting.reference,
+          lineCount: posting.lines.length,
+          totalDebitMinor: debit,
+          totalCreditMinor: credit,
+        };
+      } else {
+        const noteInput = {
+          ...raw,
+          note_type:
+            raw.note_type ??
+            (kindRaw === "credit_note" ? "credit" : kindRaw === "debit_note" ? "debit" : undefined),
+        };
+        const built = buildCreditDebitNotePosting(noteInput);
+        if (!built.ok) return problem(422, "voucher-invalid", built.errors.join(" "));
+        posting = built.posting;
+        summary = { ...built.note };
+      }
+    } catch (error) {
+      return problem(422, "voucher-invalid", (error as Error).message);
+    }
+    try {
+      const existing = await financeVoucherStore.findByPostingReference(posting.reference);
+      if (existing) {
+        return json({
+          voucher: existing,
+          duplicate: true,
+          test_data: config.environment !== "production",
+          correlation_id: cid,
+        });
+      }
+      const { seq, number } = await financeVoucherStore.nextNumber();
+      const actor = operator.user.id;
+      const now = new Date().toISOString();
+      const voucher = await financeVoucherStore.insert({
+        seq,
+        number,
+        kind: kindRaw as VoucherKind,
+        postingReference: posting.reference,
+        payload: { kind: kindRaw, posting },
+        summary,
+        requestedBy: actor,
+        history: [{ action: "submitted", at: now, actor, note: null }],
+      });
+      return json(
+        {
+          voucher,
+          duplicate: false,
+          test_data: config.environment !== "production",
+          correlation_id: cid,
+        },
+        201,
+      );
+    } catch (error) {
+      return problem(502, "voucher-create-failed", (error as Error).message);
+    }
+  }
+
+  const voucherAttachmentMatch = /^\/v1\/admin\/finance\/vouchers\/([A-Za-z0-9_-]+)\/attachments\/([A-Za-z0-9_-]+)$/.exec(
+    url.pathname,
+  );
+  if (voucherAttachmentMatch && (req.method === "GET" || req.method === "DELETE")) {
+    const operator = await requireAnyRole(req, ["super_admin", "finance_operator"]);
+    if ("response" in operator) return operator.response;
+    try {
+      const voucher = await financeVoucherStore.get(voucherAttachmentMatch[1]);
+      if (!voucher) return problem(404, "voucher-not-found", "Voucher not found.");
+      if (req.method === "GET") {
+        const file = await financeVoucherStore.getAttachment(voucher.id, voucherAttachmentMatch[2]);
+        if (!file) return problem(404, "attachment-not-found", "Attachment not found.");
+        return attachment({
+          body: new Uint8Array(file.data),
+          contentType: file.contentType,
+          filename: file.filename,
+        });
+      }
+      if (voucher.status !== "pending_approval") {
+        return problem(409, "voucher-not-editable", `Voucher is ${voucher.status}; attachments can only be removed while pending approval.`);
+      }
+      const deleted = await financeVoucherStore.deleteAttachment(voucher.id, voucherAttachmentMatch[2]);
+      if (!deleted) return problem(404, "attachment-not-found", "Attachment not found.");
+      return json({
+        deleted: true,
+        voucher_id: voucher.id,
+        attachment_id: voucherAttachmentMatch[2],
+        test_data: config.environment !== "production",
+        correlation_id: cid,
+      });
+    } catch (error) {
+      return problem(502, "voucher-attachment-failed", (error as Error).message);
+    }
+  }
+
+  const voucherAttachmentsMatch = /^\/v1\/admin\/finance\/vouchers\/([A-Za-z0-9_-]+)\/attachments$/.exec(
+    url.pathname,
+  );
+  if (voucherAttachmentsMatch && req.method === "POST") {
+    const operator = await requireAnyRole(req, ["super_admin", "finance_operator"]);
+    if ("response" in operator) return operator.response;
+    let body: unknown;
+    try {
+      body = await req.json();
+    } catch {
+      return problem(400, "invalid-request-body", "Expected a JSON body.");
+    }
+    try {
+      const voucher = await financeVoucherStore.get(voucherAttachmentsMatch[1]);
+      if (!voucher) return problem(404, "voucher-not-found", "Voucher not found.");
+      if (voucher.status !== "pending_approval") {
+        return problem(409, "voucher-not-editable", `Voucher is ${voucher.status}; attachments can only be added while pending approval.`);
+      }
+      const built = validateAttachmentInput(body);
+      if (!built.ok) return problem(422, "attachment-invalid", built.errors.join(" "));
+      const attachment = await financeVoucherStore.insertAttachment({
+        voucherId: voucher.id,
+        filename: built.value.filename,
+        contentType: built.value.contentType,
+        sizeBytes: built.value.sizeBytes,
+        sha256: built.value.sha256,
+        data: Buffer.from(built.value.data),
+        uploadedBy: operator.user.id,
+      });
+      return json(
+        {
+          attachment,
+          voucher_id: voucher.id,
+          test_data: config.environment !== "production",
+          correlation_id: cid,
+        },
+        201,
+      );
+    } catch (error) {
+      return problem(502, "voucher-attachment-failed", (error as Error).message);
+    }
+  }
+
+  const voucherApproveMatch = /^\/v1\/admin\/finance\/vouchers\/([A-Za-z0-9_-]+)\/approve$/.exec(url.pathname);
+  if (voucherApproveMatch && req.method === "POST") {
+    const operator = await requireAnyRole(req, ["super_admin", "finance_operator"]);
+    if ("response" in operator) return operator.response;
+    if (!trytonOutbox) {
+      return problem(503, "tryton-posting-disabled", "Tryton posting is not enabled in this environment.");
+    }
+    let body: Record<string, unknown> = {};
+    const rawBody = await req.text().catch(() => "");
+    if (rawBody.trim()) {
+      try {
+        body = JSON.parse(rawBody) as Record<string, unknown>;
+      } catch {
+        return problem(400, "invalid-request-body", "Expected a JSON body.");
+      }
+    }
+    const note = typeof body.note === "string" ? body.note.trim() : "";
+    try {
+      const voucher = await financeVoucherStore.get(voucherApproveMatch[1]);
+      if (!voucher) return problem(404, "voucher-not-found", "Voucher not found.");
+      const actor = operator.user.id;
+      if (voucher.status !== "pending_approval") {
+        return problem(409, "voucher-not-pending", `Voucher is ${voucher.status}; only pending_approval vouchers can be approved.`);
+      }
+      if (actor.trim().toLowerCase() === voucher.requestedBy.trim().toLowerCase()) {
+        return problem(403, "maker-checker-violation", "Approver must be a different person from the voucher submitter (maker-checker).");
+      }
+      const decided = validateVoucherDecision({
+        status: voucher.status,
+        requestedBy: voucher.requestedBy,
+        actorId: actor,
+        action: "approve",
+        note,
+      });
+      if (!decided.ok) return problem(422, "voucher-decision-invalid", decided.errors.join(" "));
+      const now = new Date().toISOString();
+      const approved = await financeVoucherStore.update(voucher.id, {
+        status: "approved",
+        decidedBy: actor,
+        decidedAt: now,
+        decisionNote: decided.value.note,
+        historyEntry: { action: "approved", at: now, actor, note: decided.value.note },
+      });
+      if (!approved) return problem(404, "voucher-not-found", "Voucher not found.");
+      const posting = voucher.payload.posting as JournalPosting | undefined;
+      if (!posting || !posting.reference) {
+        return problem(500, "voucher-payload-invalid", "Voucher payload has no posting.");
+      }
+      await trytonOutbox.enqueue(posting);
+      await trytonOutbox.postPending(500);
+      const entry = await trytonOutbox.get(posting.reference);
+      if (entry?.status === "posted") {
+        const postedAt = new Date().toISOString();
+        const posted = await financeVoucherStore.update(voucher.id, {
+          status: "posted",
+          outboxReference: posting.reference,
+          moveId: entry.moveId,
+          moveNumber: entry.moveNumber,
+          postedAt,
+          lastError: null,
+          historyEntry: {
+            action: "posted",
+            at: postedAt,
+            actor,
+            note: `Move ${entry.moveNumber ?? entry.moveId}`,
+          },
+        });
+        return json({
+          voucher: posted,
+          entry,
+          posted: true,
+          test_data: config.environment !== "production",
+          correlation_id: cid,
+        });
+      }
+      const errorText =
+        entry?.lastError ??
+        "Voucher was approved and queued in the outbox but has not been posted yet. Retry from the voucher or outbox monitor.";
+      const failedAt = new Date().toISOString();
+      const failed = await financeVoucherStore.update(voucher.id, {
+        status: "failed",
+        outboxReference: posting.reference,
+        lastError: errorText,
+        historyEntry: { action: "failed", at: failedAt, actor, note: errorText },
+      });
+      return json(
+        {
+          voucher: failed,
+          entry,
+          posted: false,
+          error: errorText,
+          test_data: config.environment !== "production",
+          correlation_id: cid,
+        },
+        502,
+      );
+    } catch (error) {
+      return problem(502, "voucher-approve-failed", (error as Error).message);
+    }
+  }
+
+  const voucherRejectMatch = /^\/v1\/admin\/finance\/vouchers\/([A-Za-z0-9_-]+)\/reject$/.exec(url.pathname);
+  if (voucherRejectMatch && req.method === "POST") {
+    const operator = await requireAnyRole(req, ["super_admin", "finance_operator"]);
+    if ("response" in operator) return operator.response;
+    let body: Record<string, unknown> = {};
+    const rawBody = await req.text().catch(() => "");
+    if (rawBody.trim()) {
+      try {
+        body = JSON.parse(rawBody) as Record<string, unknown>;
+      } catch {
+        return problem(400, "invalid-request-body", "Expected a JSON body.");
+      }
+    }
+    const reason = typeof body.reason === "string" ? body.reason.trim() : typeof body.note === "string" ? body.note.trim() : "";
+    try {
+      const voucher = await financeVoucherStore.get(voucherRejectMatch[1]);
+      if (!voucher) return problem(404, "voucher-not-found", "Voucher not found.");
+      const actor = operator.user.id;
+      if (voucher.status !== "pending_approval") {
+        return problem(409, "voucher-not-pending", `Voucher is ${voucher.status}; only pending_approval vouchers can be rejected.`);
+      }
+      if (actor.trim().toLowerCase() === voucher.requestedBy.trim().toLowerCase()) {
+        return problem(403, "maker-checker-violation", "Approver must be a different person from the voucher submitter (maker-checker).");
+      }
+      const decided = validateVoucherDecision({
+        status: voucher.status,
+        requestedBy: voucher.requestedBy,
+        actorId: actor,
+        action: "reject",
+        reason,
+      });
+      if (!decided.ok) return problem(422, "voucher-decision-invalid", decided.errors.join(" "));
+      const now = new Date().toISOString();
+      const rejected = await financeVoucherStore.update(voucher.id, {
+        status: "rejected",
+        decidedBy: actor,
+        decidedAt: now,
+        decisionNote: decided.value.note,
+        historyEntry: { action: "rejected", at: now, actor, note: decided.value.note },
+      });
+      return json({
+        voucher: rejected,
+        test_data: config.environment !== "production",
+        correlation_id: cid,
+      });
+    } catch (error) {
+      return problem(502, "voucher-reject-failed", (error as Error).message);
+    }
+  }
+
+  const voucherRetryMatch = /^\/v1\/admin\/finance\/vouchers\/([A-Za-z0-9_-]+)\/retry$/.exec(url.pathname);
+  if (voucherRetryMatch && req.method === "POST") {
+    const operator = await requireAnyRole(req, ["super_admin", "finance_operator"]);
+    if ("response" in operator) return operator.response;
+    if (!trytonOutbox) {
+      return problem(503, "tryton-posting-disabled", "Tryton posting is not enabled in this environment.");
+    }
+    try {
+      const voucher = await financeVoucherStore.get(voucherRetryMatch[1]);
+      if (!voucher) return problem(404, "voucher-not-found", "Voucher not found.");
+      if (voucher.status !== "failed") {
+        return problem(409, "voucher-not-failed", `Voucher is ${voucher.status}; only failed vouchers can be retried.`);
+      }
+      const posting = voucher.payload.posting as JournalPosting | undefined;
+      if (!posting || !posting.reference) {
+        return problem(500, "voucher-payload-invalid", "Voucher payload has no posting.");
+      }
+      const actor = operator.user.id;
+      const current = await trytonOutbox.get(posting.reference);
+      if (current?.status === "failed") {
+        await trytonOutbox.retry(posting.reference);
+      }
+      await trytonOutbox.postPending(500);
+      const entry = await trytonOutbox.get(posting.reference);
+      if (entry?.status === "posted") {
+        const postedAt = new Date().toISOString();
+        const posted = await financeVoucherStore.update(voucher.id, {
+          status: "posted",
+          outboxReference: posting.reference,
+          moveId: entry.moveId,
+          moveNumber: entry.moveNumber,
+          postedAt,
+          lastError: null,
+          historyEntry: { action: "posted", at: postedAt, actor, note: `Retry posted move ${entry.moveNumber ?? entry.moveId}` },
+        });
+        return json({
+          voucher: posted,
+          entry,
+          posted: true,
+          test_data: config.environment !== "production",
+          correlation_id: cid,
+        });
+      }
+      const errorText = entry?.lastError ?? "Retry did not post the voucher yet.";
+      const failedAt = new Date().toISOString();
+      const failed = await financeVoucherStore.update(voucher.id, {
+        status: "failed",
+        lastError: errorText,
+        historyEntry: { action: "retry_failed", at: failedAt, actor, note: errorText },
+      });
+      return json(
+        {
+          voucher: failed,
+          entry,
+          posted: false,
+          error: errorText,
+          test_data: config.environment !== "production",
+          correlation_id: cid,
+        },
+        502,
+      );
+    } catch (error) {
+      return problem(502, "voucher-retry-failed", (error as Error).message);
+    }
+  }
+
+  const voucherDetailMatch = /^\/v1\/admin\/finance\/vouchers\/([A-Za-z0-9_-]+)$/.exec(url.pathname);
+  if (voucherDetailMatch && req.method === "GET") {
+    const operator = await requireAnyRole(req, ["super_admin", "finance_operator"]);
+    if ("response" in operator) return operator.response;
+    try {
+      const voucher = await financeVoucherStore.get(voucherDetailMatch[1]);
+      if (!voucher) return problem(404, "voucher-not-found", "Voucher not found.");
+      const attachments = await financeVoucherStore.listAttachments(voucher.id);
+      return json({
+        voucher,
+        attachments,
+        test_data: config.environment !== "production",
+        correlation_id: cid,
+      });
+    } catch (error) {
+      return problem(502, "voucher-read-failed", (error as Error).message);
     }
   }
 
