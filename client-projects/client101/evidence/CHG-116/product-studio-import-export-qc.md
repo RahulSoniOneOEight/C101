@@ -162,5 +162,7 @@ Date: 2026-12-16 - Lane: E (production-bound) - Status: implemented locally, awa
 - MP4 validation is structural (container, video handler, codec sample entry, sample/chunk
   tables, non-empty mdat, duration and size) and does not decode the codec bitstream.
 - Failed variant-write rows conservatively retain uploads (minor unused-upload retention).
-- Production is not deployed yet; requires explicit approval and medusa image rebuild (API +
-  admin/vendor dashboards; web/experience/Flutter unchanged).
+- Deployed 2026-12-17 in `bazarbee-prod-medusa:8ccddd7e-media` together with CHG-117 (approved
+  in chat to make the Overview Edit action live and QC media on the Wonder Plus Cement listing).
+  Env backup `.env.bak-chg116-117-20261217T123728Z`; medusa-api healthy, medusa-worker running,
+  restarts 0.

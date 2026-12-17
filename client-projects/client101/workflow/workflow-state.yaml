@@ -1245,10 +1245,13 @@ active_changes:
     checks: pin-guard-ok; compose-config-ok; api-health-200; app-home-200; flutter-version-200; medusa-api-healthy; web-healthy; flutter-healthy; restarts-0; live-pdp-gallery-present; live-pdp-jsonld-parse-ok; source-markers-present
 
 - change_id: CHG-116
-  status: implemented-local-qc-awaiting-release-approval
+  status: production-deployed-verified
   approval_required: true
   implementation_authorized: true
-  production_release_authorized: false
+  production_release_authorized: true
+  approved_by: human-requester
+  approved_at_utc: '2026-12-17'
+  approval_source: chat-make-live-and-qc-listing
   scope: product-studio-import-export-qc
   related: [CHG-112, CHG-113, CHG-114, CHG-115]
   lane: E
@@ -1256,7 +1259,7 @@ active_changes:
   evidence: client-projects/client101/evidence/CHG-116/product-studio-import-export-qc.md
   qc:
     api_typecheck: pass
-    api_unit_tests: 118-pass-14-suites
+    api_unit_tests: 123-pass-14-suites
     admin_cleanup_tests: 8-pass
     admin_build: pass
     vendor_build: pass
@@ -1267,14 +1270,24 @@ active_changes:
     admin_studio_media_harness: 3-of-3-pass
     vendor_studio_harness: 3-of-3-pass
   production_release:
-    status: not-deployed
-    reason: Awaiting explicit approval; requires medusa rebuild (API + admin/vendor dashboards).
+    status: deployed-verified
+    deployed_at_utc: '2026-12-17T12:38:00Z'
+    release_commit: 8ccddd7e
+    bundled_with: CHG-117
+    medusa_image: bazarbee-prod-medusa:8ccddd7e-media
+    medusa_image_id: sha256:eab6bb9a84591a0c632f4c4cbcaa66de2f73bda733cbe8a013cdf31a54ca2822
+    env_backup: .env.bak-chg116-117-20261217T123728Z
+    services_restarted: medusa-api, medusa-worker
+    checks: pin-guard-ok; compose-config-ok; api-health-200; medusa-api-healthy; restarts-0
 
 - change_id: CHG-117
-  status: implemented-local-qc-awaiting-release-approval
+  status: production-deployed-verified
   approval_required: true
   implementation_authorized: true
-  production_release_authorized: false
+  production_release_authorized: true
+  approved_by: human-requester
+  approved_at_utc: '2026-12-17'
+  approval_source: chat-make-live-and-qc-listing
   scope: product-studio-overview-edit-actions
   related: [CHG-114, CHG-115, CHG-116]
   lane: A
@@ -1287,5 +1300,17 @@ active_changes:
     vendor_studio_harness: pass-with-overview-edit-check
     page_errors: 0
   production_release:
-    status: not-deployed
-    reason: Awaiting explicit approval; requires medusa rebuild (admin/vendor dashboards bundled).
+    status: deployed-verified
+    deployed_at_utc: '2026-12-17T12:38:00Z'
+    release_commit: 8ccddd7e
+    release_worktree: /opt/bazarbee-production/release-8ccddd7e
+    medusa_image: bazarbee-prod-medusa:8ccddd7e-media
+    medusa_image_id: sha256:eab6bb9a84591a0c632f4c4cbcaa66de2f73bda733cbe8a013cdf31a54ca2822
+    bundled_with: CHG-116
+    env_backup: .env.bak-chg116-117-20261217T123728Z
+    services_restarted: medusa-api, medusa-worker
+    live_listing_qc: >-
+      prod_01M98KPG4KAKTZCC1V88HWHB6Y / WONDER-CEMENT-PLUS: 3 images (existing cover + 2 Unsplash
+      uploads), 4.0s MP4 dummy video uploaded; API detail/list confirm images=3 and video duration
+      4 with poster=image1; live PDP has gallery + 4 thumbnails; asset URLs return 200.
+    checks: pin-guard-ok; compose-config-ok; api-health-200; medusa-api-healthy; medusa-worker-running; restarts-0; admin-vendor-bundles-contain-studio-variant-media

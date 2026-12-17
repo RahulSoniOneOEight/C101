@@ -1,6 +1,6 @@
 change_id: CHG-116
 revision: 1
-status: implemented-local-qc-awaiting-release-approval
+status: production-deployed-verified
 request: >-
   QC Product Studio, CSV import/update and master export end-to-end and fix any bugs.
 type: product-studio-import-export-qc
@@ -106,6 +106,14 @@ residual_limitations:
   - MP4 validation is structural (container, handler, codec sample entry, sample/chunk tables, mdat payload, duration, size) and does not decode the codec bitstream.
   - Failed variant-write rows conservatively retain uploads (may leave unused uploads until manual cleanup).
 production_release:
-  status: not-deployed
-  reason: Awaiting explicit approval; requires medusa rebuild (API + admin/vendor dashboards). Web/experience/Flutter unchanged.
+  status: deployed-verified
+  deployed_at_utc: '2026-12-17T12:38:00Z'
+  release_commit: 8ccddd7e
+  bundled_with: CHG-117
+  medusa_image: bazarbee-prod-medusa:8ccddd7e-media
+  medusa_image_id: sha256:eab6bb9a84591a0c632f4c4cbcaa66de2f73bda733cbe8a013cdf31a54ca2822
+  env_backup: .env.bak-chg116-117-20261217T123728Z
+  services_restarted: medusa-api, medusa-worker
+  checks: pin-guard-ok; compose-config-ok; api-health-200; medusa-api-healthy; restarts-0
+  note: Deployed in the same medusa image as CHG-117 after chat approval to make live and QC media on Wonder Plus Cement listing. Web/experience/Flutter unchanged.
 evidence: client-projects/client101/evidence/CHG-116/product-studio-import-export-qc.md

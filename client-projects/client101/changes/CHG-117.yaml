@@ -1,8 +1,9 @@
 change_id: CHG-117
 revision: 1
-status: implemented-local-qc-awaiting-release-approval
+status: production-deployed-verified
 request: >-
-  Add Edit buttons in the Product Studio Overview leading to the respective edit space.
+  Add Edit buttons in the Product Studio Overview leading to the respective edit space,
+  deploy live, and QC by adding dummy images and a short video to the Wonder Plus Cement listing.
 type: product-studio-overview-edit-actions
 related:
 - CHG-114
@@ -12,7 +13,10 @@ requested_by: human-requester
 requested_at_utc: '2026-12-17'
 approval_required: true
 implementation_authorized: true
-production_release_authorized: false
+production_release_authorized: true
+approved_by: human-requester
+approved_at_utc: '2026-12-17'
+approval_source: chat-make-live-and-qc-listing
 
 lane: A
 environment: local-preview
@@ -41,6 +45,25 @@ preview_result:
   vendor_studio_harness: pass (overview Media Edit + 3 existing checks)
   page_errors: 0
 production_release:
-  status: not-deployed
-  reason: Awaiting explicit deploy approval; requires medusa rebuild (admin/vendor dashboards bundled).
+  status: deployed-verified
+  deployed_at_utc: '2026-12-17T12:38:00Z'
+  release_commit: 8ccddd7e
+  release_worktree: /opt/bazarbee-production/release-8ccddd7e
+  medusa_image: bazarbee-prod-medusa:8ccddd7e-media
+  medusa_image_id: sha256:eab6bb9a84591a0c632f4c4cbcaa66de2f73bda733cbe8a013cdf31a54ca2822
+  bundled_with: CHG-116
+  env_backup: .env.bak-chg116-117-20261217T123728Z
+  services_restarted: medusa-api, medusa-worker
+  live_listing_qc:
+    product_id: prod_01M98KPG4KAKTZCC1V88HWHB6Y
+    sku: WONDER-CEMENT-PLUS
+    images: 3 (existing cover + 2 Unsplash construction images uploaded to media.gobazarbee.com)
+    video: 4.0s MP4 (ffmpeg-generated dummy clip from Unsplash image, uploaded to media.gobazarbee.com)
+    poster: existing image 1
+    api_detail_check: variants[0].images=3; video.duration_seconds=4; video.poster_url=image1; metadata stripped
+    api_list_check: images=3; video.duration_seconds=4
+    live_pdp_check: product-media-gallery present; 4 media thumbnails; uploaded video and both images referenced
+    asset_urls_http: 200 image/jpeg (x2), 200 video/mp4 605190 bytes
+  checks: pin-guard-ok; compose-config-ok; api-health-200; medusa-api-healthy; medusa-worker-running; restarts-0; admin/vendor bundles contain studio-variant-media; Cloudflare Access/TOTP gate untouched
+  note: Live media write used the deployed Product Studio upload/save service path inside the production container; browser console click-through remains gated by Cloudflare Access/TOTP and was not bypassed.
 evidence: client-projects/client101/evidence/CHG-117/overview-edit-actions-qc.md
