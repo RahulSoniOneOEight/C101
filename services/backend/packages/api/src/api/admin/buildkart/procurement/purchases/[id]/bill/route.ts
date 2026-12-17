@@ -19,7 +19,7 @@ export async function POST(
     {
       method: "POST",
       actorId: req.auth_context?.actor_id,
-      body: {},
+      body: req.body ?? {},
     },
   );
   res.status(result.status).json(result.body as never);

@@ -1,6 +1,7 @@
 import { TrytonClient } from "./client.js";
 import { TrytonPostingService } from "./posting.js";
 import { decimalToMinor } from "./bank-matching.js";
+import type { PoLineContext, ThreeWayBillLine, ThreeWayMatchInput } from "../finance/grn.js";
 
 /**
  * Staging ERP integration: maps Medusa variants to Tryton products and models the
@@ -62,6 +63,42 @@ export interface CreatePurchaseInput {
   unitPrice: string;
   date?: string;
   reference?: string | null;
+}
+
+export interface PurchaseGrnLine {
+  lineId: number;
+  productId: number | null;
+  sku: string;
+  productName: string;
+  orderedQty: number;
+  unit: string;
+  unitId: number | null;
+  unitPrice: string;
+  unitPriceMinor: number;
+  previouslyAcceptedQty: number;
+  pendingMoveQty: number;
+  moveIds: number[];
+  doneMoveIds: number[];
+  pendingMoveIds: number[];
+}
+
+export interface PurchaseGrnContext {
+  purchaseId: number;
+  number: string | null;
+  reference: string | null;
+  supplierCode: string | null;
+  supplierName: string;
+  partyId: number | null;
+  company: number;
+  state: string;
+  shipmentState: string;
+  invoiceState: string;
+  currencyId: number | null;
+  lines: PurchaseGrnLine[];
+}
+
+function round3(value: number): number {
+  return Math.round(value * 1000) / 1000;
 }
 
 function idOf(value: unknown): number | null {
@@ -1287,6 +1324,403 @@ export class TrytonErp {
       await this.client.execute("stock.move", "do", [pending]);
     }
     return this.getPurchase(purchaseId);
+  }
+
+  /** Read purchase order lines with their Tryton moves (done = received, draft/assigned = pending). */
+  async getPurchaseForGrn(purchaseId: number): Promise<PurchaseGrnContext> {
+    const company = await this.procurementCompanyId();
+    await this.setCompanyContext(company);
+    let purchase: Record<string, unknown>;
+    try {
+      const [row] = await this.client.read("purchase.purchase", [purchaseId], [
+        "id",
+        "number",
+        "reference",
+        "party",
+        "state",
+        "shipment_state",
+        "invoice_state",
+        "lines",
+        "moves",
+        "invoices",
+        "currency",
+        "warehouse",
+      ]);
+      if (!row) throw new Error(`Purchase order ${purchaseId} not found`);
+      purchase = row;
+    } catch (error) {
+      const message = (error as Error).message;
+      if (/trying to read record|not found|doesn.t exist|does not exist/i.test(message)) {
+        throw new Error(`Purchase order ${purchaseId} not found`);
+      }
+      throw error;
+    }
+
+    const partyId = idOf(purchase.party);
+    let supplierCode: string | null = null;
+    let supplierName = "";
+    if (partyId) {
+      const [party] = await this.client.read("party.party", [partyId], ["code", "name"]);
+      supplierCode = typeof party?.code === "string" ? party.code : null;
+      supplierName = String(party?.name ?? "");
+    }
+
+    const lineIds = Array.isArray(purchase.lines)
+      ? purchase.lines.map(idOf).filter((id): id is number => id !== null)
+      : [];
+    const lines = lineIds.length
+      ? await this.client.read("purchase.line", lineIds, [
+          "id",
+          "product",
+          "quantity",
+          "unit",
+          "unit_price",
+          "moves",
+        ])
+      : [];
+    const moveIds = Array.isArray(purchase.moves)
+      ? purchase.moves.map(idOf).filter((id): id is number => id !== null)
+      : [];
+    const moves = moveIds.length
+      ? await this.client.read("stock.move", moveIds, [
+          "id",
+          "product",
+          "quantity",
+          "state",
+          "origin",
+          "from_location",
+          "to_location",
+          "unit",
+          "unit_price",
+          "currency",
+          "company",
+          "purchase",
+        ])
+      : [];
+
+    const productIds = [
+      ...new Set(
+        lines.map((line) => idOf(line.product)).filter((id): id is number => id !== null),
+      ),
+    ];
+    const products = productIds.length
+      ? await this.client.read("product.product", productIds, ["id", "template"])
+      : [];
+    const templateIds = [
+      ...new Set(
+        products
+          .map((product) => idOf(product.template))
+          .filter((id): id is number => id !== null),
+      ),
+    ];
+    const templates = templateIds.length
+      ? await this.client.read("product.template", templateIds, ["id", "code", "name"])
+      : [];
+    const templateById = new Map(templates.map((template) => [Number(template.id), template]));
+    const productById = new Map(products.map((product) => [Number(product.id), product]));
+    const unitIds = [
+      ...new Set(
+        lines.map((line) => idOf(line.unit)).filter((id): id is number => id !== null),
+      ),
+    ];
+    const units = unitIds.length
+      ? await this.client.read("product.uom", unitIds, ["id", "name"])
+      : [];
+    const unitNames = new Map(units.map((unit) => [Number(unit.id), String(unit.name ?? "")]));
+    const moveById = new Map(moves.map((move) => [Number(move.id), move]));
+
+    const lineContexts: PurchaseGrnLine[] = lines.map((line) => {
+      const lineId = Number(line.id);
+      const lineMoveIds = Array.isArray(line.moves)
+        ? line.moves.map(idOf).filter((id): id is number => id !== null)
+        : [];
+      const relatedIds = new Set<number>(lineMoveIds);
+      for (const move of moves) {
+        if (String(move.origin ?? "") === `purchase.line,${lineId}`) {
+          relatedIds.add(Number(move.id));
+        }
+      }
+      const related = [...relatedIds]
+        .map((id) => moveById.get(id))
+        .filter((move): move is Record<string, unknown> => move !== undefined);
+      const done = related.filter((move) => String(move.state) === "done");
+      const pending = related.filter(
+        (move) => String(move.state) === "draft" || String(move.state) === "assigned",
+      );
+      const previouslyAcceptedQty = round3(
+        done.reduce((sum, move) => sum + Number(decimalOf(move.quantity)), 0),
+      );
+      const pendingMoveQty = round3(
+        pending.reduce((sum, move) => sum + Number(decimalOf(move.quantity)), 0),
+      );
+      const productId = idOf(line.product);
+      const product = productId !== null ? productById.get(productId) : undefined;
+      const template = product ? templateById.get(idOf(product.template) ?? 0) : undefined;
+      const unitPrice = decimalOf(line.unit_price);
+      const unitId = idOf(line.unit);
+      return {
+        lineId,
+        productId,
+        sku: String(template?.code ?? ""),
+        productName: String(template?.name ?? ""),
+        orderedQty: Number(decimalOf(line.quantity)),
+        unit: unitNames.get(unitId ?? 0) ?? "",
+        unitId,
+        unitPrice,
+        unitPriceMinor: Number(decimalToMinor(unitPrice)),
+        previouslyAcceptedQty,
+        pendingMoveQty,
+        moveIds: related.map((move) => Number(move.id)),
+        doneMoveIds: done.map((move) => Number(move.id)),
+        pendingMoveIds: pending.map((move) => Number(move.id)),
+      };
+    });
+
+    return {
+      purchaseId: Number(purchase.id),
+      number: typeof purchase.number === "string" ? purchase.number : null,
+      reference: typeof purchase.reference === "string" ? purchase.reference : null,
+      supplierCode,
+      supplierName,
+      partyId,
+      company,
+      state: String(purchase.state ?? ""),
+      shipmentState: String(purchase.shipment_state ?? ""),
+      invoiceState: String(purchase.invoice_state ?? ""),
+      currencyId: idOf(purchase.currency),
+      lines: lineContexts,
+    };
+  }
+
+  /** PO line context for the pure GRN planner. */
+  poLinesForGrn(context: PurchaseGrnContext): PoLineContext[] {
+    return context.lines.map((line) => ({
+      lineId: line.lineId,
+      sku: line.sku,
+      productName: line.productName,
+      orderedQty: line.orderedQty,
+      unit: line.unit,
+      unitPrice: line.unitPrice,
+      unitPriceMinor: line.unitPriceMinor,
+      previouslyAcceptedQty: line.previouslyAcceptedQty,
+    }));
+  }
+
+  /**
+   * Post accepted GRN quantities into Tryton: consume/split the pending purchase move(s) and
+   * complete them so stock increases by the accepted quantity only. Over-receipt (within the
+   * caller-validated tolerance) creates an extra incoming move linked to the purchase line.
+   */
+  async postGrnReceipt(input: {
+    purchaseId: number;
+    grnNumber: string;
+    date: string;
+    lines: Array<{ purchaseLineId: number; acceptedQty: number }>;
+  }): Promise<{ moveIds: number[]; remainderMoveIds: number[] }> {
+    const context = await this.getPurchaseForGrn(input.purchaseId);
+    const lineById = new Map(context.lines.map((line) => [line.lineId, line]));
+    const moveIds: number[] = [];
+    const remainderMoveIds: number[] = [];
+    for (const item of input.lines) {
+      if (item.acceptedQty <= 0) continue;
+      const line = lineById.get(item.purchaseLineId);
+      if (!line) throw new Error(`Unknown purchase line ${item.purchaseLineId}`);
+      const pendingMoves = line.pendingMoveIds.length
+        ? await this.client.read("stock.move", line.pendingMoveIds, [
+            "id",
+            "product",
+            "quantity",
+            "state",
+            "from_location",
+            "to_location",
+            "unit",
+            "unit_price",
+            "currency",
+            "company",
+            "origin",
+            "purchase",
+          ])
+        : [];
+      let template: Record<string, unknown> | null = pendingMoves[0] ?? null;
+      if (!template && line.moveIds.length) {
+        const [anyMove] = await this.client.read("stock.move", [line.moveIds[0]], [
+          "id",
+          "product",
+          "from_location",
+          "to_location",
+          "unit",
+          "unit_price",
+          "currency",
+          "company",
+        ]);
+        template = anyMove ?? null;
+      }
+      if (!template) {
+        throw new Error(`No stock move template for purchase line ${line.lineId} (${line.sku})`);
+      }
+      let remaining = round3(item.acceptedQty);
+      const sortedPending = [...pendingMoves].sort((a, b) => Number(a.id) - Number(b.id));
+      for (const move of sortedPending) {
+        if (remaining <= 1e-9) break;
+        const moveId = Number(move.id);
+        const moveQty = round3(Number(decimalOf(move.quantity)));
+        const take = round3(Math.min(moveQty, remaining));
+        if (take <= 0) continue;
+        if (take < moveQty - 1e-9) {
+          const remainderId = await this.client.create("stock.move", {
+            product: idOf(move.product) ?? line.productId,
+            from_location: idOf(move.from_location),
+            to_location: idOf(move.to_location),
+            quantity: round3(moveQty - take),
+            unit: idOf(move.unit) ?? line.unitId,
+            company: idOf(move.company) ?? context.company,
+            currency: idOf(move.currency) ?? context.currencyId,
+            unit_price: decimalOf(move.unit_price),
+            origin: `purchase.line,${line.lineId}`,
+            purchase: input.purchaseId,
+            bazarbee_reference: `${input.grnNumber}:rem:${line.lineId}`,
+          });
+          await this.client.write("stock.move", [moveId], {
+            quantity: take,
+            bazarbee_reference: `${input.grnNumber}:${line.lineId}`,
+          });
+          remainderMoveIds.push(remainderId);
+        } else {
+          await this.client.write("stock.move", [moveId], {
+            bazarbee_reference: `${input.grnNumber}:${line.lineId}`,
+          });
+        }
+        if (String(move.state) === "draft") {
+          await this.client.write("stock.move", [moveId], { state: "assigned" });
+        }
+        await this.client.execute("stock.move", "do", [[moveId]]);
+        moveIds.push(moveId);
+        remaining = round3(remaining - take);
+      }
+      if (remaining > 1e-9) {
+        const extraId = await this.client.create("stock.move", {
+          product: idOf(template.product) ?? line.productId,
+          from_location: idOf(template.from_location),
+          to_location: idOf(template.to_location),
+          quantity: remaining,
+          unit: idOf(template.unit) ?? line.unitId,
+          company: idOf(template.company) ?? context.company,
+          currency: idOf(template.currency) ?? context.currencyId,
+          unit_price: decimalOf(template.unit_price),
+          origin: `purchase.line,${line.lineId}`,
+          purchase: input.purchaseId,
+          bazarbee_reference: `${input.grnNumber}:over:${line.lineId}`,
+        });
+        await this.client.write("stock.move", [extraId], { state: "assigned" });
+        await this.client.execute("stock.move", "do", [[extraId]]);
+        moveIds.push(extraId);
+      }
+    }
+    return { moveIds, remainderMoveIds };
+  }
+
+  /** Input for the pure PO ↔ GRN ↔ vendor bill 3-way match (uses the draft bill if present). */
+  async getThreeWayMatchInput(
+    purchaseId: number,
+    options: { qtyTolerancePercent?: number; priceTolerancePercent?: number } = {},
+  ): Promise<ThreeWayMatchInput> {
+    const context = await this.getPurchaseForGrn(purchaseId);
+    const [purchaseRow] = await this.client.read("purchase.purchase", [purchaseId], ["invoices"]);
+    const invoiceIds = Array.isArray(purchaseRow?.invoices)
+      ? purchaseRow.invoices.map(idOf).filter((id): id is number => id !== null)
+      : [];
+    let bill: ThreeWayMatchInput["bill"] = null;
+    if (invoiceIds.length) {
+      const invoices = await this.client.read("account.invoice", invoiceIds, [
+        "id",
+        "number",
+        "state",
+        "untaxed_amount",
+        "total_amount",
+        "lines",
+      ]);
+      const chosen =
+        invoices.find((invoice) => String(invoice.state) === "draft") ??
+        invoices.find((invoice) => String(invoice.state) !== "cancelled") ??
+        invoices[0];
+      const invLineIds = Array.isArray(chosen.lines)
+        ? chosen.lines.map(idOf).filter((id): id is number => id !== null)
+        : [];
+      const invLines = invLineIds.length
+        ? await this.client.read("account.invoice.line", invLineIds, [
+            "id",
+            "product",
+            "quantity",
+            "unit_price",
+            "amount",
+            "origin",
+            "description",
+          ])
+        : [];
+      const productToPoLine = new Map<number, number>();
+      for (const line of context.lines) {
+        if (line.productId !== null) productToPoLine.set(line.productId, line.lineId);
+      }
+      const billLines: ThreeWayBillLine[] = invLines.map((row) => {
+        let purchaseLineId: number | null = null;
+        const origin = typeof row.origin === "string" ? row.origin : "";
+        const originMatch = /^purchase\.line,(\d+)$/.exec(origin);
+        if (originMatch) purchaseLineId = Number(originMatch[1]);
+        if (purchaseLineId === null) {
+          const productId = idOf(row.product);
+          if (productId !== null && productToPoLine.has(productId)) {
+            purchaseLineId = productToPoLine.get(productId) ?? null;
+          }
+        }
+        const poLine =
+          purchaseLineId !== null
+            ? context.lines.find((line) => line.lineId === purchaseLineId)
+            : undefined;
+        const unitPrice = decimalOf(row.unit_price);
+        const amount = decimalOf(row.amount);
+        return {
+          invoiceLineId: Number(row.id),
+          purchaseLineId,
+          sku: poLine?.sku ?? null,
+          productName:
+            typeof row.description === "string" && row.description
+              ? row.description
+              : poLine?.productName ?? "",
+          quantity: Number(decimalOf(row.quantity)),
+          unitPriceMinor: Number(decimalToMinor(unitPrice)),
+          amountMinor: Number(decimalToMinor(amount)),
+        };
+      });
+      bill = {
+        invoiceId: Number(chosen.id),
+        number: typeof chosen.number === "string" ? chosen.number : null,
+        state: String(chosen.state ?? ""),
+        totalMinor: Number(decimalToMinor(decimalOf(chosen.total_amount))),
+        untaxedMinor: Number(decimalToMinor(decimalOf(chosen.untaxed_amount))),
+        lines: billLines,
+      };
+    }
+    return {
+      purchaseId: context.purchaseId,
+      purchaseNumber: context.number,
+      supplierCode: context.supplierCode,
+      supplierName: context.supplierName,
+      poState: context.state,
+      shipmentState: context.shipmentState,
+      invoiceState: context.invoiceState,
+      poLines: context.lines.map((line) => ({
+        lineId: line.lineId,
+        sku: line.sku,
+        productName: line.productName,
+        orderedQty: line.orderedQty,
+        acceptedQty: line.previouslyAcceptedQty,
+        unitPriceMinor: line.unitPriceMinor,
+        unit: line.unit,
+      })),
+      bill,
+      qtyTolerancePercent: options.qtyTolerancePercent,
+      priceTolerancePercent: options.priceTolerancePercent,
+    };
   }
 
   async postPurchaseBill(purchaseId: number): Promise<PurchaseSummary> {

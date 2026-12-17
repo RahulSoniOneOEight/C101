@@ -90,6 +90,8 @@ import {
   type SellerProfile,
 } from "./finance/e-invoice.js";
 import { EinvoiceStore } from "./store/e-invoice-store.js";
+import { GrnStore } from "./store/grn-store.js";
+import { buildGrnPlan, buildThreeWayMatch } from "./finance/grn.js";
 import {
   buildPartyStatement,
   classifyReference,
@@ -298,6 +300,7 @@ const pickupStore = new PickupStore(config.experienceDatabaseUrl);
 const pickupOrderStore = new PickupOrderStore(config.experienceDatabaseUrl);
 const financeConfigStore = new FinanceConfigStore(config.experienceDatabaseUrl);
 const einvoiceStore = new EinvoiceStore(config.experienceDatabaseUrl);
+const grnStore = new GrnStore(config.experienceDatabaseUrl);
 const events = new EventStore(config.experienceDatabaseUrl);
 const reservations = new ReservationStore(config.experienceDatabaseUrl);
 const inventoryRequests = new InventoryRequestStore(config.experienceDatabaseUrl);
@@ -1886,6 +1889,9 @@ function privilegedRoles(pathname: string): readonly PilotRole[] | null {
     )
   ) {
     return ["marketplace_operator", "support_operator", "super_admin"];
+  }
+  if (/^\/v1\/admin\/procurement\/purchases\/\d+\/three-way-match$/.test(pathname)) {
+    return ["marketplace_operator", "erp_operator", "finance_operator", "super_admin"];
   }
   if (/^\/v1\/admin\/procurement\/purchases\/\d+\/bill$/.test(pathname)) {
     return ["finance_operator", "super_admin"];
@@ -10405,9 +10411,12 @@ ${input.body}
     ]);
     if ("response" in operator) return operator.response;
     try {
-      const purchase = await tradingErp.getPurchase(Number(procurementDetail[1]));
+      const purchaseId = Number(procurementDetail[1]);
+      const purchase = await tradingErp.getPurchase(purchaseId);
+      const grns = await grnStore.listByPurchase(purchaseId).catch(() => []);
       return json({
         purchase,
+        grns,
         test_data: config.environment !== "production",
         correlation_id: cid,
       });
@@ -10416,6 +10425,183 @@ ${input.body}
       return problem(
         /not found|doesn.t exist|does not exist|trying to read record/i.test(message) ? 404 : 502,
         "purchase-detail-failed",
+        message,
+      );
+    }
+  }
+
+  // Goods Receipt Note (Phase 3.2): partial receipts with QC accept/reject.
+  const procurementGrn = /^\/v1\/admin\/procurement\/purchases\/(\d+)\/grn$/.exec(
+    url.pathname,
+  );
+  if (procurementGrn && req.method === "GET") {
+    const operator = await requireAnyRole(req, [
+      "marketplace_operator",
+      "erp_operator",
+      "super_admin",
+    ]);
+    if ("response" in operator) return operator.response;
+    const purchaseId = Number(procurementGrn[1]);
+    try {
+      const context = await tradingErp.getPurchaseForGrn(purchaseId);
+      const grns = await grnStore.listByPurchase(purchaseId);
+      return json({
+        purchase: {
+          id: context.purchaseId,
+          number: context.number,
+          reference: context.reference,
+          supplier_code: context.supplierCode,
+          supplier_name: context.supplierName,
+          state: context.state,
+          shipment_state: context.shipmentState,
+          invoice_state: context.invoiceState,
+          lines: context.lines.map((line) => ({
+            line_id: line.lineId,
+            sku: line.sku,
+            product_name: line.productName,
+            ordered_qty: line.orderedQty,
+            accepted_qty: line.previouslyAcceptedQty,
+            pending_move_qty: line.pendingMoveQty,
+            unit: line.unit,
+            unit_price: line.unitPrice,
+            unit_price_minor: line.unitPriceMinor,
+          })),
+        },
+        grns,
+        accepted_by_line: Object.fromEntries(
+          context.lines.map((line) => [line.lineId, line.previouslyAcceptedQty]),
+        ),
+        test_data: config.environment !== "production",
+        correlation_id: cid,
+      });
+    } catch (error) {
+      const message = (error as Error).message;
+      return problem(
+        /not found|trying to read record/i.test(message) ? 404 : 502,
+        "procurement-grn-list-failed",
+        message,
+      );
+    }
+  }
+
+  if (procurementGrn && req.method === "POST") {
+    const operator = await requireAnyRole(req, ["erp_operator", "super_admin"]);
+    if ("response" in operator) return operator.response;
+    const purchaseId = Number(procurementGrn[1]);
+    let body: Record<string, unknown>;
+    try {
+      body = (await req.json()) as Record<string, unknown>;
+    } catch {
+      return problem(400, "invalid-request-body", "Expected a JSON body.");
+    }
+    try {
+      const context = await tradingErp.getPurchaseForGrn(purchaseId);
+      const built = buildGrnPlan(body, tradingErp.poLinesForGrn(context));
+      if (!built.ok) {
+        return problem(422, "grn-invalid", built.errors.join(" "));
+      }
+      const plan = built.plan;
+      if (body.dry_run === true || body.preview === true) {
+        return json({
+          preview: plan,
+          purchase_id: purchaseId,
+          dry_run: true,
+          test_data: config.environment !== "production",
+          correlation_id: cid,
+        });
+      }
+      const { seq, number } = await grnStore.nextNumber();
+      let moveIds: number[] = [];
+      const acceptedLines = plan.lines.filter((line) => line.acceptedQty > 0);
+      if (acceptedLines.length) {
+        const receipt = await tradingErp.postGrnReceipt({
+          purchaseId,
+          grnNumber: number,
+          date: plan.date,
+          lines: acceptedLines.map((line) => ({
+            purchaseLineId: line.purchaseLineId,
+            acceptedQty: line.acceptedQty,
+          })),
+        });
+        moveIds = receipt.moveIds;
+      }
+      const grn = await grnStore.insert({
+        seq,
+        number,
+        purchaseId,
+        date: plan.date,
+        supplierCode: context.supplierCode,
+        supplierName: context.supplierName,
+        company: TRADING_COMPANY,
+        tolerancePercent: plan.tolerancePercent,
+        totals: plan.totals,
+        lines: plan.lines,
+        trytonMoveIds: moveIds,
+        notes: plan.notes,
+        createdBy: operator.user.email ?? operator.user.id ?? null,
+      });
+      const purchase = await tradingErp.getPurchase(purchaseId);
+      return json(
+        {
+          grn,
+          purchase,
+          dry_run: false,
+          test_data: config.environment !== "production",
+          correlation_id: cid,
+        },
+        201,
+      );
+    } catch (error) {
+      const message = (error as Error).message;
+      return problem(
+        /not found|trying to read record/i.test(message) ? 404 : 502,
+        "procurement-grn-failed",
+        message,
+      );
+    }
+  }
+
+  // 3-way match (Phase 3.3): PO ↔ GRN accepted ↔ vendor bill.
+  const procurementMatch = /^\/v1\/admin\/procurement\/purchases\/(\d+)\/three-way-match$/.exec(
+    url.pathname,
+  );
+  if (procurementMatch && req.method === "GET") {
+    const operator = await requireAnyRole(req, [
+      "marketplace_operator",
+      "erp_operator",
+      "finance_operator",
+      "super_admin",
+    ]);
+    if ("response" in operator) return operator.response;
+    const purchaseId = Number(procurementMatch[1]);
+    const qtyTolRaw = url.searchParams.get("qty_tolerance_percent");
+    const priceTolRaw = url.searchParams.get("price_tolerance_percent");
+    const qtyTol = qtyTolRaw === null || qtyTolRaw === "" ? 0 : Number(qtyTolRaw);
+    const priceTol = priceTolRaw === null || priceTolRaw === "" ? 0 : Number(priceTolRaw);
+    try {
+      const input = await tradingErp.getThreeWayMatchInput(purchaseId, {
+        qtyTolerancePercent: Number.isFinite(qtyTol) ? qtyTol : 0,
+        priceTolerancePercent: Number.isFinite(priceTol) ? priceTol : 0,
+      });
+      const match = buildThreeWayMatch(input);
+      const grns = await grnStore.listByPurchase(purchaseId);
+      return json({
+        match,
+        grns: grns.map((grn) => ({
+          id: grn.id,
+          number: grn.number,
+          date: grn.date,
+          totals: grn.totals,
+          lines: grn.lines,
+        })),
+        test_data: config.environment !== "production",
+        correlation_id: cid,
+      });
+    } catch (error) {
+      const message = (error as Error).message;
+      return problem(
+        /not found|trying to read record/i.test(message) ? 404 : 502,
+        "three-way-match-failed",
         message,
       );
     }
@@ -10445,15 +10631,89 @@ ${input.body}
   if (procurementBill && req.method === "POST") {
     const operator = await requireAnyRole(req, ["finance_operator", "super_admin"]);
     if ("response" in operator) return operator.response;
+    const purchaseId = Number(procurementBill[1]);
+    let body: Record<string, unknown> = {};
+    const rawBody = await req.text().catch(() => "");
+    if (rawBody.trim()) {
+      try {
+        body = JSON.parse(rawBody) as Record<string, unknown>;
+      } catch {
+        return problem(400, "invalid-request-body", "Expected a JSON body.");
+      }
+    }
+    const qtyTolRaw = body.qty_tolerance_percent;
+    const priceTolRaw = body.price_tolerance_percent;
+    const qtyTol =
+      qtyTolRaw === undefined || qtyTolRaw === null || qtyTolRaw === ""
+        ? 0
+        : Number(qtyTolRaw);
+    const priceTol =
+      priceTolRaw === undefined || priceTolRaw === null || priceTolRaw === ""
+        ? 0
+        : Number(priceTolRaw);
+    const overrideReason =
+      typeof body.override_reason === "string" ? body.override_reason.trim() : "";
     try {
-      const purchase = await tradingErp.postPurchaseBill(Number(procurementBill[1]));
+      const matchInput = await tradingErp.getThreeWayMatchInput(purchaseId, {
+        qtyTolerancePercent: Number.isFinite(qtyTol) ? qtyTol : 0,
+        priceTolerancePercent: Number.isFinite(priceTol) ? priceTol : 0,
+      });
+      const match = buildThreeWayMatch(matchInput);
+      const codes = [...new Set(match.mismatches.map((m) => m.code))];
+      const onlyPriceMismatch = codes.length > 0 && codes.every((code) => code === "price_mismatch");
+      let override: { reason: string; mismatches: typeof match.mismatches } | null = null;
+      if (match.blocking) {
+        if (onlyPriceMismatch && overrideReason.length >= 4) {
+          override = { reason: overrideReason, mismatches: match.mismatches };
+          console.warn(
+            `[procurement] bill posting override for purchase ${purchaseId}: ${overrideReason}`,
+          );
+        } else if (onlyPriceMismatch) {
+          const detail =
+            "Bill unit price differs from the purchase order price; provide override_reason (4+ chars) to post with a documented override.";
+          return json(
+            {
+              error: "three-way-match-failed",
+              message: detail,
+              detail,
+              match,
+              test_data: config.environment !== "production",
+              correlation_id: cid,
+            },
+            409,
+          );
+        } else {
+          const detail = `PO/GRN/bill mismatch: ${match.mismatches
+            .map((m) => m.message)
+            .join("; ")}`;
+          return json(
+            {
+              error: "three-way-match-failed",
+              message: detail,
+              detail,
+              match,
+              test_data: config.environment !== "production",
+              correlation_id: cid,
+            },
+            409,
+          );
+        }
+      }
+      const purchase = await tradingErp.postPurchaseBill(purchaseId);
       return json({
         purchase,
+        match,
+        ...(override ? { override } : {}),
         test_data: config.environment !== "production",
         correlation_id: cid,
       });
     } catch (error) {
-      return problem(502, "procurement-bill-failed", (error as Error).message);
+      const message = (error as Error).message;
+      return problem(
+        /not found|trying to read record/i.test(message) ? 404 : 502,
+        "procurement-bill-failed",
+        message,
+      );
     }
   }
 
