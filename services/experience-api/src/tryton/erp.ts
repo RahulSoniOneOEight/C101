@@ -2,6 +2,10 @@ import { TrytonClient } from "./client.js";
 import { TrytonPostingService } from "./posting.js";
 import { decimalToMinor } from "./bank-matching.js";
 import type { PoLineContext, ThreeWayBillLine, ThreeWayMatchInput } from "../finance/grn.js";
+import type {
+  PurchaseOrderAnalytics,
+  PurchaseOrderLineAnalytics,
+} from "../finance/purchase-analytics.js";
 
 /**
  * Staging ERP integration: maps Medusa variants to Tryton products and models the
@@ -111,6 +115,8 @@ export interface SupplierBillSummary {
   invoiceDate: string;
   paymentTermDate: string | null;
   totalMinor: number;
+  untaxedMinor: number;
+  taxMinor: number;
   amountToPayMinor: number;
   purchaseIds: number[];
   companyId: number | null;
@@ -1830,6 +1836,8 @@ export class TrytonErp {
       "invoice_date",
       "payment_term_date",
       "total_amount",
+      "untaxed_amount",
+      "tax_amount",
       "amount_to_pay",
       "purchases",
       "company",
@@ -1856,6 +1864,8 @@ export class TrytonErp {
         invoiceDate: dateOf(row.invoice_date),
         paymentTermDate: dateOf(row.payment_term_date) || null,
         totalMinor: Number(decimalToMinor(decimalOf(row.total_amount ?? "0"))),
+        untaxedMinor: Number(decimalToMinor(decimalOf(row.untaxed_amount ?? "0"))),
+        taxMinor: Number(decimalToMinor(decimalOf(row.tax_amount ?? "0"))),
         amountToPayMinor: Number(decimalToMinor(decimalOf(row.amount_to_pay ?? "0"))),
         purchaseIds,
         companyId: idOf(row.company),
@@ -1888,6 +1898,146 @@ export class TrytonErp {
     return bills.sort(
       (a, b) => b.invoiceDate.localeCompare(a.invoiceDate) || a.invoiceId - b.invoiceId,
     );
+  }
+
+  /** Supplier bills for the purchase register/scorecard (posted/paid, optionally drafts). */
+  async listSupplierBillsForAnalytics(options: {
+    includeDraft?: boolean;
+    supplierCode?: string;
+  } = {}): Promise<SupplierBillSummary[]> {
+    const company = await this.procurementCompanyId();
+    await this.setCompanyContext(company);
+    const states = options.includeDraft
+      ? ["posted", "paid", "draft"]
+      : ["posted", "paid"];
+    const domain: unknown[] = [
+      ["type", "=", "in"],
+      ["state", "in", states],
+    ];
+    if (options.supplierCode?.trim()) {
+      const parties = await this.client.search(
+        "party.party",
+        [["code", "=", options.supplierCode.trim()]],
+        1,
+      );
+      if (!parties.length) return [];
+      domain.push(["party", "=", parties[0]]);
+    }
+    const ids = await this.client.search("account.invoice", domain, 500);
+    const bills = await this.readSupplierBills(ids);
+    return bills.sort(
+      (a, b) => b.invoiceDate.localeCompare(a.invoiceDate) || a.invoiceId - b.invoiceId,
+    );
+  }
+
+  /** Purchase orders with lines for purchase register / vendor scorecard analytics. */
+  async listPurchaseOrdersForAnalytics(): Promise<PurchaseOrderAnalytics[]> {
+    const company = await this.procurementCompanyId();
+    await this.setCompanyContext(company);
+    const ids = await this.client.search("purchase.purchase", [], 500);
+    if (!ids.length) return [];
+    const rows = await this.client.read("purchase.purchase", ids, [
+      "id",
+      "number",
+      "party",
+      "state",
+      "shipment_state",
+      "invoice_state",
+      "purchase_date",
+      "delivery_date",
+      "total_amount",
+      "lines",
+      "invoices",
+    ]);
+    const partyIds = [
+      ...new Set(rows.map((row) => idOf(row.party)).filter((id): id is number => id !== null)),
+    ];
+    const parties = partyIds.length
+      ? await this.client.read("party.party", partyIds, ["id", "code", "name"])
+      : [];
+    const partyById = new Map(parties.map((party) => [Number(party.id), party]));
+    const lineIds = rows.flatMap((row) =>
+      Array.isArray(row.lines) ? row.lines.map(idOf).filter((id): id is number => id !== null) : [],
+    );
+    const lines = lineIds.length
+      ? await this.client.read("purchase.line", lineIds, [
+          "id",
+          "product",
+          "quantity",
+          "unit",
+          "unit_price",
+        ])
+      : [];
+    const productIds = [
+      ...new Set(
+        lines.map((line) => idOf(line.product)).filter((id): id is number => id !== null),
+      ),
+    ];
+    const products = productIds.length
+      ? await this.client.read("product.product", productIds, ["id", "template"])
+      : [];
+    const templateIds = [
+      ...new Set(
+        products
+          .map((product) => idOf(product.template))
+          .filter((id): id is number => id !== null),
+      ),
+    ];
+    const templates = templateIds.length
+      ? await this.client.read("product.template", templateIds, ["id", "code", "name"])
+      : [];
+    const templateById = new Map(templates.map((template) => [Number(template.id), template]));
+    const productById = new Map(products.map((product) => [Number(product.id), product]));
+    const unitIds = [
+      ...new Set(
+        lines.map((line) => idOf(line.unit)).filter((id): id is number => id !== null),
+      ),
+    ];
+    const units = unitIds.length
+      ? await this.client.read("product.uom", unitIds, ["id", "name"])
+      : [];
+    const unitNames = new Map(units.map((unit) => [Number(unit.id), String(unit.name ?? "")]));
+    const lineById = new Map(lines.map((line) => [Number(line.id), line]));
+    return rows.map((row) => {
+      const party = partyById.get(idOf(row.party) ?? -1);
+      const orderLineIds = Array.isArray(row.lines)
+        ? row.lines.map(idOf).filter((id): id is number => id !== null)
+        : [];
+      const orderLines: PurchaseOrderLineAnalytics[] = orderLineIds
+        .map((lineId) => lineById.get(lineId))
+        .filter((line): line is Record<string, unknown> => line !== undefined)
+        .map((line) => {
+          const productId = idOf(line.product);
+          const product = productId !== null ? productById.get(productId) : undefined;
+          const template = product ? templateById.get(idOf(product.template) ?? -1) : undefined;
+          const unitPrice = decimalOf(line.unit_price);
+          return {
+            lineId: Number(line.id),
+            sku: String(template?.code ?? ""),
+            productName: String(template?.name ?? ""),
+            quantity: Number(decimalOf(line.quantity)),
+            unit: unitNames.get(idOf(line.unit) ?? -1) ?? "",
+            unitPrice,
+            unitPriceMinor: Number(decimalToMinor(unitPrice)),
+          };
+        });
+      return {
+        orderId: Number(row.id),
+        number: typeof row.number === "string" ? row.number : null,
+        supplierCode: String(party?.code ?? "").trim(),
+        supplierName: party?.name ? String(party.name) : null,
+        purchaseDate: dateOf(row.purchase_date),
+        deliveryDate: dateOf(row.delivery_date) || null,
+        state: String(row.state ?? ""),
+        shipmentState: String(row.shipment_state ?? ""),
+        invoiceState: String(row.invoice_state ?? ""),
+        totalMinor: Number(decimalToMinor(decimalOf(row.total_amount ?? "0"))),
+        invoiceIds: Array.isArray(row.invoices)
+          ? row.invoices.map(idOf).filter((id): id is number => id !== null)
+          : [],
+        lines: orderLines,
+      };
+    });
   }
 
   async getSupplierBill(invoiceId: number): Promise<SupplierBillSummary> {

@@ -169,6 +169,16 @@ export class GrnStore {
     return result.rows.map((row) => mapRow(row as Row));
   }
 
+  async listAll(limit = 500): Promise<GrnRecord[]> {
+    await this.ensureReady();
+    const capped = Math.max(1, Math.min(limit, 2000));
+    const result = await this.pool.query(
+      "SELECT * FROM purchase_grn ORDER BY seq ASC LIMIT $1",
+      [capped],
+    );
+    return result.rows.map((row) => mapRow(row as Row));
+  }
+
   async get(id: string): Promise<GrnRecord | null> {
     await this.ensureReady();
     const result = await this.pool.query("SELECT * FROM purchase_grn WHERE id = $1", [id]);

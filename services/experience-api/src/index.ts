@@ -116,6 +116,14 @@ import {
   type VendorPaymentRecord,
 } from "./store/vendor-payment-store.js";
 import {
+  buildPurchaseRegister,
+  buildVendorScorecard,
+  type GrnAnalyticsInput,
+  type PurchaseBillAnalytics,
+  type PurchaseOrderAnalytics,
+  type VendorPaymentAnalyticsInput,
+} from "./finance/purchase-analytics.js";
+import {
   buildPartyStatement,
   classifyReference,
   type PartyStatementLineInput,
@@ -1916,6 +1924,9 @@ function privilegedRoles(pathname: string): readonly PilotRole[] | null {
     return ["marketplace_operator", "support_operator", "super_admin"];
   }
   if (/^\/v1\/admin\/procurement\/purchases\/\d+\/three-way-match$/.test(pathname)) {
+    return ["marketplace_operator", "erp_operator", "finance_operator", "super_admin"];
+  }
+  if (/^\/v1\/admin\/finance\/reports\/(purchase-register|vendor-scorecard)(?:\/|$)/.test(pathname)) {
     return ["marketplace_operator", "erp_operator", "finance_operator", "super_admin"];
   }
   if (/^\/v1\/admin\/procurement\/purchases\/\d+\/bill$/.test(pathname)) {
@@ -4802,6 +4813,91 @@ async function executeVendorPaymentRecord(record: VendorPaymentRecord): Promise<
       })) ?? record;
     return { payment, result: null, error: message };
   }
+}
+
+/** Load purchase orders, supplier bills, GRNs and paid vendor payments for analytics. */
+async function loadPurchaseAnalyticsData(options: {
+  includeDraftBills?: boolean;
+  supplierCode?: string;
+} = {}): Promise<{
+  orders: PurchaseOrderAnalytics[];
+  bills: PurchaseBillAnalytics[];
+  grns: GrnAnalyticsInput[];
+  payments: VendorPaymentAnalyticsInput[];
+}> {
+  const orders = await tradingErp.listPurchaseOrdersForAnalytics();
+  const billSummaries = await tradingErp.listSupplierBillsForAnalytics({
+    includeDraft: options.includeDraftBills === true,
+    ...(options.supplierCode ? { supplierCode: options.supplierCode } : {}),
+  });
+  const invoiceToOrder = new Map<number, number>();
+  for (const order of orders) {
+    for (const invoiceId of order.invoiceIds ?? []) {
+      invoiceToOrder.set(invoiceId, order.orderId);
+    }
+  }
+  const bills: PurchaseBillAnalytics[] = [];
+  for (const bill of billSummaries) {
+    const override = await vendorPaymentStore.getBillSchedule(bill.invoiceId);
+    const due = resolveDueDate({
+      invoiceDate: bill.invoiceDate || indiaDate(),
+      trytonDueDate: bill.paymentTermDate,
+      overrideDueDate: override?.dueDate ?? null,
+      creditDays: override?.creditDays ?? null,
+    });
+    const dueDate = due.ok ? due.value.dueDate : bill.paymentTermDate;
+    const purchaseIds =
+      bill.purchaseIds.length > 0
+        ? bill.purchaseIds
+        : invoiceToOrder.has(bill.invoiceId)
+          ? [invoiceToOrder.get(bill.invoiceId)!]
+          : [];
+    const paidMinor =
+      bill.state === "draft"
+        ? 0
+        : Math.max(0, Math.round(bill.totalMinor) - Math.round(bill.amountToPayMinor));
+    bills.push({
+      invoiceId: bill.invoiceId,
+      number: bill.number,
+      invoiceDate: bill.invoiceDate || indiaDate(),
+      state: bill.state,
+      supplierCode: bill.supplierCode,
+      supplierName: bill.supplierName,
+      untaxedMinor: bill.untaxedMinor,
+      taxMinor: bill.taxMinor,
+      totalMinor: bill.totalMinor,
+      amountToPayMinor: bill.amountToPayMinor,
+      paidMinor,
+      purchaseIds,
+      dueDate,
+    });
+  }
+  const grnRecords = await grnStore.listAll(1000);
+  const grns: GrnAnalyticsInput[] = grnRecords.map((grn) => ({
+    number: grn.number,
+    purchaseId: grn.purchaseId,
+    date: grn.date,
+    supplierCode: grn.supplierCode,
+    lines: grn.lines.map((line) => ({
+      sku: line.sku,
+      receivedQty: line.receivedQty,
+      acceptedQty: line.acceptedQty,
+      rejectedQty: line.rejectedQty,
+    })),
+  }));
+  const paymentRecords = await vendorPaymentStore.listPayments({ limit: 500 });
+  const payments: VendorPaymentAnalyticsInput[] = paymentRecords.map((payment) => ({
+    reference: payment.reference,
+    kind: payment.kind,
+    supplierCode: payment.supplierCode,
+    invoiceId: payment.invoiceId,
+    status: payment.status,
+    amountMinor: payment.amountMinor,
+    paymentDate: payment.paymentDate,
+    dueDate: payment.dueDate,
+    appliedInvoiceId: payment.appliedInvoiceId,
+  }));
+  return { orders, bills, grns, payments };
 }
 
 /** Resolve a Tryton company id by the company party name. */
@@ -10646,6 +10742,128 @@ ${input.body}
       });
     } catch (error) {
       return problem(502, "vendor-payment-read-failed", (error as Error).message);
+    }
+  }
+
+  // Purchase register (Phase 3.6): bill-wise register with PO/GRN references and monthly totals.
+  if (url.pathname === "/v1/admin/finance/reports/purchase-register" && req.method === "GET") {
+    const operator = await requireAnyRole(req, [
+      "marketplace_operator",
+      "erp_operator",
+      "finance_operator",
+      "super_admin",
+    ]);
+    if ("response" in operator) return operator.response;
+    const fromRaw = url.searchParams.get("from")?.trim() || "";
+    const toRaw = url.searchParams.get("to")?.trim() || "";
+    if (fromRaw && !validIsoDate(fromRaw)) {
+      return problem(400, "invalid-from", "from must be a valid YYYY-MM-DD date.");
+    }
+    if (toRaw && !validIsoDate(toRaw)) {
+      return problem(400, "invalid-to", "to must be a valid YYYY-MM-DD date.");
+    }
+    if (fromRaw && toRaw && fromRaw > toRaw) {
+      return problem(400, "invalid-date-range", "from must be on or before to.");
+    }
+    const supplierCode = url.searchParams.get("supplier_code")?.trim() || null;
+    const includeDraft = ["1", "true", "yes"].includes(
+      (url.searchParams.get("include_draft") ?? "").trim().toLowerCase(),
+    );
+    try {
+      const data = await loadPurchaseAnalyticsData({
+        includeDraftBills: includeDraft,
+        ...(supplierCode ? { supplierCode } : {}),
+      });
+      const register = buildPurchaseRegister({
+        bills: data.bills,
+        orders: data.orders,
+        grns: data.grns,
+        from: fromRaw || null,
+        to: toRaw || null,
+        supplierCode,
+        includeDraft,
+      });
+      return json({
+        register,
+        filters: {
+          from: fromRaw || null,
+          to: toRaw || null,
+          supplier_code: supplierCode,
+          include_draft: includeDraft,
+        },
+        test_data: config.environment !== "production",
+        correlation_id: cid,
+      });
+    } catch (error) {
+      return problem(502, "purchase-register-failed", (error as Error).message);
+    }
+  }
+
+  // Vendor scorecard (Phase 3.6): delivery/rejection/payment/price-trend metrics per supplier.
+  if (url.pathname === "/v1/admin/finance/reports/vendor-scorecard" && req.method === "GET") {
+    const operator = await requireAnyRole(req, [
+      "marketplace_operator",
+      "erp_operator",
+      "finance_operator",
+      "super_admin",
+    ]);
+    if ("response" in operator) return operator.response;
+    const supplierCode = url.searchParams.get("supplier_code")?.trim() || null;
+    const asOfRaw = url.searchParams.get("as_of")?.trim() || indiaDate();
+    if (!validIsoDate(asOfRaw)) {
+      return problem(400, "invalid-as-of", "as_of must be a valid YYYY-MM-DD date.");
+    }
+    const leadRaw = url.searchParams.get("default_lead_days")?.trim() || "0";
+    const leadDays = Number(leadRaw);
+    if (!Number.isInteger(leadDays) || leadDays < 0 || leadDays > 365) {
+      return problem(400, "invalid-lead-days", "default_lead_days must be an integer between 0 and 365.");
+    }
+    try {
+      const data = await loadPurchaseAnalyticsData({ includeDraftBills: false });
+      const names = new Map<string, string | null>();
+      for (const order of data.orders) {
+        if (order.supplierCode) names.set(order.supplierCode, order.supplierName);
+      }
+      for (const bill of data.bills) {
+        if (bill.supplierCode) names.set(bill.supplierCode, bill.supplierName);
+      }
+      for (const grn of data.grns) {
+        if (grn.supplierCode && !names.has(grn.supplierCode)) names.set(grn.supplierCode, null);
+      }
+      for (const payment of data.payments) {
+        if (payment.supplierCode && !names.has(payment.supplierCode)) {
+          names.set(payment.supplierCode, null);
+        }
+      }
+      let codes = [...names.keys()].filter(Boolean).sort();
+      if (supplierCode) {
+        codes = codes.filter((code) => code.toLowerCase() === supplierCode.toLowerCase());
+        if (!codes.length) {
+          return problem(404, "supplier-not-found", `No procurement data for supplier ${supplierCode}.`);
+        }
+      }
+      const suppliers = codes.map((code) =>
+        buildVendorScorecard({
+          supplierCode: code,
+          supplierName: names.get(code) ?? null,
+          orders: data.orders,
+          grns: data.grns,
+          bills: data.bills,
+          payments: data.payments,
+          asOf: asOfRaw,
+          defaultLeadDays: leadDays,
+        }),
+      );
+      return json({
+        as_of: asOfRaw,
+        default_lead_days: leadDays,
+        suppliers,
+        count: suppliers.length,
+        test_data: config.environment !== "production",
+        correlation_id: cid,
+      });
+    } catch (error) {
+      return problem(502, "vendor-scorecard-failed", (error as Error).message);
     }
   }
 
