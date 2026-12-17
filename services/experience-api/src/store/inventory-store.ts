@@ -55,6 +55,7 @@ export interface NewStockTransferInput {
 
 export interface StockTransferPatch {
   status?: TransferStatus;
+  transitLocationId?: number | null;
   trytonOutMoveId?: number | null;
   trytonInMoveId?: number | null;
   dispatchedAt?: string | null;
@@ -256,6 +257,7 @@ export class InventoryStore {
     await this.ensureReady();
     const columns: Record<keyof StockTransferPatch, string> = {
       status: "status",
+      transitLocationId: "transit_location_id",
       trytonOutMoveId: "tryton_out_move_id",
       trytonInMoveId: "tryton_in_move_id",
       dispatchedAt: "dispatched_at",

@@ -11053,6 +11053,7 @@ ${input.body}
       }
       const updated = await inventoryStore.updateTransfer(transfer.id, {
         status: "in_transit",
+        transitLocationId: transitId,
         trytonOutMoveId: move.moveId,
         dispatchedAt: new Date().toISOString(),
         error: null,
