@@ -656,8 +656,7 @@ export class TrytonErp {
         `Insufficient stock for ${input.sku} at ${from.name}: available ${available}, requested ${quantity}`,
       );
     }
-    const [productRow] = await this.client.read("product.product", [product], ["cost_price"]);
-    const costPrice = decimalOf(productRow?.cost_price ?? "0");
+    // Internal storage-to-storage moves do not require a cost price (Tryton domain).
     const move = await this.createDoneMove({
       operationKey: input.reference,
       product,
@@ -665,7 +664,6 @@ export class TrytonErp {
       toLocation: input.toLocationId,
       quantity,
       company,
-      costPrice,
       postValuation: true,
     });
     return {
@@ -927,7 +925,9 @@ export class TrytonErp {
       company: input.company,
       currency,
       unit_price: 0,
-      cost_price: input.costPrice ?? "0",
+      ...(input.costPrice !== undefined && input.costPrice !== ""
+        ? { cost_price: input.costPrice }
+        : {}),
       effective_date: today,
       planned_date: today,
       bazarbee_reference: input.operationKey,
