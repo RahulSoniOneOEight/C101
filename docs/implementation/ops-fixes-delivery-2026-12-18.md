@@ -1,6 +1,8 @@
 # Ops onboarding + console speed — fix delivery — 18 Dec 2026
 
-Status: **12 of 16 fixes fully implemented and deployed; 1 partial (#4, upstream limit); 3 blocked on real seller inboxes** (items 7, 8, 9 — see "Blocked").
+Status: **15 of 16 fully implemented and deployed; 1 partial (#4, upstream limit).**
+Items 7, 8, 9 were completed later on 18 Dec once the owner named the single real seller
+(`vagad.jain@gmail.com`, Kshitij Jain) — see `single-seller-consolidation-2026-12-18.md`.
 
 Branch: `feat/product-media-upload` — commits `81e8843f`, `4bd9ea20`, `bbc82e56`, `d3a95ea5`.
 
@@ -24,9 +26,9 @@ Branch: `feat/product-media-upload` — commits `81e8843f`, `4bd9ea20`, `bbc82e5
 | 4 | code-split dashboard/vendor | **partial (upstream limit)** | Vite plugin lazily loads custom `routes/**/page.tsx`; vendor panel got the admin vendor-chunk split. Local build: admin entry 6.18 → 6.00 MB; vendor 7.21 → 5.99 MB; deployed: admin `index-B50L2C32.js` 6002 KB (376 chunks), vendor `index-Ck8ZAZLP.js` 5987 KB (313 chunks). Remaining bulk = upstream prebuilt `@mercurjs/admin/dist/chunk-*.js` (8 MB) / `@mercurjs/vendor`, cannot be split from this repo |
 | 5 | Cloudflare edge cache rule | **done** | ruleset `http_request_cache_settings` `8a6dfd0064a74e3d81373a7b82ac232a`: host `ops.gobazarbee.com`, GET, `/dashboard/assets/*` or `/seller/assets/*`, asset extensions → `set_cache_settings`, edge TTL 1 year, browser TTL respect-origin (`matches` regex rejected on free plan → `starts_with`/`ends_with`) |
 | 6 | per-route p95 script | **done** | `services/hosted/console-p95.py` committed; usage in `console-speed-nginx-gzip-cache-2026-12-18.md` |
-| 7 | seller portal own host | **blocked** | needs D2/D3: real seller inboxes + per-panel backend URL build arg (admin and vendor share `MERCUR_BACKEND_URL` today; moving vendor to `seller.gobazarbee.com` requires building the vendor panel with its own `VITE_MERCUR_BACKEND_URL`, otherwise it calls the staff-gated ops host) |
-| 8 | mailable seller emails + Access↔member reconciliation | **blocked** | needs the four sellers' real inboxes; current members `@mercur.dev`, group `@buildkart.test` placeholders |
-| 9 | repair ArihantTraders | **blocked** | needs the real seller email to create the member + re-invite (pending invite `arihantstore@mercur.dev` is unmailable) |
+| 7 | seller portal own host | **done (18 Dec)** | `seller.gobazarbee.com` live: DNS CNAME + tunnel ingress + Access app `5e43b5b9-5764-43da-9998-8510192d6af9` (policy `BazarBee Sellers`) + nginx server block; ops host `/seller/*` → 302 to seller host, `/vendor/*` → 404; vendor panel built with its own backend origin (`MERCUR_VENDOR_BACKEND_URL`), Medusa `4dc23c83-seller`; verified in build: vendor entry has seller host only, admin entry ops host only |
+| 8 | mailable seller emails + Access↔member reconciliation | **done (18 Dec)** | one real seller: `vagad.jain@gmail.com`; `BazarBee Sellers` group reduced from 5 `@buildkart.test` placeholders to that one address; four `@mercur.dev` placeholder members deactivated; all products/offers/inventory/orders moved to seller `sel_01M9TKP2ZHYQFVF1S7STP7DB28` (`kshitij-jain` / **Kshitij Jain**), other 4 sellers deleted |
+| 9 | repair ArihantTraders | **done (18 Dec)** | ArihantTraders row *became* the single real seller (renamed Kshitij Jain); pending placeholder invite `arihantstore@mercur.dev` soft-deleted; new owner invite `meminv_ca92cb96-6975-4032-9866-ced829d9b1d7` for `vagad.jain@gmail.com` (expires 2026-12-24) and setup email sent via Resend |
 | 10 | second approval for `super_admin` changes | **done** | `needsSecondApproval`: `create` with `super_admin` and `roles` touching `super_admin` → true; others false. Approvals apply path emails/alerts in parallel. `bun run src/scripts/ops-staff-policy-test.ts` passes; deployed `d3a95ea5-ops2` |
 | 11 | bootstrap guard | **done** | `ops-staff-bootstrap.ts` refuses when an active super_admin exists; `--force` needs `--reason`; verified in container: `REFUSE: 7 active super_admin already exist…`, `--force requires --reason…` |
 | 12 | `/ops/invite` state-aware | **done** | unenrolled staff → `/ops/enroll?next=/ops/invite`; `disabled`/unknown → 403; deployed `d3a95ea5-ops2` |
@@ -58,10 +60,9 @@ privilege alert email delivery (code path only).
 - Proxy: `cp nginx.conf.template.bak-speed-20261217T183813Z nginx.conf.template && docker restart bazarbee-production-proxy-1`.
 - Cloudflare cache rule: delete ruleset `8a6dfd0064a74e3d81337a7b82ac232a` (or PUT empty rules).
 
-## Blocked — what is needed to finish 7, 8, 9
+## Originally blocked items (7, 8, 9) — resolved 18 Dec
 
-Real seller inboxes for the four sellers (BuildMaster, AquaFlow, PowerMax, UrbanBuild) and for
-ArihantTraders, plus a decision to move the seller portal to `seller.gobazarbee.com`. Once given:
-replace the `@mercur.dev` members, populate `BazarBee Sellers`, add the DNS record + tunnel
-ingress + Access app + nginx server block, build the vendor panel with its own backend URL, and
-re-invite ArihantTraders.
+The owner named the single real seller (`vagad.jain@gmail.com`, Kshitij Jain) and asked to map all
+products to them and remove the other sellers. All three items were then completed the same day;
+the full record (migration counts, backups, Cloudflare changes, image tags, invite id) is in
+`docs/implementation/single-seller-consolidation-2026-12-18.md`.
