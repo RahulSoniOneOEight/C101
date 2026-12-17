@@ -1,6 +1,7 @@
 import { ChartBar } from "@medusajs/icons";
 import {
   Button,
+  Checkbox,
   Container,
   Heading,
   Input,
@@ -12,9 +13,18 @@ import type { RouteConfig } from "@mercurjs/dashboard-sdk";
 import { SingleColumnPage } from "@mercurjs/dashboard-shared";
 import type { InferClientOutput } from "@mercurjs/client";
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
+import {
+  ConfirmModal,
+  FieldBlock,
+  Notice,
+  StatCard,
+  StatRow,
+  formatDateTime,
+} from "../../components/erp-ui";
 import { client } from "../../lib/client";
+import { erpFetch } from "../../lib/erp-finance";
 
 declare const __BACKEND_URL__: string;
 
@@ -39,6 +49,14 @@ const money = (minor: number, currencyCode: string) =>
     maximumFractionDigits: 2,
   }).format(minor / 100);
 
+function statementTone(status: string): "green" | "red" | "orange" | "blue" | "grey" {
+  if (status === "paid") return "green";
+  if (status === "overdue") return "red";
+  if (status === "part-paid") return "orange";
+  if (status === "due") return "blue";
+  return "grey";
+}
+
 export default function SettlementStatementsPage() {
   const [searchParams] = useSearchParams();
   const [period, setPeriod] = useState(
@@ -56,6 +74,19 @@ export default function SettlementStatementsPage() {
   const [actionError, setActionError] = useState("");
   const [posting, setPosting] = useState(false);
   const [sellers, setSellers] = useState<Array<{ id: string; name: string }>>([]);
+  const [statusFilter, setStatusFilter] = useState("all");
+  const [sellerSearch, setSellerSearch] = useState("");
+  const [confirmClose, setConfirmClose] = useState(false);
+  const [confirmPost, setConfirmPost] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [runSelected, setRunSelected] = useState<Set<string>>(new Set());
+  const [runRefs, setRunRefs] = useState<Record<string, string>>({});
+  const [runNote, setRunNote] = useState("");
+  const [confirmRun, setConfirmRun] = useState(false);
+  const [runResults, setRunResults] = useState<Array<{ seller: string; ok: boolean; message: string }>>(
+    [],
+  );
+
   useEffect(() => {
     let active = true;
     fetch(`${__BACKEND_URL__}/admin/sellers?limit=200&fields=id,name`, {
@@ -70,8 +101,10 @@ export default function SettlementStatementsPage() {
       active = false;
     };
   }, []);
+
   const sellerLabel = (sellerId: string) =>
     sellers.find((seller) => seller.id === sellerId)?.name ?? sellerId;
+
   const query = useQuery({
     queryKey: ["buildkart", "cod-settlement-statements", loadedPeriod, reloadToken],
     queryFn: () =>
@@ -86,14 +119,56 @@ export default function SettlementStatementsPage() {
     setReloadToken((value) => value + 1);
   };
 
+  const statusCounts = useMemo(() => {
+    const counts: Record<string, number> = { all: statements.length };
+    for (const statement of statements) {
+      counts[statement.status] = (counts[statement.status] ?? 0) + 1;
+    }
+    return counts;
+  }, [statements]);
+
+  const filteredStatements = useMemo(() => {
+    const term = sellerSearch.trim().toLowerCase();
+    return statements.filter((statement) => {
+      if (statusFilter !== "all" && statement.status !== statusFilter) return false;
+      if (!term) return true;
+      return `${statement.seller_id} ${sellerLabel(statement.seller_id)} ${statement.statement_number}`
+        .toLowerCase()
+        .includes(term);
+    });
+  }, [statements, statusFilter, sellerSearch, sellers]);
+
+  const currency = statements[0]?.currency ?? "INR";
+  const totals = useMemo(
+    () =>
+      filteredStatements.reduce(
+        (sum, statement) => ({
+          orders: sum.orders + statement.order_count,
+          goods: sum.goods + statement.goods_minor,
+          commission: sum.commission + statement.commission_minor,
+          gst: sum.gst + statement.gst_on_commission_minor,
+          tcs: sum.tcs + statement.tcs_minor,
+          due: sum.due + statement.amount_due_minor,
+          carry: sum.carry + statement.carry_forward_minor,
+          paid: sum.paid + statement.paid_minor,
+          balance: sum.balance + statement.balance_minor,
+        }),
+        { orders: 0, goods: 0, commission: 0, gst: 0, tcs: 0, due: 0, carry: 0, paid: 0, balance: 0 },
+      ),
+    [filteredStatements],
+  );
+
+  const receivableStatements = statements.filter(
+    (statement) => statement.balance_minor > 0 && !statement.period_closed,
+  );
+  const periodClosed = statements.some((statement) => statement.period_closed);
+
   const saveReceipt = async () => {
     setActionError("");
     setNotice("");
     try {
       const amountMinor = Math.round(Number(receiptForm.amount) * 100);
-      const selected = statements.find(
-        (statement) => statement.seller_id === receiptForm.seller,
-      );
+      const selected = statements.find((statement) => statement.seller_id === receiptForm.seller);
       if (!selected) throw new Error("Choose a seller with a COD statement.");
       if (!Number.isInteger(amountMinor) || amountMinor <= 0) {
         throw new Error("Enter a positive receipt amount.");
@@ -113,7 +188,7 @@ export default function SettlementStatementsPage() {
         reference: receiptForm.reference.trim(),
         note: receiptForm.note.trim() || null,
       } as never);
-      setNotice(`Receipt saved for ${receiptForm.seller}.`);
+      setNotice(`Receipt saved for ${sellerLabel(receiptForm.seller)} (${receiptForm.reference.trim()}).`);
       setReceiptForm({ seller: "", amount: "", reference: "", note: "" });
       await refreshStatements();
     } catch (caught) {
@@ -122,61 +197,96 @@ export default function SettlementStatementsPage() {
   };
 
   const closePeriod = async () => {
+    setConfirmClose(false);
     setActionError("");
     setNotice("");
-    if (!window.confirm(`Close COD dues for ${loadedPeriod}? Receipts will be blocked for this period.`)) {
-      return;
-    }
+    setBusy(true);
     try {
       await client.admin.buildkart.cod.periodClose.mutate({
         period: loadedPeriod,
         note: "Closed from Settlements",
       } as never);
-      setNotice(`COD dues for ${loadedPeriod} are closed.`);
+      setNotice(`COD dues for ${loadedPeriod} are closed. Receipts are now blocked for this period.`);
       await refreshStatements();
     } catch (caught) {
       setActionError((caught as Error).message);
+    } finally {
+      setBusy(false);
     }
   };
 
   const postToTryton = async () => {
+    setConfirmPost(false);
     setActionError("");
     setNotice("");
-    if (!window.confirm(`Post ${loadedPeriod} COD dues and receipts to Tryton? This creates accounting entries.`)) {
-      return;
-    }
     setPosting(true);
     try {
-      const response = await fetch(
-        `${__BACKEND_URL__}/admin/buildkart/cod/statements/post`,
-        {
-          method: "POST",
-          credentials: "include",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ period: loadedPeriod }),
-        },
-      );
-      const body = (await response.json()) as {
+      const body = await erpFetch<{
         message?: string;
         queued?: number;
         posted?: number;
         failed?: Array<{ reference: string; lastError?: string | null }>;
-      };
-      if (!response.ok) {
-        throw new Error(body.message ?? `Tryton posting failed (${response.status}).`);
-      }
+      }>("/admin/buildkart/cod/statements/post", {
+        method: "POST",
+        body: JSON.stringify({ period: loadedPeriod }),
+      });
       if (body.failed?.length) {
         throw new Error(
           `${body.failed.length} journal(s) failed: ${body.failed[0].lastError ?? "unknown error"}`,
         );
       }
-      setNotice(`Posted ${body.posted ?? 0} of ${body.queued ?? 0} journal(s) to Tryton.`);
+      setNotice(`Posted ${body.posted ?? 0} of ${body.queued ?? 0} journal(s) to the ledger for ${loadedPeriod}.`);
       await refreshStatements();
     } catch (caught) {
       setActionError((caught as Error).message);
     } finally {
       setPosting(false);
     }
+  };
+
+  const runReceipts = async () => {
+    setConfirmRun(false);
+    setActionError("");
+    setNotice("");
+    setBusy(true);
+    const results: Array<{ seller: string; ok: boolean; message: string }> = [];
+    for (const statement of receivableStatements) {
+      if (!runSelected.has(statement.seller_id)) continue;
+      const reference = (runRefs[statement.seller_id] ?? "").trim();
+      if (!reference) {
+        results.push({ seller: sellerLabel(statement.seller_id), ok: false, message: "Missing payment reference" });
+        continue;
+      }
+      try {
+        await client.admin.buildkart.cod.receipts.mutate({
+          seller_id: statement.seller_id,
+          period: loadedPeriod,
+          amount_minor: statement.balance_minor,
+          reference,
+          note: runNote.trim() || "Receipts run",
+        } as never);
+        results.push({
+          seller: sellerLabel(statement.seller_id),
+          ok: true,
+          message: `Receipt ${reference} recorded for ${money(statement.balance_minor, statement.currency)}`,
+        });
+      } catch (caught) {
+        results.push({
+          seller: sellerLabel(statement.seller_id),
+          ok: false,
+          message: (caught as Error).message,
+        });
+      }
+    }
+    setRunResults(results);
+    setRunSelected(new Set());
+    setRunRefs({});
+    setRunNote("");
+    const okCount = results.filter((item) => item.ok).length;
+    setNotice(`Receipts run: ${okCount} of ${results.length} receipt(s) recorded for ${loadedPeriod}.`);
+    if (results.some((item) => !item.ok)) setActionError("Some receipts could not be recorded — see results below.");
+    await refreshStatements();
+    setBusy(false);
   };
 
   const downloadCsv = (filename: string, rows: Array<Record<string, string | number>>) => {
@@ -197,6 +307,35 @@ export default function SettlementStatementsPage() {
     link.download = filename;
     link.click();
     URL.revokeObjectURL(url);
+  };
+
+  const exportStatementsCsv = () => {
+    downloadCsv(
+      `bazarbee-settlements-${loadedPeriod}.csv`,
+      statements.map((statement) => ({
+        statement_number: statement.statement_number,
+        period: statement.period,
+        seller_id: statement.seller_id,
+        seller_name: sellerLabel(statement.seller_id),
+        status: statement.status,
+        period_closed: statement.period_closed ? "yes" : "no",
+        orders: statement.order_count,
+        goods_minor: statement.goods_minor,
+        commission_minor: statement.commission_minor,
+        gst_on_commission_minor: statement.gst_on_commission_minor,
+        tcs_minor: statement.tcs_minor,
+        cod_fee_minor: statement.cod_fee_minor,
+        adjustments_minor: statement.adjustments_minor,
+        carry_forward_minor: statement.carry_forward_minor,
+        amount_due_minor: statement.amount_due_minor,
+        paid_minor: statement.paid_minor,
+        balance_minor: statement.balance_minor,
+        age_days: statement.age_days,
+        receipts: statement.receipts
+          .map((receipt) => `${receipt.received_at.slice(0, 10)} ${receipt.reference} ${receipt.amount_minor}`)
+          .join(" | "),
+      })),
+    );
   };
 
   const exportJournalJson = () => {
@@ -249,9 +388,7 @@ export default function SettlementStatementsPage() {
       amount_unit: "minor",
       lines,
     };
-    const url = URL.createObjectURL(
-      new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" }),
-    );
+    const url = URL.createObjectURL(new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" }));
     const link = document.createElement("a");
     link.href = url;
     link.download = `bazarbee-cod-journal-${loadedPeriod}.json`;
@@ -349,31 +486,10 @@ export default function SettlementStatementsPage() {
     }
     downloadCsv(`bazarbee-cod-journal-${loadedPeriod}.csv`, rows);
   };
-  const currency = statements[0]?.currency ?? "INR";
-  const totals = statements.reduce(
-    (sum, statement) => ({
-      orders: sum.orders + statement.order_count,
-      goods: sum.goods + statement.goods_minor,
-      commission: sum.commission + statement.commission_minor,
-      gst: sum.gst + statement.gst_on_commission_minor,
-      tcs: sum.tcs + statement.tcs_minor,
-      due: sum.due + statement.amount_due_minor,
-      carry: sum.carry + statement.carry_forward_minor,
-      paid: sum.paid + statement.paid_minor,
-      balance: sum.balance + statement.balance_minor,
-    }),
-    {
-      orders: 0,
-      goods: 0,
-      commission: 0,
-      gst: 0,
-      tcs: 0,
-      due: 0,
-      carry: 0,
-      paid: 0,
-      balance: 0,
-    },
-  );
+
+  const selectedSellers = receivableStatements.filter((statement) => runSelected.has(statement.seller_id));
+  const selectedRunTotal = selectedSellers.reduce((sum, statement) => sum + statement.balance_minor, 0);
+  const allSelected = receivableStatements.length > 0 && selectedSellers.length === receivableStatements.length;
 
   return (
     <SingleColumnPage>
@@ -383,86 +499,64 @@ export default function SettlementStatementsPage() {
             <div>
               <div className="flex flex-wrap items-center gap-2">
                 <Heading level="h1">Settlements</Heading>
-                <StatusBadge color="orange">Simulated ledger</StatusBadge>
-                <StatusBadge color="grey">No payout execution</StatusBadge>
+                <StatusBadge color="blue">Period {loadedPeriod}</StatusBadge>
+                {periodClosed ? <StatusBadge color="grey">period closed</StatusBadge> : <StatusBadge color="orange">receipts open</StatusBadge>}
               </div>
               <Text size="small" className="mt-1 max-w-3xl text-ui-fg-subtle">
-                Built from the seller dues ledger written when cash was collected.
-                Each line is one COD order: goods value, the commission rate that
-                applied, GST on commission, TCS and any COD fee. Amounts are due
-                from the seller; Bazarbee never holds the goods money.
+                Monthly COD dues statements: each line is one collected COD order with goods value,
+                commission, GST on commission, TCS and COD fee. Statements explain what each seller
+                owes for the period; receipts record money received (UPI/NEFT/ref) against the
+                balance, and Post to Tryton sends the period journals to the ledger.
               </Text>
-              <Text size="small" className="mt-2 max-w-3xl text-ui-fg-subtle">
-                A settlement is a statement, not a payment: it explains a period and
-                what each seller owes. Moving the money is a payout, and that is not
-                run from this console.
-              </Text>
+            </div>
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 10 }}>
+              <Link to="/cod" className="text-ui-fg-interactive" style={{ fontSize: 13, alignSelf: "center" }}>
+                COD collections
+              </Link>
+              <Link to="/reconciliation" className="text-ui-fg-interactive" style={{ fontSize: 13, alignSelf: "center" }}>
+                COD reconciliation
+              </Link>
+              <Link to="/journal-vouchers" className="text-ui-fg-interactive" style={{ fontSize: 13, alignSelf: "center" }}>
+                Journal vouchers
+              </Link>
             </div>
           </div>
-          <div className="grid grid-cols-1 gap-4 px-6 py-4 fin-grid-4">
-            <div>
-              <Text size="xsmall" className="text-ui-fg-subtle">
-                Statements
-              </Text>
-              <Text size="large" weight="plus">
-                {statements.length}
-              </Text>
-              <Text size="xsmall" className="text-ui-fg-muted">
-                {totals.orders} collected order{totals.orders === 1 ? "" : "s"}
-              </Text>
-            </div>
-            <div>
-              <Text size="xsmall" className="text-ui-fg-subtle">
-                Goods value
-              </Text>
-              <Text size="large" weight="plus">
-                {money(totals.goods, currency)}
-              </Text>
-              <Text size="xsmall" className="text-ui-fg-muted">
-                Commission base
-              </Text>
-            </div>
-            <div>
-              <Text size="xsmall" className="text-ui-fg-subtle">
-                Commission
-              </Text>
-              <Text size="large" weight="plus">
-                {money(totals.commission, currency)}
-              </Text>
-              <Text size="xsmall" className="text-ui-fg-muted">
-                GST {money(totals.gst, currency)} · TCS {money(totals.tcs, currency)}
-              </Text>
-            </div>
-            <div>
-              <Text size="xsmall" className="text-ui-fg-subtle">
-                Due this period
-              </Text>
-              <Text size="large" weight="plus">
-                {money(totals.due, currency)}
-              </Text>
-              <Text size="xsmall" className="text-ui-fg-muted">
-                Paid {money(totals.paid, currency)} · Balance {money(totals.balance, currency)}
-              </Text>
-              <Text size="xsmall" className="text-ui-fg-muted">
-                Carry-forward {money(totals.carry, currency)}
-              </Text>
-            </div>
-          </div>
-          <div className="flex flex-wrap items-end gap-3 px-6 py-4">
-            <label className="flex flex-col gap-1">
-              <Text size="xsmall">Period</Text>
+
+          <StatRow>
+            <StatCard label="Statements" value={statements.length} hint={`${totals.orders} collected order(s)`} />
+            <StatCard label="Goods value" value={money(totals.goods, currency)} hint="commission base" />
+            <StatCard
+              label="Commission"
+              value={money(totals.commission, currency)}
+              hint={`GST ${money(totals.gst, currency)} · TCS ${money(totals.tcs, currency)}`}
+            />
+            <StatCard label="Due this period" value={money(totals.due, currency)} hint={`Carry-forward ${money(totals.carry, currency)}`} />
+            <StatCard label="Paid" value={money(totals.paid, currency)} tone="success" />
+            <StatCard
+              label="Balance outstanding"
+              value={money(totals.balance, currency)}
+              tone={totals.balance > 0 ? "warning" : "success"}
+            />
+          </StatRow>
+
+          <div className="flex flex-wrap items-end gap-2 px-6 py-4">
+            <FieldBlock label="Period" width={130}>
               <Input
                 value={period}
                 onChange={(event) => setPeriod(event.target.value)}
                 placeholder="2026-11"
               />
-            </label>
+            </FieldBlock>
             <Button
               size="small"
+              variant="primary"
               onClick={() => setLoadedPeriod(period)}
               disabled={!/^\d{4}-\d{2}$/.test(period)}
             >
-              Load
+              Load period
+            </Button>
+            <Button size="small" variant="secondary" onClick={exportStatementsCsv} disabled={!statements.length}>
+              Statements CSV
             </Button>
             <Button size="small" variant="secondary" onClick={exportJournal}>
               Journal CSV
@@ -473,36 +567,153 @@ export default function SettlementStatementsPage() {
             <Button size="small" variant="secondary" onClick={exportGstr8}>
               GSTR-8 TCS
             </Button>
-            <Button size="small" variant="secondary" onClick={() => void closePeriod()}>
+            <Button size="small" variant="secondary" onClick={() => window.print()}>
+              Print
+            </Button>
+            <Button
+              size="small"
+              variant="secondary"
+              disabled={busy || posting || periodClosed || !statements.length}
+              onClick={() => setConfirmClose(true)}
+            >
               Close period
             </Button>
             <Button
               size="small"
               variant="primary"
-              onClick={() => void postToTryton()}
+              onClick={() => setConfirmPost(true)}
               disabled={posting || !statements.length}
             >
-              {posting ? "Posting…" : "Post to Tryton"}
+              {posting ? "Posting..." : "Post to Tryton"}
             </Button>
-            <Text size="xsmall" className="pb-2 text-ui-fg-subtle">
-              One row per seller per period. Open each statement for per-order lines.
-            </Text>
           </div>
           {actionError ? (
-            <Text size="small" className="px-6 pb-3 text-ui-fg-error">{actionError}</Text>
+            <Notice tone="error" onDismiss={() => setActionError("")}>
+              {actionError}
+            </Notice>
           ) : null}
           {notice ? (
-            <Text size="small" className="px-6 pb-3 text-ui-fg-subtle">{notice}</Text>
+            <Notice tone="success" onDismiss={() => setNotice("")}>
+              {notice}
+            </Notice>
           ) : null}
         </Container>
 
+        {/* Bulk receipts run */}
+        {receivableStatements.length > 0 ? (
+          <Container className="p-0">
+            <div className="border-b border-ui-border-base px-6 py-4" style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center", justifyContent: "space-between" }}>
+                <div>
+                  <Text size="small" weight="plus">
+                    Receipts run ({receivableStatements.length} seller(s) with balance due)
+                  </Text>
+                  <Text size="xsmall" className="text-ui-fg-subtle">
+                    Select sellers, enter each payment reference (UTR / UPI / NEFT), and record full
+                    balance receipts for {loadedPeriod}. Each receipt is written to the seller
+                    statement; posting to the ledger happens via Post to Tryton. Manual receipt
+                    entries require a finance role.
+                  </Text>
+                </div>
+                <div style={{ display: "flex", gap: 8 }}>
+                  <Button
+                    size="small"
+                    variant="secondary"
+                    onClick={() =>
+                      setRunSelected(allSelected ? new Set() : new Set(receivableStatements.map((statement) => statement.seller_id)))
+                    }
+                  >
+                    {allSelected ? "Clear selection" : "Select all due"}
+                  </Button>
+                  <Button
+                    size="small"
+                    variant="primary"
+                    disabled={busy || selectedSellers.length === 0}
+                    onClick={() => setConfirmRun(true)}
+                  >
+                    Record receipts ({selectedSellers.length})
+                  </Button>
+                </div>
+              </div>
+              <FieldBlock label="Run note (optional)">
+                <Input value={runNote} onChange={(event) => setRunNote(event.target.value)} placeholder="e.g. UPI settlement batch 18 Dec" />
+              </FieldBlock>
+              <div className="overflow-x-auto">
+                <Table>
+                  <Table.Header>
+                    <Table.Row>
+                      <Table.HeaderCell />
+                      <Table.HeaderCell>Seller</Table.HeaderCell>
+                      <Table.HeaderCell className="text-right">Balance</Table.HeaderCell>
+                      <Table.HeaderCell>Payment reference (required to record)</Table.HeaderCell>
+                    </Table.Row>
+                  </Table.Header>
+                  <Table.Body>
+                    {receivableStatements.map((statement) => (
+                      <Table.Row key={statement.seller_id}>
+                        <Table.Cell>
+                          <Checkbox
+                            checked={runSelected.has(statement.seller_id)}
+                            onCheckedChange={(checked) =>
+                              setRunSelected((current) => {
+                                const next = new Set(current);
+                                if (checked === true) next.add(statement.seller_id);
+                                else next.delete(statement.seller_id);
+                                return next;
+                              })
+                            }
+                            aria-label={`Select ${sellerLabel(statement.seller_id)}`}
+                          />
+                        </Table.Cell>
+                        <Table.Cell>
+                          <Text weight="plus">{sellerLabel(statement.seller_id)}</Text>
+                          <Text size="xsmall" className="text-ui-fg-subtle">
+                            {statement.statement_number} · {statement.status} · age {statement.age_days}d
+                          </Text>
+                        </Table.Cell>
+                        <Table.Cell className="text-right">
+                          {money(statement.balance_minor, statement.currency)}
+                        </Table.Cell>
+                        <Table.Cell>
+                          <Input
+                            value={runRefs[statement.seller_id] ?? ""}
+                            onChange={(event) =>
+                              setRunRefs((current) => ({
+                                ...current,
+                                [statement.seller_id]: event.target.value,
+                              }))
+                            }
+                            placeholder="UTR / UPI / NEFT ref"
+                          />
+                        </Table.Cell>
+                      </Table.Row>
+                    ))}
+                  </Table.Body>
+                </Table>
+              </div>
+              {runResults.length > 0 ? (
+                <ul style={{ fontSize: 12, display: "flex", flexDirection: "column", gap: 2 }}>
+                  {runResults.map((result, index) => (
+                    <li key={index} style={{ color: result.ok ? "#166534" : "#991b1b" }}>
+                      {result.ok ? "✓" : "✗"} {result.seller}: {result.message}
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
+            </div>
+          </Container>
+        ) : null}
+
+        {/* Single receipt */}
         {statements.length > 0 ? (
           <Container className="p-0">
             <div className="border-b border-ui-border-base px-6 py-4">
-              <Text size="small" weight="plus">Record seller dues receipt</Text>
+              <Text size="small" weight="plus">
+                Record seller dues receipt (single)
+              </Text>
               <Text size="xsmall" className="text-ui-fg-subtle">
-                Allocate a UPI, NEFT or cash receipt to this seller's {loadedPeriod} statement.
-                The receipt is blocked after the period is closed.
+                Allocate a partial or full UPI, NEFT or cash receipt to this seller&apos;s {loadedPeriod}{" "}
+                statement. The receipt is blocked after the period is closed.
               </Text>
               <div className="mt-3 grid grid-cols-1 gap-3 fin-grid-4">
                 <label className="flex flex-col gap-1">
@@ -515,7 +726,7 @@ export default function SettlementStatementsPage() {
                     <option value="">Choose seller</option>
                     {statements.map((statement) => (
                       <option key={statement.seller_id} value={statement.seller_id}>
-                        {sellerLabel(statement.seller_id)}
+                        {sellerLabel(statement.seller_id)} · balance {money(statement.balance_minor, statement.currency)}
                       </option>
                     ))}
                   </select>
@@ -548,6 +759,7 @@ export default function SettlementStatementsPage() {
               <div className="mt-3">
                 <Button
                   size="small"
+                  variant="primary"
                   onClick={() => void saveReceipt()}
                   disabled={!receiptForm.seller || !receiptForm.amount || !receiptForm.reference.trim()}
                 >
@@ -558,19 +770,56 @@ export default function SettlementStatementsPage() {
           </Container>
         ) : null}
 
+        {/* Filters */}
+        <div style={{ display: "flex", flexWrap: "wrap", gap: 10, alignItems: "center", padding: "0 24px" }}>
+          {(
+            [
+              ["all", `All (${statusCounts.all ?? 0})`],
+              ["due", `Due (${statusCounts.due ?? 0})`],
+              ["part-paid", `Part-paid (${statusCounts["part-paid"] ?? 0})`],
+              ["paid", `Paid (${statusCounts.paid ?? 0})`],
+              ["overdue", `Overdue (${statusCounts.overdue ?? 0})`],
+            ] as Array<[string, string]>
+          ).map(([value, label]) => (
+            <Button
+              key={value}
+              size="small"
+              variant={statusFilter === value ? "primary" : "secondary"}
+              onClick={() => setStatusFilter(value)}
+            >
+              {label}
+            </Button>
+          ))}
+          <Input
+            className="w-56"
+            value={sellerSearch}
+            onChange={(event) => setSellerSearch(event.target.value)}
+            placeholder="Filter seller or statement"
+          />
+        </div>
+
         <Container className="overflow-hidden p-0">
           {query.isPending ? (
             <Text size="small" className="px-6 py-8 text-ui-fg-subtle">
-              Loading statements…
+              Loading statements...
             </Text>
           ) : query.isError ? (
-            <Text size="small" className="px-6 py-8 text-ui-fg-error">
-              Could not load the COD dues statements.
-            </Text>
-          ) : statements.length === 0 ? (
-            <Text size="small" className="px-6 py-8 text-ui-fg-subtle">
-              No COD dues were posted for {loadedPeriod}.
-            </Text>
+            <div className="flex items-center gap-3 px-6 py-6">
+              <Text size="small" className="text-ui-fg-error">
+                Could not load the COD dues statements: {(query.error as Error).message}
+              </Text>
+              <Button size="small" variant="secondary" onClick={() => refreshStatements()}>
+                Retry
+              </Button>
+            </div>
+          ) : filteredStatements.length === 0 ? (
+            <div className="px-6 py-8">
+              <Text size="small" className="text-ui-fg-subtle">
+                {statements.length === 0
+                  ? `No COD dues were posted for ${loadedPeriod}.`
+                  : "No statements match the current filter."}
+              </Text>
+            </div>
           ) : (
             <div className="overflow-x-auto">
               <Table>
@@ -588,78 +837,49 @@ export default function SettlementStatementsPage() {
                     <Table.HeaderCell className="text-right">Paid</Table.HeaderCell>
                     <Table.HeaderCell className="text-right">Balance</Table.HeaderCell>
                     <Table.HeaderCell>Age</Table.HeaderCell>
+                    <Table.HeaderCell />
                   </Table.Row>
                 </Table.Header>
                 <Table.Body>
-                  {statements.map((statement: SettlementStatement) => (
-                    <Table.Row
-                      key={statement.id}
-                      data-testid={`statement-${statement.statement_number}`}
-                    >
+                  {filteredStatements.map((statement: SettlementStatement) => (
+                    <Table.Row key={statement.id} data-testid={`statement-${statement.statement_number}`}>
                       <Table.Cell>
                         <Link to={`/settlement-statements/${statement.id}`}>
-                          <Text
-                            size="small"
-                            weight="plus"
-                            className="text-ui-fg-interactive"
-                          >
+                          <Text size="small" weight="plus" className="text-ui-fg-interactive">
                             {statement.statement_number}
                           </Text>
                         </Link>
                         <Text size="xsmall" className="text-ui-fg-muted">
                           COD · {statement.period}
-                          {statement.tcs_default_rate_applied
-                            ? " · TCS at 18% default"
-                            : ""}
+                          {statement.tcs_default_rate_applied ? " · TCS at 18% default" : ""}
                         </Text>
                       </Table.Cell>
                       <Table.Cell>
                         <Text size="small">{sellerLabel(statement.seller_id)}</Text>
                       </Table.Cell>
                       <Table.Cell>
-                        <StatusBadge
-                          color={
-                            statement.status === "paid"
-                              ? "green"
-                              : statement.status === "overdue"
-                                ? "red"
-                                : statement.status === "part-paid"
-                                  ? "orange"
-                                  : "grey"
-                          }
-                        >
-                          {statement.status}
+                        <StatusBadge color={statementTone(statement.status)}>
+                          {statement.status.replace(/-/g, " ")}
                         </StatusBadge>
                         {statement.period_closed ? (
-                          <Text size="xsmall" className="text-ui-fg-muted">Closed</Text>
+                          <Text size="xsmall" className="text-ui-fg-muted">
+                            Closed
+                          </Text>
                         ) : null}
                       </Table.Cell>
+                      <Table.Cell className="text-right">{statement.order_count}</Table.Cell>
+                      <Table.Cell className="text-right">{money(statement.goods_minor, statement.currency)}</Table.Cell>
+                      <Table.Cell className="text-right">{money(statement.commission_minor, statement.currency)}</Table.Cell>
                       <Table.Cell className="text-right">
-                        {statement.order_count}
+                        {money(statement.gst_on_commission_minor, statement.currency)}
                       </Table.Cell>
-                      <Table.Cell className="text-right">
-                        {money(statement.goods_minor, statement.currency)}
-                      </Table.Cell>
-                      <Table.Cell className="text-right">
-                        {money(statement.commission_minor, statement.currency)}
-                      </Table.Cell>
-                      <Table.Cell className="text-right">
-                        {money(
-                          statement.gst_on_commission_minor,
-                          statement.currency,
-                        )}
-                      </Table.Cell>
-                      <Table.Cell className="text-right">
-                        {money(statement.tcs_minor, statement.currency)}
-                      </Table.Cell>
+                      <Table.Cell className="text-right">{money(statement.tcs_minor, statement.currency)}</Table.Cell>
                       <Table.Cell className="text-right">
                         <Text size="small" weight="plus">
                           {money(statement.amount_due_minor, statement.currency)}
                         </Text>
                       </Table.Cell>
-                      <Table.Cell className="text-right">
-                        {money(statement.paid_minor, statement.currency)}
-                      </Table.Cell>
+                      <Table.Cell className="text-right">{money(statement.paid_minor, statement.currency)}</Table.Cell>
                       <Table.Cell className="text-right">
                         <Text size="small" weight="plus">
                           {money(statement.balance_minor, statement.currency)}
@@ -675,14 +895,125 @@ export default function SettlementStatementsPage() {
                           </Text>
                         ) : null}
                       </Table.Cell>
+                      <Table.Cell>
+                        <Link to={`/settlement-statements/${statement.id}`}>
+                          <Button size="small" variant="secondary">
+                            Open
+                          </Button>
+                        </Link>
+                      </Table.Cell>
                     </Table.Row>
                   ))}
+                  <Table.Row>
+                    <Table.Cell>
+                      <Text weight="plus">Total ({filteredStatements.length})</Text>
+                    </Table.Cell>
+                    <Table.Cell />
+                    <Table.Cell />
+                    <Table.Cell className="text-right">
+                      <Text weight="plus">{totals.orders}</Text>
+                    </Table.Cell>
+                    <Table.Cell className="text-right">
+                      <Text weight="plus">{money(totals.goods, currency)}</Text>
+                    </Table.Cell>
+                    <Table.Cell className="text-right">
+                      <Text weight="plus">{money(totals.commission, currency)}</Text>
+                    </Table.Cell>
+                    <Table.Cell className="text-right">
+                      <Text weight="plus">{money(totals.gst, currency)}</Text>
+                    </Table.Cell>
+                    <Table.Cell className="text-right">
+                      <Text weight="plus">{money(totals.tcs, currency)}</Text>
+                    </Table.Cell>
+                    <Table.Cell className="text-right">
+                      <Text weight="plus">{money(totals.due, currency)}</Text>
+                    </Table.Cell>
+                    <Table.Cell className="text-right">
+                      <Text weight="plus">{money(totals.paid, currency)}</Text>
+                    </Table.Cell>
+                    <Table.Cell className="text-right">
+                      <Text weight="plus">{money(totals.balance, currency)}</Text>
+                    </Table.Cell>
+                    <Table.Cell />
+                    <Table.Cell />
+                  </Table.Row>
                 </Table.Body>
               </Table>
             </div>
           )}
         </Container>
+        <div className="px-6 pb-4">
+          <Text size="xsmall" className="text-ui-fg-subtle">
+            Statement detail pages include per-order lines, commission breakdown and receipts.
+            Last refreshed {formatDateTime(new Date().toISOString())}.
+          </Text>
+        </div>
       </div>
+
+      <ConfirmModal
+        open={confirmClose}
+        title={`Close COD dues period ${loadedPeriod}?`}
+        confirmLabel="Close period"
+        danger
+        busy={busy}
+        onCancel={() => setConfirmClose(false)}
+        onConfirm={() => void closePeriod()}
+      >
+        <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+          <div>
+            {statements.length} statement(s) with outstanding balance{" "}
+            {money(statements.reduce((sum, statement) => sum + statement.balance_minor, 0), currency)}{" "}
+            will be locked for {loadedPeriod}.
+          </div>
+          <div>Receipts can no longer be added for this period after closing.</div>
+        </div>
+      </ConfirmModal>
+
+      <ConfirmModal
+        open={confirmPost}
+        title={`Post ${loadedPeriod} COD dues and receipts to the ledger?`}
+        confirmLabel="Post to ledger"
+        busy={posting}
+        onCancel={() => setConfirmPost(false)}
+        onConfirm={() => void postToTryton()}
+      >
+        <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+          <div>
+            Journals will be queued and posted to the ledger for {statements.length} statement(s):
+            dues {money(statements.reduce((sum, statement) => sum + statement.amount_due_minor, 0), currency)},
+            receipts {money(statements.reduce((sum, statement) => sum + statement.paid_minor, 0), currency)}.
+          </div>
+          <div>
+            Posting is idempotent per period reference. Failed journals are reported with their
+            last error and can be retried from the outbox monitor.
+          </div>
+        </div>
+      </ConfirmModal>
+
+      <ConfirmModal
+        open={confirmRun}
+        title={`Record receipts for ${selectedSellers.length} seller(s)?`}
+        confirmLabel="Record receipts"
+        busy={busy}
+        onCancel={() => setConfirmRun(false)}
+        onConfirm={() => void runReceipts()}
+      >
+        <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+          <div>
+            Total receipts: <strong>{money(selectedRunTotal, currency)}</strong> for {loadedPeriod}
+            {runNote.trim() ? ` · note: ${runNote.trim()}` : ""}.
+          </div>
+          <ul style={{ paddingLeft: 18, listStyle: "disc" }}>
+            {selectedSellers.map((statement) => (
+              <li key={statement.seller_id}>
+                {sellerLabel(statement.seller_id)} — {money(statement.balance_minor, statement.currency)} · ref{" "}
+                <strong>{(runRefs[statement.seller_id] ?? "").trim() || "(missing — will fail)"}</strong>
+              </li>
+            ))}
+          </ul>
+          <div>Each receipt clears the full outstanding balance for the seller for this period.</div>
+        </div>
+      </ConfirmModal>
     </SingleColumnPage>
   );
 }

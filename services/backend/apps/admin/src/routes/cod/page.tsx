@@ -13,6 +13,8 @@ import { SingleColumnPage } from "@mercurjs/dashboard-shared";
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { client } from "../../lib/client";
+import { ApprovalsPanel } from "./components/approvals-panel";
+import { CollectionsTable } from "./components/collections-table";
 
 declare const __BACKEND_URL__: string;
 
@@ -108,12 +110,6 @@ const ageInDays = (value: string) => {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return "—";
   return `${Math.max(0, Math.floor((Date.now() - date.getTime()) / 86_400_000))}d`;
-};
-
-const statusTone = (status: Collection["status"]) => {
-  if (status === "collected") return "green" as const;
-  if (status === "pending") return "orange" as const;
-  return "red" as const;
 };
 
 async function api<T>(path: string, init?: RequestInit): Promise<T> {
@@ -430,14 +426,14 @@ export default function CodPage() {
     }
   };
 
-  const decideApproval = async (approval: Approval, decision: "approve" | "reject") => {
+  const decideApproval = async (
+    approval: Approval,
+    decision: "approve" | "reject",
+    note: string,
+  ) => {
     setError("");
     setNotice("");
     try {
-      const note =
-        decision === "reject"
-          ? window.prompt("Reason for rejecting this finance action?") ?? ""
-          : "Approved from COD approvals queue";
       if (decision === "reject" && note.trim().length < 3) {
         throw new Error("A rejection reason is required.");
       }
@@ -445,11 +441,55 @@ export default function CodPage() {
         $id: approval.id,
         note,
       } as never);
-      setNotice(`Approval ${decision === "approve" ? "executed" : "rejected"}.`);
+      setNotice(
+        `${approval.action_type === "cash_correction" ? "Cash correction" : "Commission override"} ${decision === "approve" ? "approved and executed" : "rejected"} by ${approval.requested_by === "—" ? "operator" : "checker"}.`,
+      );
       await Promise.all([loadApprovals(), loadCollections(), loadStatements()]);
     } catch (caught) {
       setError((caught as Error).message);
+      throw caught;
     }
+  };
+
+  const openReceipt = (collection: Collection) => {
+    const group = groups[collection.order_group_id];
+    const sellers = (group?.sellerIds ?? []).map(sellerName).join(", ") || "-";
+    const html = `<!doctype html><html><head><meta charset="utf-8" /><title>COD receipt ${collection.order_group_id}</title>
+      <style>
+        body { font-family: Arial, Helvetica, sans-serif; margin: 32px; color: #111827; }
+        h1 { font-size: 20px; margin: 0 0 4px; }
+        .muted { color: #6b7280; font-size: 12px; }
+        table { border-collapse: collapse; width: 100%; max-width: 640px; margin-top: 18px; }
+        td { border-bottom: 1px solid #e5e7eb; padding: 8px 6px; font-size: 13px; }
+        td:first-child { color: #6b7280; width: 40%; }
+        .total td { font-weight: 700; border-top: 2px solid #111827; border-bottom: none; }
+        @media print { .noprint { display: none; } }
+      </style></head><body>
+      <h1>BazarBee COD collection receipt</h1>
+      <div class="muted">Order group ${collection.order_group_id}${group?.display ? ` · ${group.display}` : ""}</div>
+      <table>
+        <tr><td>Customer</td><td>${group?.customer ?? "-"}</td></tr>
+        <tr><td>Orders</td><td>${group?.orderIds ?? collection.order_group_id}</td></tr>
+        <tr><td>Seller(s)</td><td>${sellers}</td></tr>
+        <tr><td>Status</td><td>${collection.status}</td></tr>
+        <tr><td>Collector</td><td>${collection.collector_kind ?? "-"}</td></tr>
+        <tr><td>Expected</td><td>${money(collection.expected_minor, collection.currency)}</td></tr>
+        <tr class="total"><td>Collected</td><td>${money(collection.collected_minor, collection.currency)}</td></tr>
+        <tr><td>Proof reference</td><td>${collection.proof_ref ?? "-"}</td></tr>
+        <tr><td>Collected at</td><td>${collection.collected_at ? new Date(collection.collected_at).toLocaleString("en-IN") : "-"}</td></tr>
+        <tr><td>Collection id</td><td>${collection.id}</td></tr>
+      </table>
+      <p class="muted">Generated ${new Date().toLocaleString("en-IN")} from the BazarBee ops console. Cash collected at the door; seller dues statement explains commission, GST, TCS and fees.</p>
+      <button class="noprint" onclick="window.print()" style="margin-top:16px;padding:6px 12px;">Print / Save as PDF</button>
+      <script>setTimeout(function(){ try { window.print(); } catch (e) {} }, 300);</script>
+      </body></html>`;
+    const win = window.open("", "_blank", "width=760,height=900");
+    if (!win) {
+      setError("Allow pop-ups to open the printable receipt.");
+      return;
+    }
+    win.document.write(html);
+    win.document.close();
   };
 
   const downloadCsv = (filename: string, rows: Array<Record<string, unknown>>) => {
@@ -647,69 +687,13 @@ export default function CodPage() {
                 </div>
               ) : null}
 
-              <div style={{ overflowX: "auto" }}>
-                <Table>
-                  <Table.Header>
-                    <Table.Row>
-                      <Table.HeaderCell>Order</Table.HeaderCell>
-                      <Table.HeaderCell>Seller</Table.HeaderCell>
-                      <Table.HeaderCell>Status</Table.HeaderCell>
-                      <Table.HeaderCell className="text-right">Expected</Table.HeaderCell>
-                      <Table.HeaderCell className="text-right">Collected</Table.HeaderCell>
-                      <Table.HeaderCell>Age</Table.HeaderCell>
-                      <Table.HeaderCell>Proof</Table.HeaderCell>
-                      <Table.HeaderCell />
-                    </Table.Row>
-                  </Table.Header>
-                  <Table.Body>
-                    {visibleCollections.map((collection) => {
-                      const group = groups[collection.order_group_id];
-                      return (
-                        <Table.Row key={collection.id}>
-                          <Table.Cell>
-                            <Link
-                              className="text-sm font-medium text-ui-fg-interactive hover:underline"
-                              to={`/orders?search=${encodeURIComponent(
-                                group?.orderIds?.split(",")[0]?.trim().replace("#", "") ||
-                                  collection.order_group_id,
-                              )}`}
-                            >
-                              {group?.display ?? collection.order_group_id}
-                            </Link>
-                            <Text size="xsmall" className="text-ui-fg-subtle">
-                              {group?.orderIds ?? collection.order_group_id} · {group?.customer ?? "—"}
-                            </Text>
-                          </Table.Cell>
-                          <Table.Cell>
-                            <Text size="small">
-                              {(group?.sellerIds ?? []).map(sellerName).join(", ") || "—"}
-                            </Text>
-                          </Table.Cell>
-                          <Table.Cell>
-                            <StatusBadge color={statusTone(collection.status)}>{collection.status}</StatusBadge>
-                          </Table.Cell>
-                          <Table.Cell className="text-right">{money(collection.expected_minor, collection.currency)}</Table.Cell>
-                          <Table.Cell className="text-right">{money(collection.collected_minor, collection.currency)}</Table.Cell>
-                          <Table.Cell>{ageInDays(group?.created_at ?? collection.created_at)}</Table.Cell>
-                          <Table.Cell>{collection.proof_ref ?? "—"}</Table.Cell>
-                          <Table.Cell className="text-right">
-                            <Button size="small" variant="secondary" disabled={collection.status === "refused"} onClick={() => void openCash(collection)}>
-                              {collection.status === "pending" ? "Record cash" : "Correct"}
-                            </Button>
-                          </Table.Cell>
-                        </Table.Row>
-                      );
-                    })}
-                    {visibleCollections.length === 0 ? (
-                      <Table.Row>
-                        <Table.Cell>
-                          <Text size="small" className="text-ui-fg-subtle">No COD collections match this filter.</Text>
-                        </Table.Cell>
-                      </Table.Row>
-                    ) : null}
-                  </Table.Body>
-                </Table>
-              </div>
+              <CollectionsTable
+                collections={visibleCollections}
+                groups={groups}
+                sellerName={sellerName}
+                onOpenCash={(collection) => void openCash(collection as Collection)}
+                onReceipt={(collection) => openReceipt(collection as Collection)}
+              />
             </Container>
 
             <Container className="p-0">
@@ -877,85 +861,7 @@ export default function CodPage() {
 
         {tab === "approvals" ? (
           <Container className="p-0">
-            <div className="border-b border-ui-border-base px-6 py-4">
-              <Text size="small" weight="plus">Pending finance approvals</Text>
-              <Text size="xsmall" className="text-ui-fg-subtle">
-                Cash corrections above the threshold and every commission override require a
-                different finance operator to approve. The requester cannot approve their own action.
-              </Text>
-            </div>
-            <div style={{ overflowX: "auto" }}>
-              <Table>
-                <Table.Header>
-                  <Table.Row>
-                    <Table.HeaderCell>Action</Table.HeaderCell>
-                    <Table.HeaderCell>Order</Table.HeaderCell>
-                    <Table.HeaderCell>Detail</Table.HeaderCell>
-                    <Table.HeaderCell>Requested by</Table.HeaderCell>
-                    <Table.HeaderCell>Requested</Table.HeaderCell>
-                    <Table.HeaderCell />
-                  </Table.Row>
-                </Table.Header>
-                <Table.Body>
-                  {approvals.map((approval) => (
-                    <Table.Row key={approval.id}>
-                      <Table.Cell>
-                        <StatusBadge color="orange">
-                          {approval.action_type === "cash_correction"
-                            ? "Cash correction"
-                            : "Commission override"}
-                        </StatusBadge>
-                      </Table.Cell>
-                      <Table.Cell>
-                        <Text size="small" weight="plus">
-                          {groups[approval.order_group_id]?.display ?? approval.order_group_id}
-                        </Text>
-                        <Text size="xsmall" className="text-ui-fg-subtle">
-                          {groups[approval.order_group_id]?.orderIds ?? ""}
-                        </Text>
-                      </Table.Cell>
-                      <Table.Cell>
-                        {approval.action_type === "cash_correction" ? (
-                          <Text size="small">
-                            {String(approval.payload.status ?? "")} ·{" "}
-                            {money(Number(approval.payload.amount_minor ?? 0))}
-                            {approval.payload.reason ? (
-                              <Text size="xsmall" className="text-ui-fg-subtle">
-                                {String(approval.payload.reason)}
-                              </Text>
-                            ) : null}
-                          </Text>
-                        ) : (
-                          <Text size="small">
-                            {Number(approval.payload.commission_bps ?? 0) / 100}% ·{" "}
-                            {String(approval.payload.reason ?? "")}
-                          </Text>
-                        )}
-                      </Table.Cell>
-                      <Table.Cell>{approval.requested_by}</Table.Cell>
-                      <Table.Cell>{new Date(approval.requested_at).toLocaleString("en-IN")}</Table.Cell>
-                      <Table.Cell className="text-right">
-                        <div className="flex justify-end gap-2">
-                          <Button size="small" onClick={() => void decideApproval(approval, "approve")}>
-                            Approve
-                          </Button>
-                          <Button size="small" variant="secondary" onClick={() => void decideApproval(approval, "reject")}>
-                            Reject
-                          </Button>
-                        </div>
-                      </Table.Cell>
-                    </Table.Row>
-                  ))}
-                  {approvals.length === 0 ? (
-                    <Table.Row>
-                      <Table.Cell>
-                        <Text size="small" className="text-ui-fg-subtle">No pending approvals.</Text>
-                      </Table.Cell>
-                    </Table.Row>
-                  ) : null}
-                </Table.Body>
-              </Table>
-            </div>
+            <ApprovalsPanel approvals={approvals} groups={groups} onDecision={decideApproval} />
           </Container>
         ) : null}
       </div>
