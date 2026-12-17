@@ -137,6 +137,77 @@ function normalizeEmail(email: string): string {
   return normalized;
 }
 
+/**
+ * Edit distance where an adjacent transposition ("gmial") counts as one edit, stopping once it
+ * is clear the value exceeds `max`.
+ */
+function editDistance(a: string, b: string, max = 2): number {
+  if (a === b) return 0;
+  if (Math.abs(a.length - b.length) > max) return max + 1;
+  let beforePrevious: number[] = [];
+  let previous = Array.from({ length: b.length + 1 }, (_, index) => index);
+  for (let i = 1; i <= a.length; i += 1) {
+    const current = [i];
+    let rowMin = i;
+    for (let j = 1; j <= b.length; j += 1) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      let value = Math.min(previous[j] + 1, current[j - 1] + 1, previous[j - 1] + cost);
+      if (
+        i > 1 &&
+        j > 1 &&
+        a[i - 1] === b[j - 2] &&
+        a[i - 2] === b[j - 1] &&
+        beforePrevious.length > 0
+      ) {
+        value = Math.min(value, beforePrevious[j - 2] + 1);
+      }
+      current.push(value);
+      if (value < rowMin) rowMin = value;
+    }
+    if (rowMin > max) return max + 1;
+    beforePrevious = previous;
+    previous = current;
+  }
+  return previous[b.length];
+}
+
+/**
+ * Existing emails that look like a typo of `candidate`: same domain and one edit apart in the
+ * local part, counting Gmail dots as equal. The invite routes surface these next to the new row
+ * (a warning, not a block) so a lookalike address does not quietly become a second super_admin.
+ */
+export function nearDuplicateStaffEmails(
+  candidate: string,
+  existing: readonly string[],
+): string[] {
+  const target = candidate.trim().toLowerCase();
+  if (!target.includes("@")) return [];
+  const at = target.lastIndexOf("@");
+  const local = target.slice(0, at);
+  const domain = target.slice(at + 1);
+  const canonical = (value: string) =>
+    domain === "gmail.com" ? value.replace(/\./g, "") : value;
+  const targetLocal = canonical(local);
+  const matches: string[] = [];
+  for (const raw of existing) {
+    const other = raw.trim().toLowerCase();
+    if (!other || other === target) continue;
+    const otherAt = other.lastIndexOf("@");
+    if (otherAt < 0 || other.slice(otherAt + 1) !== domain) continue;
+    if (editDistance(targetLocal, canonical(other.slice(0, otherAt))) <= 1) {
+      matches.push(other);
+    }
+  }
+  return matches;
+}
+
+/** One-line warning for an invite response, or null when nothing looks similar. */
+export function nearDuplicateWarning(candidate: string, existing: readonly string[]): string | null {
+  const similar = nearDuplicateStaffEmails(candidate, existing);
+  if (similar.length === 0) return null;
+  return `This address is one character away from existing staff: ${similar.join(", ")}. Confirm the spelling before sharing the invite.`;
+}
+
 function normalizeRoles(roles: readonly OpsStaffRole[]): OpsStaffRole[] {
   const unique = [...new Set(roles)];
   if (unique.length === 0) throw new Error("At least one staff role is required.");

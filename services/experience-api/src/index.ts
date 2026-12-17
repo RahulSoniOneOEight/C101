@@ -66,7 +66,7 @@ import { CloudflareAccessGroupSync } from "./auth/ops-cloudflare-sync.js";
 import { MedusaAdminInvites } from "./auth/medusa-invites.js";
 import { MedusaSso } from "./auth/medusa-sso.js";
 import { OpsOffboard } from "./auth/ops-offboard.js";
-import { decodeOpsEncryptionKey, OpsStaffStore, type OpsStaff, type OpsStaffRole } from "./auth/ops-staff.js";
+import { decodeOpsEncryptionKey, nearDuplicateWarning, OpsStaffStore, type OpsStaff, type OpsStaffRole } from "./auth/ops-staff.js";
 import { needsSecondApproval, superadminChangeError } from "./auth/ops-staff-policy.js";
 import {
   issueFormToken,
@@ -993,18 +993,19 @@ function inviteCreatedDetail(id: string, replacedInviteIds: readonly string[]): 
 async function sendStaffInviteEmail(input: {
   email: string;
   name?: string | null;
-  inviteUrl: string;
 }): Promise<string | null> {
   if (!emailSender) {
     return "Email delivery is not configured, so the invite link was not sent. Copy it below.";
   }
+  // One stable entry point for every onboarding state (Access -> TOTP -> invite -> dashboard).
+  // The token is resolved server-side, so redirects, expiry of a copied URL and plain
+  // copy-paste cannot break it. /ops/invite stays as an alias.
+  const entryUrl = `${config.publicOpsBaseUrl}/ops/start`;
   const message = buildOpsInviteEmail({
     email: input.email,
     name: input.name,
-    // Stable link: the token is looked up server-side for the signed-in identity, so redirects,
-    // expiry of the URL and copy-paste cannot break it.
-    inviteUrl: `${config.publicOpsBaseUrl}/ops/invite`,
-    portalUrl: `${config.publicOpsBaseUrl}/dashboard/`,
+    inviteUrl: entryUrl,
+    portalUrl: entryUrl,
   });
   try {
     await emailSender.send({ to: input.email, ...message });
@@ -1013,6 +1014,44 @@ async function sendStaffInviteEmail(input: {
     console.error("[ops-invite] invite email failed:", input.email, (error as Error).message);
     return "The invite email could not be sent. Copy the link below and send it yourself.";
   }
+}
+
+/**
+ * Email the alert inbox when a privileged operator action happens (super_admin grant or
+ * removal, disabling an admin, TOTP reset). Never throws and never blocks the request: the
+ * audit row is the system of record, this is only the nudge.
+ */
+function alertPrivilegeChange(input: {
+  action: string;
+  actor: string;
+  target: string;
+  detail: string;
+}): void {
+  if (!emailSender || !config.opsAlertEmail) return;
+  const lines = [
+    "Privileged operator action in BazarBee ops (production).",
+    "",
+    `Action: ${input.action}`,
+    `Actor:  ${input.actor}`,
+    `Target: ${input.target}`,
+    `Detail: ${input.detail}`,
+    "",
+    "Audit: /ops/staff  ·  export: /v1/ops/staff/export.csv",
+  ];
+  void emailSender
+    .send({
+      to: config.opsAlertEmail,
+      subject: `[BazarBee ops] ${input.action}: ${input.target}`,
+      text: lines.join("\n"),
+      html: `<pre style="font:13px/1.5 monospace">${lines
+        .map((line) =>
+          line.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;"),
+        )
+        .join("\n")}</pre>`,
+    })
+    .catch((error) => {
+      console.error("[ops-alert] email failed:", (error as Error).message);
+    });
 }
 
 async function renderStaffPage(
@@ -4796,13 +4835,29 @@ async function handle(req: Request, url: URL, cid: string): Promise<Response> {
   }
 
   // GET /ops/invite — stable entry for the set-password step. Looks up the pending invite for the
-  // gate-verified identity instead of carrying a token in a URL that redirects can strip.
+  // gate-verified identity instead of carrying a token in a URL that redirects can strip. It is
+  // state-aware: an invited operator who has not enrolled TOTP yet is sent to enrolment instead
+  // of a 403 ("not an active operator"), because enrolment is what makes the row active.
   if (url.pathname === "/ops/invite" && req.method === "GET") {
     const sso = opsContext?.medusaSso ?? null;
     if (!opsContext || !sso) return opsRedirect("/dashboard/login");
 
     const identity = await opsIdentity(req);
     if (!identity) return opsRedirect("/ops/login?next=/ops/invite");
+
+    const staff = await opsContext.staff.get(identity.email);
+    if (!staff || staff.status === "disabled") {
+      return opsHtml(
+        opsNoticePage({
+          title: "No access",
+          message: "This account is not on the ops staff list. Ask a superadmin to check the directory.",
+        }),
+        403,
+      );
+    }
+    if (!staff.totpEnrolled) {
+      return opsRedirect("/ops/enroll?next=/ops/invite");
+    }
 
     const session = await opsContext.sessions.resolveSession(
       readCookie(req.headers.get("cookie"), OPS_SESSION_COOKIE),
@@ -4811,8 +4866,7 @@ async function handle(req: Request, url: URL, cid: string): Promise<Response> {
       return opsRedirect("/ops/login?next=/ops/invite");
     }
 
-    const staff = await opsContext.staff.get(identity.email);
-    if (!staff || staff.status !== "active") {
+    if (staff.status !== "active") {
       return opsHtml(
         opsNoticePage({
           title: "No access",
@@ -4834,6 +4888,66 @@ async function handle(req: Request, url: URL, cid: string): Promise<Response> {
       );
     }
     return opsRedirect(`/dashboard/invite?token=${encodeURIComponent(token)}`);
+  }
+
+  // GET /ops/start — the one entry link emailed to every invited operator. It walks the
+  // onboarding state machine in order (Cloudflare identity -> directory row -> TOTP enrolment ->
+  // TOTP session -> pending Mercur invite or dashboard), so the invitee never has to guess which
+  // screen comes next and never lands on Mercur's email/password form without a password.
+  if (url.pathname === "/ops/start" && req.method === "GET") {
+    if (!opsContext) {
+      return opsHtml(
+        opsNoticePage({
+          title: "Not configured",
+          message: "Ops identity is not enabled in this environment.",
+        }),
+        404,
+      );
+    }
+    const identity = await opsIdentity(req);
+    if (!identity) {
+      return opsHtml(
+        opsNoticePage({
+          title: "Access required",
+          message: "Open this page through Cloudflare Access.",
+        }),
+        401,
+      );
+    }
+    const staff = await opsContext.staff.get(identity.email);
+    if (!staff || staff.status === "disabled") {
+      return opsHtml(
+        opsNoticePage({
+          title: "No access",
+          message:
+            "This account is not on the ops staff list. Ask a superadmin to check the directory.",
+        }),
+        403,
+      );
+    }
+    if (!staff.totpEnrolled) {
+      return opsRedirect("/ops/enroll?next=/ops/start");
+    }
+    const session = await opsContext.sessions.resolveSession(
+      readCookie(req.headers.get("cookie"), OPS_SESSION_COOKIE),
+    );
+    if (!session || session.email !== staff.email) {
+      return opsRedirect("/ops/login?next=/ops/start");
+    }
+    if (staff.status !== "active") {
+      return opsHtml(
+        opsNoticePage({
+          title: "No access",
+          message: "This account is not an active operator. Ask a superadmin to check the directory.",
+        }),
+        403,
+      );
+    }
+    const token = opsContext.medusaSso
+      ? await opsContext.medusaSso.pendingInviteToken(staff.email)
+      : null;
+    if (token) return opsRedirect(`/dashboard/invite?token=${encodeURIComponent(token)}`);
+    return opsRedirect("/dashboard/");
   }
 
   // GET /ops/login — TOTP step for a staff user already verified by Cloudflare Access.
@@ -5209,6 +5323,8 @@ async function handle(req: Request, url: URL, cid: string): Promise<Response> {
           });
           return back("message", `Second approval required: request ${request.id} is pending.`);
         }
+        const existingEmails = (await opsContext.staff.list()).map((person) => person.email);
+        const similarWarning = nearDuplicateWarning(email, existingEmails);
         const created = await opsContext.staff.create({
           email,
           name,
@@ -5216,38 +5332,55 @@ async function handle(req: Request, url: URL, cid: string): Promise<Response> {
           actorEmail: auth.actor.email,
           reason,
         });
-        // Each step reports itself. A failed group sync used to return here and skip the invite,
-        // which left a row nobody could log in with and a retry that failed as a duplicate.
+        // Each step reports itself, and the three external calls are independent, so they run in
+        // parallel. Sequentially the console waited ~2-3 s for Cloudflare, then Mercur, then Resend.
+        const [syncWarning, mercur, emailWarning] = await Promise.all([
+          syncOpsStaff(created),
+          createMercurInvite(created.email),
+          sendStaffInviteEmail({ email: created.email, name: created.name }),
+        ]);
         const steps: { label: string; ok: boolean; detail: string }[] = [
           { label: "directory", ok: true, detail: `created (${created.status})` },
+          {
+            label: "cloudflare groups",
+            ok: !syncWarning,
+            detail: syncWarning ?? "synced",
+          },
+          {
+            label: "mercur invite",
+            ok: mercur.status === "created",
+            detail:
+              mercur.status === "created"
+                ? inviteCreatedDetail(mercur.id, mercur.replacedInviteIds)
+                : mercur.status === "failed"
+                  ? mercur.error
+                  : "invite automation is not configured",
+          },
+          {
+            label: "invite email",
+            ok: !emailWarning && mercur.status === "created",
+            detail:
+              emailWarning ??
+              (mercur.status === "created"
+                ? "sent"
+                : "sent, but there is no Mercur invite yet — reissue the invite once Mercur is reachable"),
+          },
         ];
-        const syncWarning = await syncOpsStaff(created);
-        steps.push({
-          label: "cloudflare groups",
-          ok: !syncWarning,
-          detail: syncWarning ?? "synced",
-        });
-        const mercur = await createMercurInvite(created.email);
-        steps.push({
-          label: "mercur invite",
-          ok: mercur.status === "created",
-          detail:
-            mercur.status === "created"
-              ? inviteCreatedDetail(mercur.id, mercur.replacedInviteIds)
-              : mercur.status === "failed"
-                ? mercur.error
-                : "invite automation is not configured",
-        });
-        if (mercur.status === "created") {
-          const emailWarning = await sendStaffInviteEmail({
-            email: created.email,
-            name: created.name,
-            inviteUrl: mercur.url,
+        if (similarWarning) {
+          steps.push({ label: "similar staff email", ok: false, detail: similarWarning });
+        }
+        if (created.roles.includes("super_admin")) {
+          alertPrivilegeChange({
+            action: "super_admin granted",
+            actor: auth.actor.email,
+            target: created.email,
+            detail: `Invited with roles: ${created.roles.join(", ")}`,
           });
-          steps.push({ label: "invite email", ok: !emailWarning, detail: emailWarning ?? "sent" });
         }
         return renderStaffPage(auth.actor, {
-          message: `Invited ${created.email}.`,
+          message: similarWarning
+            ? `Invited ${created.email}. Check the spelling: ${similarWarning}`
+            : `Invited ${created.email}.`,
           report: steps,
           reportTitle: "Invite steps",
           inviteAnother: true,
@@ -5281,7 +5414,6 @@ async function handle(req: Request, url: URL, cid: string): Promise<Response> {
         const emailWarning = await sendStaffInviteEmail({
           email: target.email,
           name: target.name,
-          inviteUrl: mercur.url,
         });
         await opsContext.staff.recordEvent(
           target.email,
@@ -5350,7 +5482,6 @@ async function handle(req: Request, url: URL, cid: string): Promise<Response> {
           emailWarning = await sendStaffInviteEmail({
             email,
             name: target.name,
-            inviteUrl: restored.inviteUrl,
           });
         }
         return renderStaffPage(auth.actor, {
@@ -5392,6 +5523,14 @@ async function handle(req: Request, url: URL, cid: string): Promise<Response> {
         const updated = result.staff;
         const warning = await syncOpsStaff(updated);
         if (warning) return back("error", warning);
+        if (target.roles.includes("super_admin") || updated.roles.includes("super_admin")) {
+          alertPrivilegeChange({
+            action: "operator roles changed",
+            actor: auth.actor.email,
+            target: updated.email,
+            detail: `${target.roles.join(", ") || "(none)"} -> ${updated.roles.join(", ") || "(none)"}`,
+          });
+        }
         return back("message", `Roles updated for ${updated.email} and synced.`);
       }
       if (action === "status") {
@@ -5428,6 +5567,14 @@ async function handle(req: Request, url: URL, cid: string): Promise<Response> {
         const updated = result.staff;
         const warning = await syncOpsStaff(updated);
         if (warning) return back("error", warning);
+        if (target.roles.includes("super_admin")) {
+          alertPrivilegeChange({
+            action: `super_admin ${updated.status === "disabled" ? "disabled" : "enabled"}`,
+            actor: auth.actor.email,
+            target: updated.email,
+            detail: `status ${target.status} -> ${updated.status}`,
+          });
+        }
         // A disable or re-enable is one click and easy to get wrong from a long list, so the result
         // page offers the reversal instead of asking the operator to hunt for the right row.
         return renderStaffPage(auth.actor, {
@@ -5456,6 +5603,14 @@ async function handle(req: Request, url: URL, cid: string): Promise<Response> {
         }
         const updated = await opsContext.staff.resetEnrollment(email, auth.actor.email, reason);
         if (!updated) return back("error", "Staff user not found.");
+        if (target.roles.includes("super_admin")) {
+          alertPrivilegeChange({
+            action: "super_admin TOTP reset",
+            actor: auth.actor.email,
+            target: updated.email,
+            detail: reason,
+          });
+        }
         // A reset cannot be undone — the old secret is gone — so the page proves what happened and
         // points at the trail rather than leaving the operator to trust a one-line banner.
         return renderStaffPage(auth.actor, {
@@ -5671,7 +5826,7 @@ async function handle(req: Request, url: URL, cid: string): Promise<Response> {
     } catch {
       return problem(400, "invalid-request-body", "Expected a JSON body.");
     }
-    const email = String(body.email ?? "").trim();
+    const email = String(body.email ?? "").trim().toLowerCase();
     const name = String(body.name ?? "").trim();
     const roles = Array.isArray(body.roles) ? body.roles.map(String) : [];
     const reason = String(body.reason ?? "").trim();
@@ -5687,6 +5842,8 @@ async function handle(req: Request, url: URL, cid: string): Promise<Response> {
       return json({ request }, 202);
     }
     try {
+      const existingEmails = (await opsContext.staff.list()).map((person) => person.email);
+      const similarWarning = nearDuplicateWarning(email, existingEmails);
       const created = await opsContext.staff.create({
         email,
         name,
@@ -5694,22 +5851,32 @@ async function handle(req: Request, url: URL, cid: string): Promise<Response> {
         actorEmail: auth.actor.email,
         reason,
       });
-      const warning = await syncOpsStaff(created);
-      const mercur = await createMercurInvite(created.email);
+      // Independent external calls run in parallel so the invite response stays fast.
+      const [warning, mercur, emailWarning] = await Promise.all([
+        syncOpsStaff(created),
+        createMercurInvite(created.email),
+        sendStaffInviteEmail({ email: created.email, name: created.name }),
+      ]);
       const inviteEmailWarning =
-        mercur.status === "created"
-          ? await sendStaffInviteEmail({
-              email: created.email,
-              name: created.name,
-              inviteUrl: mercur.url,
-            })
-          : "Mercur invite was not created, so no setup email was sent.";
+        emailWarning ??
+        (mercur.status === "created"
+          ? null
+          : "Mercur invite was not created; the setup email points at /ops/start, which shows no open invite until one exists.");
+      if (created.roles.includes("super_admin")) {
+        alertPrivilegeChange({
+          action: "super_admin granted",
+          actor: auth.actor.email,
+          target: created.email,
+          detail: `Invited with roles: ${created.roles.join(", ")}`,
+        });
+      }
       return json(
         {
           staff: created,
           sync_warning: warning,
           mercur_invite: mercur,
           invite_email_warning: inviteEmailWarning,
+          similar_email_warning: similarWarning,
         },
         201,
       );
@@ -5730,7 +5897,7 @@ async function handle(req: Request, url: URL, cid: string): Promise<Response> {
     } catch {
       return problem(400, "invalid-request-body", "Expected a JSON body.");
     }
-    const email = String(body.email ?? "").trim();
+    const email = String(body.email ?? "").trim().toLowerCase();
     const roles = Array.isArray(body.roles) ? body.roles.map(String) : [];
     const reason = String(body.reason ?? "").trim();
     if (!reason) return problem(400, "reason-required", "A reason is required.");
@@ -5768,6 +5935,14 @@ async function handle(req: Request, url: URL, cid: string): Promise<Response> {
       }
       const updated = result.staff;
       const warning = await syncOpsStaff(updated);
+      if (target.roles.includes("super_admin") || updated.roles.includes("super_admin")) {
+        alertPrivilegeChange({
+          action: "operator roles changed",
+          actor: auth.actor.email,
+          target: updated.email,
+          detail: `${target.roles.join(", ") || "(none)"} -> ${updated.roles.join(", ") || "(none)"}`,
+        });
+      }
       return json({ staff: updated, sync_warning: warning });
     } catch (error) {
       return problem(400, "staff-update-failed", (error as Error).message);
@@ -5786,7 +5961,7 @@ async function handle(req: Request, url: URL, cid: string): Promise<Response> {
     } catch {
       return problem(400, "invalid-request-body", "Expected a JSON body.");
     }
-    const email = String(body.email ?? "").trim();
+    const email = String(body.email ?? "").trim().toLowerCase();
     const status = body.status === "active" ? "active" : body.status === "disabled" ? "disabled" : null;
     const reason = String(body.reason ?? "").trim();
     if (!status) return problem(400, "invalid-status", "Status must be active or disabled.");
@@ -5824,6 +5999,14 @@ async function handle(req: Request, url: URL, cid: string): Promise<Response> {
     }
     const updated = result.staff;
     const warning = await syncOpsStaff(updated);
+    if (target.roles.includes("super_admin")) {
+      alertPrivilegeChange({
+        action: `super_admin ${updated.status === "disabled" ? "disabled" : "enabled"}`,
+        actor: auth.actor.email,
+        target: updated.email,
+        detail: `status ${target.status} -> ${updated.status}`,
+      });
+    }
     return json({ staff: updated, sync_warning: warning });
   }
 
@@ -5839,7 +6022,7 @@ async function handle(req: Request, url: URL, cid: string): Promise<Response> {
     } catch {
       return problem(400, "invalid-request-body", "Expected a JSON body.");
     }
-    const email = String(body.email ?? "").trim();
+    const email = String(body.email ?? "").trim().toLowerCase();
     const reason = String(body.reason ?? "").trim();
     if (!reason) return problem(400, "reason-required", "A reason is required.");
     const target = await opsContext.staff.get(email);
@@ -5856,6 +6039,14 @@ async function handle(req: Request, url: URL, cid: string): Promise<Response> {
     }
     const updated = await opsContext.staff.resetEnrollment(email, auth.actor.email, reason);
     if (!updated) return problem(404, "not-found");
+    if (target.roles.includes("super_admin")) {
+      alertPrivilegeChange({
+        action: "super_admin TOTP reset",
+        actor: auth.actor.email,
+        target: updated.email,
+        detail: reason,
+      });
+    }
     return json({ staff: updated });
   }
 

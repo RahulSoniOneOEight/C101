@@ -96,6 +96,8 @@ export interface Config {
   opsTotpEncryptionKey?: string;
   /** Lifetime of an ops session after TOTP verification. */
   opsSessionTtlSeconds: number;
+  /** Inbox that receives privilege-change alerts (super_admin grants, TOTP resets). */
+  opsAlertEmail: string;
   /** Cloudflare Access group sync for the ops staff directory. */
   cloudflareAccountId?: string;
   cloudflareAccessApiToken?: string;
@@ -452,6 +454,7 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
       "CUSTOMER_SESSION_TTL_SECONDS",
     ),
     opsTotpGate,
+    opsAlertEmail: (env.OPS_ALERT_EMAIL ?? "gobazarbee@gmail.com").trim() || "gobazarbee@gmail.com",
     opsAccessTeamDomain,
     opsAccessAudience,
     opsTotpEncryptionKey,
