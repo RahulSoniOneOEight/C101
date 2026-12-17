@@ -1,8 +1,57 @@
 # CHG-120 - Category & subcategory admin P0/P1/P2 fixes + QC
 
-Date: 2026-12-18 - Lane: E (production-bound) - Status: implemented locally,
-preview-verified and rehearsed on a disposable real API/DB stack, awaiting deploy approval.
-**Production was not modified.**
+Date: 2026-12-18 - Lane: E (production-bound) - Status: **deployed to production and verified**
+(2026-12-17 20:24 UTC; human-authorized in chat: "can push and make live"). The sections below
+record the pre-deploy verification and disposable rehearsal; see **Deployment record** for the
+production rollout.
+
+## Deployment record (2026-12-17 20:24 UTC)
+
+- **Authorization**: human requester ("can push and make live"), 2026-12-18 session; CHG-120 was
+  already committed/pushed at `fbb361ac` (branch `feat/product-media-upload`).
+- **Image built**: `bazarbee-prod-medusa:eef59425-catadmin` from `eef59425` with the production
+  build args (`BUILDKART_ENVIRONMENT=production`, `PAYMENT_ADAPTER_MODE=cod`,
+  `ALLOW_COD_ONLY_PRODUCTION=true`, `MERCUR_BACKEND_URL=https://ops.gobazarbee.com`,
+  `MERCUR_VENDOR_BACKEND_URL=https://seller.gobazarbee.com`). Image id
+  `sha256:11b30fad56d0143fa33bfe91ff9168d3f98c21d0b5ab8678d16cfee28d7322b9`.
+- **Concurrent deploy**: a parallel finance-session deploy (`067d0de3-fin`, finance outbox routes
+  from `ffeb808f`) was building/deploying at the same time; the two compose runs collided on
+  container names and both old medusa containers were stopped/renamed. The finance deploy script
+  exited; the public API briefly returned 200 from cached/proxy health while the medusa containers
+  were not running.
+- **Convergence**: final medusa image pinned to **`bazarbee-prod-medusa:067d0de3-fin`** (built at
+  20:19 UTC; commit `067d0de3` is a descendant of `fbb361ac` — it adds only ERP docs + a Tryton
+  provisioning script on top of CHG-120 and `ffeb808f`). Verified inside that image before deploy:
+  admin chunk `mercur-admin-CZQcPbOi.js` contains `Category actions`,
+  `categories.detail.main.before`, `Edit ranking`, `Preview storefront`, `cat-org-name`; API build
+  contains `categories/{tree,reorder,audit}/route.js`; vendor assets point only to
+  `https://seller.gobazarbee.com`. This keeps the parallel finance release intact while shipping
+  CHG-120.
+- **Pin**: original pre-deploy `.env` (`PROD_MEDUSA_IMAGE=bazarbee-prod-medusa:673da5f4-pickup5`)
+  is preserved in `.env.bak-fin6-20261217T202159Z`; `.env.bak-catadmin-20261217T202159Z` captured
+  the raced snapshot (`067d0de3-fin`), and `.env.bak-catadmin-final-20261217T202342Z` captured
+  `eef59425-catadmin` before the final pin. `production-pin-guard.sh` passed for `067d0de3-fin`
+  (warning: tag 1 commit behind head `8e4c84e2`, which only adds the finance manual-journal API in
+  experience-api and its medusa route; not part of this release). Stray prefixed containers from
+  the raced compose run were removed; `docker compose -f docker-compose.production.yml --env-file
+  .env up -d --no-deps --force-recreate medusa-api medusa-worker` recreated both services.
+- **Live state**: `bazarbee-production-medusa-api-1` = `bazarbee-prod-medusa:067d0de3-fin`
+  healthy; `bazarbee-production-medusa-worker-1` same image running; `experience-api` stays
+  `ffeb808f-fin`, `web` stays `673da5f4-pickup-order`. No other services touched.
+- **Post-deploy verification**: internal `GET /health` → 200 `OK`; `/dashboard/` and
+  `/dashboard/login` → 200 HTML with 11 assets all 200, including served
+  `/dashboard/assets/mercur-admin-CZQcPbOi.js` (7,190,739 bytes with CHG-120 markers) and CSS with
+  `cat-org-name`; unauth `/admin/buildkart/categories/{tree,audit}` (GET) and `/reorder` (POST)
+  → 401 as before; `/admin/buildkart/finance/outbox` → 401; api/worker logs show no errors;
+  `https://api.gobazarbee.com/health` → 200 (`environment: production`, nats connected);
+  `https://gobazarbee.com` → 200; `https://ops.gobazarbee.com/dashboard/login` →
+  302 to Cloudflare Access; read-only DB check: 22 live categories unchanged, audit table not
+  created yet (created idempotently on first category write). No QC writes were made to the
+  production database.
+- **Rollback**: pin `PROD_MEDUSA_IMAGE=bazarbee-prod-medusa:673da5f4-pickup5` (previous tag) in
+  `/opt/bazarbee-production/.env` and recreate `medusa-api` + `medusa-worker`. (The previous
+  production medusa image did not include `ffeb808f` finance routes; rolling back would also roll
+  those back.)
 
 ## Scope
 
@@ -188,12 +237,15 @@ Screenshots reviewed (in `C:\Users\LENOVO\AppData\Local\Temp\opencode\catfixqc\`
 - The disposable rehearsal ran with RBAC disabled (auth-only stack); RBAC UI/route behaviour is
   covered by the Playwright harness with mocked permissions, and API policy declarations were not
   exercised against a role-less user in this run.
-- Production deploy requires rebuilding `bazarbee-prod-medusa` (admin bundle + API) and explicit
-  human approval; production was not modified.
+- Deployed to production on 2026-12-17 20:24 UTC under explicit human authorization (see
+  Deployment record). The deployed tag `067d0de3-fin` includes one extra non-catalogue commit
+  (`067d0de3`, ERP docs + Tryton script) and the finance routes from `ffeb808f` because both were
+  on the same branch and image.
 
 ## Integration
 
-- Commits: `f079d7bd` (implementation), `ba83dcc0` (docs), `ca2a36ae` (read-only detail menu guard +
-  English-only copy scope), plus the real-rehearsal fixes (validatedBody sync, transactional reorder,
-  path normalization, tests, docs), rebased onto current `feat/product-media-upload` without
-  conflicting with the Mercur stable-chunk split or teammate commits.
+- Commits: `f079d7bd` (implementation), `ba83dcc0` (docs), `e23d7140` (read-only detail menu guard +
+  English-only copy scope), `fbb361ac` (real-rehearsal fixes: validatedBody sync, transactional
+  reorder, path normalization, tests, docs) on `feat/product-media-upload`.
+- Production tag: `bazarbee-prod-medusa:067d0de3-fin` (descendant of `fbb361ac`), pinned
+  2026-12-17 20:24 UTC; previous medusa tag `bazarbee-prod-medusa:673da5f4-pickup5`.

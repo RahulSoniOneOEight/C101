@@ -1364,10 +1364,10 @@ active_changes:
     note: proxy template reload only (bind-mounted nginx.conf.template); no image rebuild; prod untouched
 
 - change_id: CHG-120
-  status: preview-verified-awaiting-deploy-approval
+  status: production-deployed-verified
   approval_required: true
   implementation_authorized: true
-  production_release_authorized: false
+  production_release_authorized: true
   approved_by: human-requester
   approved_at_utc: '2026-12-18'
   approval_source: chat-fix-p0-p1-p2-qc-flow
@@ -1392,5 +1392,13 @@ active_changes:
     rehearsal_stack_removed: true
     production_modified_by_rehearsal: false
   production_release:
-    status: pending-human-approval
-    note: needs rebuilt bazarbee-prod-medusa image (admin bundle + API middleware/routes); prod untouched
+    status: deployed-verified
+    deployed_at_utc: '2026-12-17T20:24:00Z'
+    image: bazarbee-prod-medusa:067d0de3-fin
+    previous_image: bazarbee-prod-medusa:673da5f4-pickup5
+    services: medusa-api, medusa-worker
+    approval_source: chat-can-push-and-make-live
+    note: >-
+      Converged with parallel finance deploy on 067d0de3-fin (descendant of fbb361ac; verified to
+      contain CHG-120 admin/API artifacts). Medusa api+worker healthy; public api/web 200;
+      ops/seller 302 to Cloudflare Access; no production DB writes for QC.

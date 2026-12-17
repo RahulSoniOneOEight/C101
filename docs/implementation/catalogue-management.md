@@ -9,7 +9,7 @@ subcategories, 22 live categories in total**, no grandchildren. Some older top-l
 contain `&` (for example `seeds-&-fertilizers`); those legacy handles stay valid while unchanged.
 
 The quick-create flow was first released on 2026-12-08 (`bazarbee-prod-medusa:5297dd36-catflow`).
-The P0/P1/P2 admin hardening described below (CHG-120) is implemented locally and pending deploy.
+The P0/P1/P2 admin hardening described below (CHG-120) is **live in production** since 2026-12-17 20:24 UTC (`bazarbee-prod-medusa:067d0de3-fin`, which includes commit `fbb361ac`).
 
 **Language scope (explicit):** the custom ops-console screens — Catalog → Categories list, create,
 edit, ranking editor, delete dialog and audit history — ship **English-only copy**, consistent with
@@ -194,21 +194,28 @@ reorder.
 
 ## Verification and release history
 
-- **CHG-120 (2026-12-18, local preview, awaiting deploy approval)** — P0/P1/P2 category admin
+- **CHG-120 (deployed 2026-12-17 20:24 UTC, verified)** — P0/P1/P2 category admin
   hardening: reverted the incompatible `lazyRoutePages` Vite plugin (restored custom admin routes,
   kept vendor chunk splitting); shared create/edit/server validation; server hierarchy and
   duplicate guards; atomic reorder endpoint + accessible organizer; validated edit modal with
   parent change; impact-aware delete; permission-aligned routes/actions; status/visibility/level
   filters and bulk actions; audit history; Category presentation storefront preview; read-only guard
   for native detail menus; English-only copy scope documented above.
-  Verification: API typecheck, admin + vendor production builds, 138 API unit tests (31 category
-  tests across 3 files), 18 admin bundle tests, a 103-check Playwright QC harness (99 pass, 0 fail,
-  4 informational; 0 page errors, 0 unhandled rejections; desktop + 390px + 320px + 720x500
-  200%-zoom-equivalent + long labels + preview flow), and a 119-assertion disposable real
-  Postgres/Redis/Medusa API rehearsal (0 failed; stack removed afterwards; production untouched).
+  Verification before release: API typecheck, admin + vendor production builds, 138 API unit tests
+  (31 category tests across 3 files), 18 admin bundle tests, a 103-check Playwright QC harness
+  (99 pass, 0 fail, 4 informational; 0 page errors, 0 unhandled rejections; desktop + 390px + 320px
+  + 720x500 200%-zoom-equivalent + long labels + preview flow), and a 119-assertion disposable real
+  Postgres/Redis/Medusa API rehearsal (0 failed; stack removed afterwards).
   The rehearsal fixed three issues found only against real middleware/DB: normalized payloads must be
   written to `req.validatedBody`, transactional reorder replaces the rank-shifting module batch, and
   empty `mpath` values left by move-to-top are repaired.
+  Production release: `bazarbee-prod-medusa:067d0de3-fin` (descendant of CHG-120 commit `fbb361ac`,
+  converged with a parallel finance deploy; includes `ffeb808f` finance routes) pinned for
+  `medusa-api` and `medusa-worker`; previous tag `673da5f4-pickup5`. Post-deploy checks: both
+  containers healthy, no API/worker errors, served admin chunk carries the CHG-120 screens/guard,
+  API category routes built, new routes return 401 unauthenticated as expected, public api/web 200,
+  ops/seller 302 to Cloudflare Access, 22 live categories unchanged. No production DB writes were
+  made for QC; audit table is created on first category write.
 - **2026-12-08 (`bazarbee-prod-medusa:5297dd36-catflow`)** — quick-create flow: parent-first form,
   Add subcategory widget, duplicate warnings, Create & add another, read-only category reference
   extension with direct children and ranks. Original verification: disposable Postgres/Redis

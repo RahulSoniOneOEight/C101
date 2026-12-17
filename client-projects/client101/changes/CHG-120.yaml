@@ -1,6 +1,6 @@
 change_id: CHG-120
-revision: 2
-status: preview-verified-awaiting-deploy-approval
+revision: 3
+status: production-deployed-verified
 request: >-
   Fix all P0, P1 and P2 findings from the category and subcategory creation/edit flow QC and
   benchmark (including the independent OpenAI GPT review), then re-run QC on the full flow.
@@ -12,8 +12,8 @@ requested_by: human-requester
 requested_at_utc: '2026-12-18'
 approval_required: true
 implementation_authorized: true
-production_release_authorized: false
-approval_source: chat-fix-p0-p1-p2-qc-flow
+production_release_authorized: true
+approval_source: chat-fix-p0-p1-p2-qc-flow + chat-can-push-and-make-live
 
 lane: E
 environment: local-production-build-preview
@@ -90,8 +90,16 @@ preview_result:
   disposable_real_api_db_rehearsal: 119-pass-0-fail (temporary stack removed; production untouched)
   rehearsal_fixes_found: validatedBody sync; transactional reorder replacing rank-shifting module batch; mpath repair on move-to-top
 production_release:
-  status: pending-human-approval
+  status: deployed-verified
+  deployed_at_utc: '2026-12-17T20:24:00Z'
+  image: bazarbee-prod-medusa:067d0de3-fin
+  previous_image: bazarbee-prod-medusa:673da5f4-pickup5
+  services: medusa-api, medusa-worker (no other services touched)
   note: >-
-    Production release needs a rebuilt bazarbee-prod-medusa image (admin bundle + API middleware/routes)
-    and explicit human approval; production was not modified by this change.
+    Built bazarbee-prod-medusa:eef59425-catadmin from eef59425 (including CHG-120 + ffeb808f finance
+    routes); a parallel finance deploy built 067d0de3-fin and the two compose runs collided. Converged
+    on 067d0de3-fin (descendant of fbb361ac, verified to contain CHG-120 admin/API artifacts and
+    vendor seller origin). Both medusa services healthy; admin assets served with CHG-120 markers;
+    public api/web 200, ops/seller 302 to Cloudflare Access; no DB writes made for QC.
+  rollback: pin PROD_MEDUSA_IMAGE=bazarbee-prod-medusa:673da5f4-pickup5 and recreate medusa-api + medusa-worker (also rolls back ffeb808f finance routes)
 evidence: client-projects/client101/evidence/CHG-120/category-admin-p0-p1-p2-qc.md
