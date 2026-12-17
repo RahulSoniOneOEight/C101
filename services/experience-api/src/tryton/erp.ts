@@ -1577,7 +1577,6 @@ export class TrytonErp {
             currency: idOf(move.currency) ?? context.currencyId,
             unit_price: decimalOf(move.unit_price),
             origin: `purchase.line,${line.lineId}`,
-            purchase: input.purchaseId,
             bazarbee_reference: `${input.grnNumber}:rem:${line.lineId}`,
           });
           await this.client.write("stock.move", [moveId], {
@@ -1608,7 +1607,6 @@ export class TrytonErp {
           currency: idOf(template.currency) ?? context.currencyId,
           unit_price: decimalOf(template.unit_price),
           origin: `purchase.line,${line.lineId}`,
-          purchase: input.purchaseId,
           bazarbee_reference: `${input.grnNumber}:over:${line.lineId}`,
         });
         await this.client.write("stock.move", [extraId], { state: "assigned" });
