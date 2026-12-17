@@ -101,6 +101,35 @@ function round3(value: number): number {
   return Math.round(value * 1000) / 1000;
 }
 
+export interface SupplierBillSummary {
+  invoiceId: number;
+  number: string | null;
+  state: string;
+  supplierCode: string;
+  supplierName: string | null;
+  partyId: number | null;
+  invoiceDate: string;
+  paymentTermDate: string | null;
+  totalMinor: number;
+  amountToPayMinor: number;
+  purchaseIds: number[];
+  companyId: number | null;
+}
+
+export interface SupplierPaymentResult {
+  invoiceId: number | null;
+  invoiceNumber: string | null;
+  amountMinor: number;
+  moveId: number;
+  moveNumber: string | null;
+  payableLineId: number;
+  bankLineId: number | null;
+  paymentLines: number[];
+  invoiceState: string | null;
+  amountToPayMinor: number | null;
+  reconciled: boolean;
+}
+
 function idOf(value: unknown): number | null {
   if (typeof value === "number" && Number.isSafeInteger(value) && value > 0) return value;
   if (typeof value === "string" && /^\d+$/.test(value)) return Number(value);
@@ -1788,6 +1817,442 @@ export class TrytonErp {
       await this.client.execute("account.invoice", "post", [drafts.map(invoice => invoice.id)]);
     }
     return this.getPurchase(purchaseId);
+  }
+
+  private async readSupplierBills(invoiceIds: number[]): Promise<SupplierBillSummary[]> {
+    if (!invoiceIds.length) return [];
+    const rows = await this.client.read("account.invoice", invoiceIds, [
+      "id",
+      "number",
+      "state",
+      "type",
+      "party",
+      "invoice_date",
+      "payment_term_date",
+      "total_amount",
+      "amount_to_pay",
+      "purchases",
+      "company",
+    ]);
+    const partyIds = [
+      ...new Set(rows.map((row) => idOf(row.party)).filter((id): id is number => id !== null)),
+    ];
+    const parties = partyIds.length
+      ? await this.client.read("party.party", partyIds, ["id", "code", "name"])
+      : [];
+    const partyById = new Map(parties.map((party) => [Number(party.id), party]));
+    return rows.map((row) => {
+      const party = partyById.get(idOf(row.party) ?? -1);
+      const purchaseIds = Array.isArray(row.purchases)
+        ? row.purchases.map(idOf).filter((id): id is number => id !== null)
+        : [];
+      return {
+        invoiceId: Number(row.id),
+        number: typeof row.number === "string" ? row.number : null,
+        state: String(row.state ?? ""),
+        supplierCode: String(party?.code ?? "").trim(),
+        supplierName: party?.name ? String(party.name) : null,
+        partyId: idOf(row.party),
+        invoiceDate: dateOf(row.invoice_date),
+        paymentTermDate: dateOf(row.payment_term_date) || null,
+        totalMinor: Number(decimalToMinor(decimalOf(row.total_amount ?? "0"))),
+        amountToPayMinor: Number(decimalToMinor(decimalOf(row.amount_to_pay ?? "0"))),
+        purchaseIds,
+        companyId: idOf(row.company),
+      };
+    });
+  }
+
+  /** Posted supplier bills (account.invoice type `in`) with amount to pay and term date. */
+  async listSupplierBills(options: {
+    supplierCode?: string;
+    includePaid?: boolean;
+  } = {}): Promise<SupplierBillSummary[]> {
+    const company = await this.procurementCompanyId();
+    await this.setCompanyContext(company);
+    const domain: unknown[] = [
+      ["type", "=", "in"],
+      ["state", "in", options.includePaid ? ["posted", "paid"] : ["posted"]],
+    ];
+    if (options.supplierCode?.trim()) {
+      const parties = await this.client.search(
+        "party.party",
+        [["code", "=", options.supplierCode.trim()]],
+        1,
+      );
+      if (!parties.length) return [];
+      domain.push(["party", "=", parties[0]]);
+    }
+    const ids = await this.client.search("account.invoice", domain, 500);
+    const bills = await this.readSupplierBills(ids);
+    return bills.sort(
+      (a, b) => b.invoiceDate.localeCompare(a.invoiceDate) || a.invoiceId - b.invoiceId,
+    );
+  }
+
+  async getSupplierBill(invoiceId: number): Promise<SupplierBillSummary> {
+    const company = await this.procurementCompanyId();
+    await this.setCompanyContext(company);
+    let row: Record<string, unknown>;
+    try {
+      const [found] = await this.client.read("account.invoice", [invoiceId], ["type", "state"]);
+      if (!found) throw new Error(`Supplier bill ${invoiceId} not found`);
+      row = found;
+    } catch (error) {
+      const message = (error as Error).message;
+      if (/trying to read record|not found|doesn.t exist|does not exist/i.test(message)) {
+        throw new Error(`Supplier bill ${invoiceId} not found`);
+      }
+      throw error;
+    }
+    if (String(row.type) !== "in") throw new Error(`Invoice ${invoiceId} is not a supplier bill`);
+    const [bill] = await this.readSupplierBills([invoiceId]);
+    if (!bill) throw new Error(`Supplier bill ${invoiceId} not found`);
+    return bill;
+  }
+
+  /** Link an unreconciled supplier payable payment line to an invoice (partial payment link). */
+  private async linkPaymentLineToInvoice(paymentLineId: number, invoiceId: number): Promise<boolean> {
+    const isLinked = async (): Promise<boolean> => {
+      const [invoice] = await this.client.read("account.invoice", [invoiceId], ["payment_lines"]);
+      const ids = Array.isArray(invoice?.payment_lines)
+        ? invoice.payment_lines.map(Number)
+        : [];
+      return ids.includes(paymentLineId);
+    };
+    if (await isLinked()) return true;
+    try {
+      await this.client.write("account.move.line", [paymentLineId], {
+        invoice_payment: invoiceId,
+      });
+    } catch {
+      // Fall through to the explicit many2many write below.
+    }
+    if (await isLinked()) return true;
+    try {
+      await this.client.write("account.invoice", [invoiceId], {
+        payment_lines: [["add", [paymentLineId]]],
+      });
+    } catch {
+      // Report failure after the verification read.
+    }
+    return isLinked();
+  }
+
+  /** Reconcile unpaid/payment lines of an invoice when the net amount to pay reaches zero. */
+  private async reconcileInvoiceIfSettled(
+    invoiceId: number,
+    date: string,
+  ): Promise<{ state: string; amountToPayMinor: number; reconciled: boolean; paymentLines: number[] }> {
+    const [invoice] = await this.client.read("account.invoice", [invoiceId], [
+      "state",
+      "amount_to_pay",
+      "lines_to_pay",
+      "payment_lines",
+    ]);
+    const state = String(invoice?.state ?? "");
+    const amountToPayMinor = Number(decimalToMinor(decimalOf(invoice?.amount_to_pay ?? "0")));
+    const lineIds = [
+      ...new Set([
+        ...(Array.isArray(invoice?.lines_to_pay)
+          ? invoice.lines_to_pay.map((value) => Number(value))
+          : []),
+        ...(Array.isArray(invoice?.payment_lines)
+          ? invoice.payment_lines.map((value) => Number(value))
+          : []),
+      ]),
+    ];
+    let reconciled = false;
+    if (lineIds.length && amountToPayMinor <= 0) {
+      const rows = await this.client.read("account.move.line", lineIds, [
+        "id",
+        "account",
+        "reconciliation",
+        "debit",
+        "credit",
+      ]);
+      const company = await this.procurementCompanyId();
+      const payableAccountId = await this.accountIdByCode(company, "2000");
+      const open = rows.filter(
+        (row) => !row.reconciliation && idOf(row.account) === payableAccountId,
+      );
+      const net = open.reduce(
+        (sum, row) =>
+          sum +
+          Number(decimalToMinor(decimalOf(row.debit))) -
+          Number(decimalToMinor(decimalOf(row.credit))),
+        0,
+      );
+      if (open.length >= 2 && net === 0) {
+        await this.client.create("account.move.reconciliation", {
+          date,
+          lines: [["add", open.map((row) => Number(row.id))]],
+        });
+        reconciled = true;
+      }
+    }
+    const [after] = await this.client.read("account.invoice", [invoiceId], [
+      "state",
+      "amount_to_pay",
+      "payment_lines",
+    ]);
+    return {
+      state: String(after?.state ?? state),
+      amountToPayMinor: Number(decimalToMinor(decimalOf(after?.amount_to_pay ?? amountToPayMinor))),
+      reconciled,
+      paymentLines: Array.isArray(after?.payment_lines)
+        ? after.payment_lines.map(Number)
+        : [],
+    };
+  }
+
+  /**
+   * Post a supplier payment (invoice payment or advance) to Tryton: Dr Trade Payables (party) /
+   * Cr bank account in the PAYOUT journal. Invoice payments are linked via `invoice_payment` so
+   * partial payments reduce amount_to_pay; once net is zero the lines are reconciled (invoice paid).
+   */
+  async postSupplierPayment(input: {
+    invoiceId?: number | null;
+    supplierCode?: string | null;
+    amountMinor: number;
+    date: string;
+    reference: string;
+    description: string;
+    bankAccount?: string;
+  }): Promise<SupplierPaymentResult> {
+    if (!Number.isInteger(input.amountMinor) || input.amountMinor <= 0) {
+      throw new Error("Payment amount must be a positive integer");
+    }
+    const company = await this.procurementCompanyId();
+    await this.setCompanyContext(company);
+    let partyId: number | null = null;
+    let invoiceNumber: string | null = null;
+    let invoiceId: number | null = null;
+    if (input.invoiceId !== undefined && input.invoiceId !== null) {
+      invoiceId = input.invoiceId;
+      let invoiceRow: Record<string, unknown>;
+      try {
+        const [row] = await this.client.read("account.invoice", [invoiceId], [
+          "id",
+          "number",
+          "type",
+          "state",
+          "party",
+          "amount_to_pay",
+        ]);
+        if (!row) throw new Error(`Supplier bill ${invoiceId} not found`);
+        invoiceRow = row;
+      } catch (error) {
+        const message = (error as Error).message;
+        if (/trying to read record|not found|doesn.t exist|does not exist/i.test(message)) {
+          throw new Error(`Supplier bill ${invoiceId} not found`);
+        }
+        throw error;
+      }
+      if (String(invoiceRow.type) !== "in") throw new Error(`Invoice ${invoiceId} is not a supplier bill`);
+      if (String(invoiceRow.state) !== "posted") {
+        throw new Error(`Supplier bill ${invoiceId} is ${String(invoiceRow.state)}, not posted`);
+      }
+      const currentToPay = Number(decimalToMinor(decimalOf(invoiceRow.amount_to_pay ?? "0")));
+      if (input.amountMinor > currentToPay) {
+        throw new Error(
+          `Payment ${input.amountMinor} exceeds bill ${invoiceId} amount to pay ${currentToPay}`,
+        );
+      }
+      partyId = idOf(invoiceRow.party);
+      invoiceNumber = typeof invoiceRow.number === "string" ? invoiceRow.number : null;
+    }
+    if (!partyId && input.supplierCode?.trim()) {
+      const found = await this.client.search(
+        "party.party",
+        [["code", "=", input.supplierCode.trim()]],
+        1,
+      );
+      if (!found.length) throw new Error(`Unknown supplier code: ${input.supplierCode}`);
+      partyId = found[0];
+    }
+    if (!partyId) {
+      throw new Error(`Supplier party missing for payment ${input.reference}`);
+    }
+    const [party] = await this.client.read("party.party", [partyId], ["code", "name"]);
+    const partyCode = String(party?.code ?? "").trim();
+    if (!partyCode) throw new Error(`Supplier party ${partyId} has no party code`);
+    const posting = new TrytonPostingService(this.client);
+    const posted = await posting.postJournal({
+      company: this.defaultCompanyName ?? process.env.TRYTON_PROCUREMENT_COMPANY ?? "BazarBee Trading",
+      journal: "PAYOUT",
+      date: input.date,
+      description: input.description,
+      reference: input.reference,
+      amountUnit: "minor",
+      lines: [
+        { account: "2000", debit: input.amountMinor, party: partyCode },
+        { account: input.bankAccount?.trim() || "1320", credit: input.amountMinor },
+      ],
+    });
+    const [move] = await this.client.read("account.move", [posted.moveId], ["lines", "number"]);
+    const lineIds = Array.isArray(move?.lines) ? move.lines.map(Number) : [];
+    const lines = lineIds.length
+      ? await this.client.read("account.move.line", lineIds, [
+          "id",
+          "account",
+          "debit",
+          "credit",
+          "reconciliation",
+        ])
+      : [];
+    const payableAccountId = await this.accountIdByCode(company, "2000");
+    const bankAccountId = await this.accountIdByCode(
+      company,
+      input.bankAccount?.trim() || "1320",
+    ).catch(() => null);
+    const payableLine = lines.find(
+      (line) =>
+        idOf(line.account) === payableAccountId &&
+        Number(decimalToMinor(decimalOf(line.debit))) > 0,
+    );
+    if (!payableLine) throw new Error(`Payment move ${posted.moveId} has no payable debit line`);
+    const bankLine = bankAccountId
+      ? lines.find(
+          (line) =>
+            idOf(line.account) === bankAccountId &&
+            Number(decimalToMinor(decimalOf(line.credit))) > 0,
+        )
+      : undefined;
+    const payableLineId = Number(payableLine.id);
+    if (invoiceId !== null) {
+      const linked = await this.linkPaymentLineToInvoice(payableLineId, invoiceId);
+      if (!linked) {
+        throw new Error(
+          `Payment line ${payableLineId} could not be linked to invoice ${invoiceId}`,
+        );
+      }
+      const settled = await this.reconcileInvoiceIfSettled(invoiceId, input.date);
+      return {
+        invoiceId,
+        invoiceNumber,
+        amountMinor: input.amountMinor,
+        moveId: posted.moveId,
+        moveNumber: posted.number ?? (move?.number ? String(move.number) : null),
+        payableLineId,
+        bankLineId: bankLine ? Number(bankLine.id) : null,
+        paymentLines: settled.paymentLines,
+        invoiceState: settled.state,
+        amountToPayMinor: settled.amountToPayMinor,
+        reconciled: settled.reconciled,
+      };
+    }
+    return {
+      invoiceId: null,
+      invoiceNumber: null,
+      amountMinor: input.amountMinor,
+      moveId: posted.moveId,
+      moveNumber: posted.number ?? (move?.number ? String(move.number) : null),
+      payableLineId,
+      bankLineId: bankLine ? Number(bankLine.id) : null,
+      paymentLines: [],
+      invoiceState: null,
+      amountToPayMinor: null,
+      reconciled: false,
+    };
+  }
+
+  /** Apply an unreconciled paid supplier advance (debit on 2000) to an open supplier bill. */
+  async applySupplierAdvanceToInvoice(input: {
+    payableLineId: number;
+    invoiceId: number;
+    date: string;
+  }): Promise<{
+    invoiceId: number;
+    invoiceNumber: string | null;
+    advanceAmountMinor: number;
+    payableLineId: number;
+    invoiceState: string;
+    amountToPayMinor: number;
+    reconciled: boolean;
+    paymentLines: number[];
+  }> {
+    const company = await this.procurementCompanyId();
+    await this.setCompanyContext(company);
+    const payableAccountId = await this.accountIdByCode(company, "2000");
+    let line: Record<string, unknown>;
+    try {
+      const [row] = await this.client.read("account.move.line", [input.payableLineId], [
+        "id",
+        "account",
+        "party",
+        "debit",
+        "credit",
+        "reconciliation",
+        "move_state",
+      ]);
+      if (!row) throw new Error(`Payment line ${input.payableLineId} not found`);
+      line = row;
+    } catch (error) {
+      const message = (error as Error).message;
+      if (/trying to read record|not found|doesn.t exist|does not exist/i.test(message)) {
+        throw new Error(`Payment line ${input.payableLineId} not found`);
+      }
+      throw error;
+    }
+    if (idOf(line.account) !== payableAccountId) {
+      throw new Error(`Payment line ${input.payableLineId} is not on the supplier payable account`);
+    }
+    if (line.reconciliation) throw new Error(`Payment line ${input.payableLineId} is already reconciled`);
+    const advanceAmountMinor = Number(decimalToMinor(decimalOf(line.debit)));
+    if (advanceAmountMinor <= 0 || Number(decimalToMinor(decimalOf(line.credit))) !== 0) {
+      throw new Error(`Payment line ${input.payableLineId} is not a supplier payment debit`);
+    }
+    let invoiceRow: Record<string, unknown>;
+    try {
+      const [row] = await this.client.read("account.invoice", [input.invoiceId], [
+        "id",
+        "number",
+        "type",
+        "state",
+        "party",
+        "amount_to_pay",
+      ]);
+      if (!row) throw new Error(`Supplier bill ${input.invoiceId} not found`);
+      invoiceRow = row;
+    } catch (error) {
+      const message = (error as Error).message;
+      if (/trying to read record|not found|doesn.t exist|does not exist/i.test(message)) {
+        throw new Error(`Supplier bill ${input.invoiceId} not found`);
+      }
+      throw error;
+    }
+    if (String(invoiceRow.type) !== "in") throw new Error(`Invoice ${input.invoiceId} is not a supplier bill`);
+    if (String(invoiceRow.state) !== "posted") {
+      throw new Error(`Supplier bill ${input.invoiceId} is ${String(invoiceRow.state)}, not posted`);
+    }
+    const invoicePartyId = idOf(invoiceRow.party);
+    if (idOf(line.party) !== null && invoicePartyId !== null && idOf(line.party) !== invoicePartyId) {
+      throw new Error("Advance party does not match the supplier bill party");
+    }
+    const currentToPay = Number(decimalToMinor(decimalOf(invoiceRow.amount_to_pay ?? "0")));
+    if (advanceAmountMinor > currentToPay) {
+      throw new Error(
+        `Advance ${advanceAmountMinor} exceeds bill ${input.invoiceId} amount to pay ${currentToPay}`,
+      );
+    }
+    const linked = await this.linkPaymentLineToInvoice(input.payableLineId, input.invoiceId);
+    if (!linked) {
+      throw new Error(
+        `Advance line ${input.payableLineId} could not be linked to invoice ${input.invoiceId}`,
+      );
+    }
+    const settled = await this.reconcileInvoiceIfSettled(input.invoiceId, input.date);
+    return {
+      invoiceId: input.invoiceId,
+      invoiceNumber: typeof invoiceRow.number === "string" ? invoiceRow.number : null,
+      advanceAmountMinor,
+      payableLineId: input.payableLineId,
+      invoiceState: settled.state,
+      amountToPayMinor: settled.amountToPayMinor,
+      reconciled: settled.reconciled,
+      paymentLines: settled.paymentLines,
+    };
   }
 
   async payPurchaseBill(purchaseId: number): Promise<{

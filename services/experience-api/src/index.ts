@@ -28,7 +28,7 @@ import {
   exportGstReturns,
   exportStockValuation,
 } from "./tryton/report-exports.js";
-import { TrytonErp } from "./tryton/erp.js";
+import { TrytonErp, type SupplierPaymentResult } from "./tryton/erp.js";
 import {
   INDIA_COMPANY,
   TRADING_COMPANY,
@@ -100,6 +100,21 @@ import {
   type RfqQuoteView,
 } from "./finance/rfq.js";
 import { RfqStore, type RfqStatus } from "./store/rfq-store.js";
+import {
+  buildScheduleBoard,
+  planPaymentRun,
+  resolveDueDate,
+  validIsoDate,
+  validateAdvanceApplication,
+  validatePaymentAgainstBill,
+  validatePaymentRunInput,
+  validateVendorPaymentInput,
+  type ScheduleBillInput,
+} from "./finance/vendor-payments.js";
+import {
+  VendorPaymentStore,
+  type VendorPaymentRecord,
+} from "./store/vendor-payment-store.js";
 import {
   buildPartyStatement,
   classifyReference,
@@ -310,6 +325,7 @@ const financeConfigStore = new FinanceConfigStore(config.experienceDatabaseUrl);
 const einvoiceStore = new EinvoiceStore(config.experienceDatabaseUrl);
 const grnStore = new GrnStore(config.experienceDatabaseUrl);
 const rfqStore = new RfqStore(config.experienceDatabaseUrl);
+const vendorPaymentStore = new VendorPaymentStore(config.experienceDatabaseUrl);
 const events = new EventStore(config.experienceDatabaseUrl);
 const reservations = new ReservationStore(config.experienceDatabaseUrl);
 const inventoryRequests = new InventoryRequestStore(config.experienceDatabaseUrl);
@@ -4708,6 +4724,84 @@ async function loadPartyControlAccounts(
     for (const id of ids) kindByAccount.set(id, "payable");
   }
   return kindByAccount;
+}
+
+/** Load supplier bills with schedule overrides and scheduled payments for the board. */
+async function loadVendorSchedule(options: {
+  supplierCode?: string;
+  includePaid?: boolean;
+  asOf?: string;
+}): Promise<{
+  asOf: string;
+  board: ReturnType<typeof buildScheduleBoard>;
+}> {
+  const asOf = validIsoDate(options.asOf) ?? indiaDate();
+  const bills = await tradingErp.listSupplierBills({
+    ...(options.supplierCode ? { supplierCode: options.supplierCode } : {}),
+    includePaid: options.includePaid === true,
+  });
+  const scheduled = await vendorPaymentStore.scheduledMinorByInvoice(
+    bills.map((bill) => bill.invoiceId),
+  );
+  const scheduleInputs: ScheduleBillInput[] = [];
+  for (const bill of bills) {
+    const override = await vendorPaymentStore.getBillSchedule(bill.invoiceId);
+    scheduleInputs.push({
+      invoiceId: bill.invoiceId,
+      invoiceNumber: bill.number,
+      supplierCode: bill.supplierCode,
+      supplierName: bill.supplierName,
+      invoiceDate: bill.invoiceDate || asOf,
+      trytonDueDate: bill.paymentTermDate,
+      totalMinor: bill.totalMinor,
+      amountToPayMinor: bill.amountToPayMinor,
+      state: bill.state,
+      overrideDueDate: override?.dueDate ?? null,
+      creditDays: override?.creditDays ?? null,
+      scheduledMinor: scheduled.get(bill.invoiceId) ?? 0,
+    });
+  }
+  return { asOf, board: buildScheduleBoard(scheduleInputs, asOf) };
+}
+
+/** Post one vendor payment record (invoice payment or advance) to Tryton and update its state. */
+async function executeVendorPaymentRecord(record: VendorPaymentRecord): Promise<{
+  payment: VendorPaymentRecord;
+  result: SupplierPaymentResult | null;
+  error: string | null;
+}> {
+  try {
+    const result = await tradingErp.postSupplierPayment({
+      invoiceId: record.invoiceId,
+      supplierCode: record.supplierCode,
+      amountMinor: record.amountMinor,
+      date: record.paymentDate,
+      reference: record.reference,
+      description:
+        record.kind === "advance"
+          ? `Supplier advance ${record.reference} - ${record.supplierCode}`
+          : `Supplier bill payment ${record.reference} - ${record.invoiceNumber ?? record.invoiceId}`,
+      bankAccount: record.bankAccount,
+    });
+    const payment =
+      (await vendorPaymentStore.updatePayment(record.id, {
+        status: "paid",
+        trytonMoveId: result.moveId,
+        moveNumber: result.moveNumber,
+        payableLineId: result.payableLineId,
+        error: null,
+        paidAt: new Date().toISOString(),
+      })) ?? record;
+    return { payment, result, error: null };
+  } catch (error) {
+    const message = (error as Error).message;
+    const payment =
+      (await vendorPaymentStore.updatePayment(record.id, {
+        status: "failed",
+        error: message,
+      })) ?? record;
+    return { payment, result: null, error: message };
+  }
 }
 
 /** Resolve a Tryton company id by the company party name. */
@@ -9958,6 +10052,600 @@ ${input.body}
       );
     } catch (error) {
       return problem(502, "credit-debit-note-posting-failed", (error as Error).message);
+    }
+  }
+
+  // ---- Vendor payment scheduling, advances, partial payments and payment runs (Phase 3.5) ----
+
+  if (url.pathname === "/v1/admin/finance/vendor-payments/bills" && req.method === "GET") {
+    const operator = await requireAnyRole(req, ["super_admin", "finance_operator"]);
+    if ("response" in operator) return operator.response;
+    const supplierCode = url.searchParams.get("supplier_code")?.trim() || undefined;
+    const asOfRaw = url.searchParams.get("as_of")?.trim() || undefined;
+    if (asOfRaw && !validIsoDate(asOfRaw)) {
+      return problem(400, "invalid-as-of", "as_of must be a YYYY-MM-DD date.");
+    }
+    const includePaid = ["1", "true", "yes"].includes(
+      (url.searchParams.get("include_paid") ?? "").trim().toLowerCase(),
+    );
+    try {
+      const loaded = await loadVendorSchedule({ supplierCode, includePaid, asOf: asOfRaw });
+      return json({
+        as_of: loaded.asOf,
+        board: loaded.board,
+        test_data: config.environment !== "production",
+        correlation_id: cid,
+      });
+    } catch (error) {
+      return problem(502, "vendor-bills-failed", (error as Error).message);
+    }
+  }
+
+  const vpScheduleMatch = /^\/v1\/admin\/finance\/vendor-payments\/bills\/(\d+)\/schedule$/.exec(
+    url.pathname,
+  );
+  if (vpScheduleMatch && (req.method === "PUT" || req.method === "POST")) {
+    const operator = await requireAnyRole(req, ["super_admin", "finance_operator"]);
+    if ("response" in operator) return operator.response;
+    const invoiceId = Number(vpScheduleMatch[1]);
+    let body: Record<string, unknown>;
+    try {
+      body = (await req.json()) as Record<string, unknown>;
+    } catch {
+      return problem(400, "invalid-request-body", "Expected a JSON body.");
+    }
+    let dueDate: string | null = null;
+    if (body.due_date !== undefined && body.due_date !== null && body.due_date !== "") {
+      dueDate = validIsoDate(body.due_date);
+      if (!dueDate) return problem(422, "invalid-due-date", "due_date must be a valid YYYY-MM-DD date.");
+    }
+    let creditDays: number | null = null;
+    if (body.credit_days !== undefined && body.credit_days !== null && body.credit_days !== "") {
+      const value = Number(body.credit_days);
+      if (!Number.isInteger(value) || value < 0 || value > 365) {
+        return problem(422, "invalid-credit-days", "credit_days must be an integer between 0 and 365.");
+      }
+      creditDays = value;
+    }
+    if (!dueDate && creditDays === null) {
+      return problem(422, "schedule-invalid", "Provide due_date and/or credit_days.");
+    }
+    const notesRaw = typeof body.notes === "string" ? body.notes.trim() : "";
+    if (notesRaw.length > 300) {
+      return problem(422, "schedule-invalid", "notes must be at most 300 characters.");
+    }
+    try {
+      const bill = await tradingErp.getSupplierBill(invoiceId);
+      const schedule = await vendorPaymentStore.upsertBillSchedule({
+        invoiceId,
+        dueDate: dueDate ?? null,
+        creditDays: creditDays ?? null,
+        notes: notesRaw || null,
+        updatedBy: operator.user.email ?? operator.user.id ?? null,
+      });
+      return json({
+        schedule,
+        bill,
+        test_data: config.environment !== "production",
+        correlation_id: cid,
+      });
+    } catch (error) {
+      const message = (error as Error).message;
+      return problem(/not found|trying to read record/i.test(message) ? 404 : 502, "bill-schedule-failed", message);
+    }
+  }
+
+  if (url.pathname === "/v1/admin/finance/vendor-payments/runs") {
+    const operator = await requireAnyRole(req, ["super_admin", "finance_operator"]);
+    if ("response" in operator) return operator.response;
+    if (req.method === "GET") {
+      try {
+        const items = await vendorPaymentStore.listRuns(100);
+        return json({
+          items,
+          count: items.length,
+          test_data: config.environment !== "production",
+          correlation_id: cid,
+        });
+      } catch (error) {
+        return problem(502, "payment-runs-list-failed", (error as Error).message);
+      }
+    }
+    if (req.method === "POST") {
+      let body: unknown = {};
+      const rawBody = await req.text().catch(() => "");
+      if (rawBody.trim()) {
+        try {
+          body = JSON.parse(rawBody);
+        } catch {
+          return problem(400, "invalid-request-body", "Expected a JSON body.");
+        }
+      }
+      const validated = validatePaymentRunInput(body, { asOf: indiaDate() });
+      if (!validated.ok) return problem(422, "payment-run-invalid", validated.errors.join(" "));
+      const request = validated.value;
+      try {
+        const loaded = await loadVendorSchedule({ asOf: request.asOf });
+        const plan = planPaymentRun(request, loaded.board.rows);
+        if (!plan.items.length) {
+          return json(
+            {
+              error: "no-bills-due",
+              message: "No bills are due for the selected filters.",
+              plan,
+              test_data: config.environment !== "production",
+              correlation_id: cid,
+            },
+            422,
+          );
+        }
+        const { seq, number } = await vendorPaymentStore.nextRunNumber();
+        const actor = operator.user.email ?? operator.user.id ?? null;
+        const run = await vendorPaymentStore.insertRun({
+          seq,
+          number,
+          asOf: request.asOf,
+          request: {
+            as_of: request.asOf,
+            supplier_code: request.supplierCode,
+            invoice_ids: request.invoiceIds,
+            include_not_due: request.includeNotDue,
+            max_total_minor: request.maxTotalMinor,
+          },
+          totals: { ...plan.totals },
+          notes: request.notes,
+          createdBy: actor,
+        });
+        const payments = [];
+        for (const item of plan.items) {
+          const paymentNumber = await vendorPaymentStore.nextPaymentNumber();
+          const payment = await vendorPaymentStore.insertPayment({
+            seq: paymentNumber.seq,
+            reference: paymentNumber.reference,
+            kind: "invoice_payment",
+            supplierCode: item.supplierCode,
+            supplierName: item.supplierName,
+            invoiceId: item.invoiceId,
+            invoiceNumber: item.invoiceNumber,
+            purchaseId: null,
+            amountMinor: item.amountMinor,
+            dueDate: item.dueDate,
+            paymentDate: request.asOf,
+            mode: "bank_transfer",
+            bankAccount: "1320",
+            runId: run.id,
+            notes: request.notes ?? `Payment run ${run.number}`,
+            createdBy: actor,
+          });
+          payments.push(payment);
+        }
+        const updatedRun =
+          (await vendorPaymentStore.updateRun(run.id, {
+            totals: { ...plan.totals, paymentCount: payments.length },
+          })) ?? run;
+        return json(
+          {
+            run: updatedRun,
+            payments,
+            plan,
+            test_data: config.environment !== "production",
+            correlation_id: cid,
+          },
+          201,
+        );
+      } catch (error) {
+        return problem(502, "payment-run-create-failed", (error as Error).message);
+      }
+    }
+    return problem(405, "method-not-allowed", "Use GET or POST.");
+  }
+
+  const vpRunExecuteMatch = /^\/v1\/admin\/finance\/vendor-payments\/runs\/([A-Za-z0-9_-]+)\/execute$/.exec(
+    url.pathname,
+  );
+  if (vpRunExecuteMatch && req.method === "POST") {
+    const operator = await requireAnyRole(req, ["super_admin", "finance_operator"]);
+    if ("response" in operator) return operator.response;
+    try {
+      const run = await vendorPaymentStore.getRun(vpRunExecuteMatch[1]);
+      if (!run) return problem(404, "payment-run-not-found", "Payment run not found.");
+      if (run.status === "cancelled") {
+        return problem(409, "payment-run-cancelled", "Payment run is cancelled.");
+      }
+      const payments = await vendorPaymentStore.listPaymentsByRun(run.id);
+      const pending = payments.filter(
+        (payment) => payment.status === "scheduled" || payment.status === "failed",
+      );
+      if (!pending.length) {
+        return json({
+          run,
+          payments,
+          processed: 0,
+          paid: 0,
+          failed: [],
+          message: "No scheduled or failed payments in this run.",
+          test_data: config.environment !== "production",
+          correlation_id: cid,
+        });
+      }
+      let paidCount = 0;
+      const failed: Array<{ id: string; reference: string; error: string | null }> = [];
+      for (const payment of pending) {
+        const outcome = await executeVendorPaymentRecord(payment);
+        if (outcome.error) {
+          failed.push({
+            id: outcome.payment.id,
+            reference: outcome.payment.reference,
+            error: outcome.error,
+          });
+        } else {
+          paidCount += 1;
+        }
+      }
+      const refreshed = await vendorPaymentStore.listPaymentsByRun(run.id);
+      const updatedRun =
+        (await vendorPaymentStore.updateRun(run.id, {
+          status: failed.length ? "partial" : "executed",
+          executedAt: new Date().toISOString(),
+          executedBy: operator.user.email ?? operator.user.id ?? null,
+          totals: {
+            ...run.totals,
+            executedPayments: paidCount,
+            failedPayments: failed.length,
+          },
+        })) ?? run;
+      return json({
+        run: updatedRun,
+        payments: refreshed,
+        processed: pending.length,
+        paid: paidCount,
+        failed,
+        test_data: config.environment !== "production",
+        correlation_id: cid,
+      });
+    } catch (error) {
+      return problem(502, "payment-run-execute-failed", (error as Error).message);
+    }
+  }
+
+  const vpRunDetailMatch = /^\/v1\/admin\/finance\/vendor-payments\/runs\/([A-Za-z0-9_-]+)$/.exec(
+    url.pathname,
+  );
+  if (vpRunDetailMatch && req.method === "GET") {
+    const operator = await requireAnyRole(req, ["super_admin", "finance_operator"]);
+    if ("response" in operator) return operator.response;
+    try {
+      const run = await vendorPaymentStore.getRun(vpRunDetailMatch[1]);
+      if (!run) return problem(404, "payment-run-not-found", "Payment run not found.");
+      const payments = await vendorPaymentStore.listPaymentsByRun(run.id);
+      return json({
+        run,
+        payments,
+        test_data: config.environment !== "production",
+        correlation_id: cid,
+      });
+    } catch (error) {
+      return problem(502, "payment-run-read-failed", (error as Error).message);
+    }
+  }
+
+  const vpAdvanceApplyMatch = /^\/v1\/admin\/finance\/vendor-payments\/advances\/([A-Za-z0-9_-]+)\/apply$/.exec(
+    url.pathname,
+  );
+  if (vpAdvanceApplyMatch && req.method === "POST") {
+    const operator = await requireAnyRole(req, ["super_admin", "finance_operator"]);
+    if ("response" in operator) return operator.response;
+    let body: Record<string, unknown>;
+    try {
+      body = (await req.json()) as Record<string, unknown>;
+    } catch {
+      return problem(400, "invalid-request-body", "Expected a JSON body.");
+    }
+    const invoiceId = Number(body.invoice_id);
+    if (!Number.isInteger(invoiceId) || invoiceId <= 0) {
+      return problem(400, "invoice-id-required", "invoice_id must be a positive integer.");
+    }
+    const dateRaw = typeof body.date === "string" && body.date.trim() ? body.date.trim() : indiaDate();
+    const date = validIsoDate(dateRaw);
+    if (!date) return problem(422, "invalid-date", "date must be a valid YYYY-MM-DD date.");
+    try {
+      const advance = await vendorPaymentStore.getPayment(vpAdvanceApplyMatch[1]);
+      if (!advance) return problem(404, "payment-not-found", "Payment not found.");
+      let bill;
+      try {
+        bill = await tradingErp.getSupplierBill(invoiceId);
+      } catch (error) {
+        const message = (error as Error).message;
+        return problem(/not found|trying to read record/i.test(message) ? 404 : 502, "bill-not-found", message);
+      }
+      const check = validateAdvanceApplication({
+        advanceStatus: advance.status,
+        advanceKind: advance.kind,
+        advanceAppliedInvoiceId: advance.appliedInvoiceId,
+        advanceAmountMinor: advance.amountMinor,
+        advanceSupplierCode: advance.supplierCode,
+        invoiceSupplierCode: bill.supplierCode,
+        invoiceAmountToPayMinor: bill.amountToPayMinor,
+        invoiceId,
+      });
+      if (!check.ok) return problem(422, "advance-apply-invalid", check.errors.join(" "));
+      if (!advance.payableLineId) {
+        return problem(422, "advance-not-posted", "Advance has no posted Tryton payment line.");
+      }
+      let application;
+      try {
+        application = await tradingErp.applySupplierAdvanceToInvoice({
+          payableLineId: advance.payableLineId,
+          invoiceId,
+          date,
+        });
+      } catch (error) {
+        return problem(502, "advance-apply-failed", (error as Error).message);
+      }
+      const updated =
+        (await vendorPaymentStore.updatePayment(advance.id, {
+          appliedInvoiceId: invoiceId,
+          appliedAt: new Date().toISOString(),
+          error: null,
+        })) ?? advance;
+      return json({
+        advance: updated,
+        application,
+        test_data: config.environment !== "production",
+        correlation_id: cid,
+      });
+    } catch (error) {
+      return problem(502, "advance-apply-failed", (error as Error).message);
+    }
+  }
+
+  if (url.pathname === "/v1/admin/finance/vendor-payments") {
+    const operator = await requireAnyRole(req, ["super_admin", "finance_operator"]);
+    if ("response" in operator) return operator.response;
+    if (req.method === "GET") {
+      const statusRaw = (url.searchParams.get("status") ?? "").trim();
+      if (statusRaw && !["scheduled", "paid", "failed", "cancelled"].includes(statusRaw)) {
+        return problem(400, "invalid-status", "status must be scheduled, paid, failed or cancelled.");
+      }
+      const kindRaw = (url.searchParams.get("kind") ?? "").trim();
+      if (kindRaw && kindRaw !== "invoice_payment" && kindRaw !== "advance") {
+        return problem(400, "invalid-kind", "kind must be invoice_payment or advance.");
+      }
+      const parsedLimit = Number.parseInt(url.searchParams.get("limit") ?? "100", 10);
+      const limit = Math.max(1, Math.min(Number.isFinite(parsedLimit) ? parsedLimit : 100, 500));
+      const supplierCode = url.searchParams.get("supplier_code")?.trim() || undefined;
+      const runId = url.searchParams.get("run_id")?.trim() || undefined;
+      const invoiceRaw = url.searchParams.get("invoice_id")?.trim() || "";
+      let invoiceId: number | undefined;
+      if (invoiceRaw) {
+        const parsed = Number(invoiceRaw);
+        if (!Number.isInteger(parsed) || parsed <= 0) {
+          return problem(400, "invalid-invoice-id", "invoice_id must be a positive integer.");
+        }
+        invoiceId = parsed;
+      }
+      try {
+        const items = await vendorPaymentStore.listPayments({
+          ...(statusRaw ? { status: statusRaw as "scheduled" | "paid" | "failed" | "cancelled" } : {}),
+          ...(kindRaw ? { kind: kindRaw as "invoice_payment" | "advance" } : {}),
+          ...(supplierCode ? { supplierCode } : {}),
+          ...(invoiceId !== undefined ? { invoiceId } : {}),
+          ...(runId ? { runId } : {}),
+          limit,
+        });
+        return json({
+          items,
+          count: items.length,
+          test_data: config.environment !== "production",
+          correlation_id: cid,
+        });
+      } catch (error) {
+        return problem(502, "vendor-payments-list-failed", (error as Error).message);
+      }
+    }
+    if (req.method === "POST") {
+      let body: unknown;
+      try {
+        body = await req.json();
+      } catch {
+        return problem(400, "invalid-request-body", "Expected a JSON body.");
+      }
+      const built = validateVendorPaymentInput(body, { asOf: indiaDate() });
+      if (!built.ok) return problem(422, "vendor-payment-invalid", built.errors.join(" "));
+      const request = built.value;
+      try {
+        let kind: "invoice_payment" | "advance" = request.invoiceId !== null ? "invoice_payment" : "advance";
+        let supplierName: string | null = null;
+        let invoiceNumber: string | null = null;
+        let purchaseId = request.purchaseId;
+        let dueDate: string | null = request.paymentDate;
+        if (request.invoiceId !== null) {
+          let bill;
+          try {
+            bill = await tradingErp.getSupplierBill(request.invoiceId);
+          } catch (error) {
+            const message = (error as Error).message;
+            return problem(/not found|trying to read record/i.test(message) ? 404 : 502, "bill-not-found", message);
+          }
+          const scheduledMap = await vendorPaymentStore.scheduledMinorByInvoice([request.invoiceId]);
+          const check = validatePaymentAgainstBill(request.amountMinor, request.supplierCode, {
+            invoiceId: bill.invoiceId,
+            invoiceNumber: bill.number,
+            supplierCode: bill.supplierCode,
+            amountToPayMinor: bill.amountToPayMinor,
+            scheduledMinor: scheduledMap.get(request.invoiceId) ?? 0,
+          });
+          if (!check.ok) return problem(422, "vendor-payment-invalid", check.errors.join(" "));
+          supplierName = bill.supplierName;
+          invoiceNumber = bill.number;
+          purchaseId = request.purchaseId ?? bill.purchaseIds[0] ?? null;
+          const override = await vendorPaymentStore.getBillSchedule(request.invoiceId);
+          const due = resolveDueDate({
+            invoiceDate: bill.invoiceDate || request.paymentDate,
+            trytonDueDate: bill.paymentTermDate,
+            overrideDueDate: override?.dueDate ?? null,
+            creditDays: override?.creditDays ?? null,
+          });
+          dueDate = due.ok ? due.value.dueDate : bill.invoiceDate || request.paymentDate;
+        } else {
+          kind = "advance";
+        }
+        const actor = operator.user.email ?? operator.user.id ?? null;
+        const { seq, reference } = await vendorPaymentStore.nextPaymentNumber();
+        const payment = await vendorPaymentStore.insertPayment({
+          seq,
+          reference,
+          kind,
+          supplierCode: request.supplierCode,
+          supplierName,
+          invoiceId: request.invoiceId,
+          invoiceNumber,
+          purchaseId,
+          amountMinor: request.amountMinor,
+          dueDate,
+          paymentDate: request.paymentDate,
+          mode: request.mode,
+          bankAccount: request.bankAccount,
+          runId: null,
+          notes: request.notes,
+          createdBy: actor,
+        });
+        if (request.payNow) {
+          const outcome = await executeVendorPaymentRecord(payment);
+          if (outcome.error) {
+            return json(
+              {
+                error: "payment-failed",
+                detail: outcome.error,
+                message: outcome.error,
+                payment: outcome.payment,
+                posted: false,
+                test_data: config.environment !== "production",
+                correlation_id: cid,
+              },
+              502,
+            );
+          }
+          return json(
+            {
+              payment: outcome.payment,
+              result: outcome.result,
+              posted: true,
+              test_data: config.environment !== "production",
+              correlation_id: cid,
+            },
+            201,
+          );
+        }
+        return json(
+          {
+            payment,
+            test_data: config.environment !== "production",
+            correlation_id: cid,
+          },
+          201,
+        );
+      } catch (error) {
+        return problem(502, "vendor-payment-create-failed", (error as Error).message);
+      }
+    }
+    return problem(405, "method-not-allowed", "Use GET or POST.");
+  }
+
+  const vpPayMatch = /^\/v1\/admin\/finance\/vendor-payments\/([A-Za-z0-9_-]+)\/pay$/.exec(
+    url.pathname,
+  );
+  if (vpPayMatch && req.method === "POST") {
+    const operator = await requireAnyRole(req, ["super_admin", "finance_operator"]);
+    if ("response" in operator) return operator.response;
+    try {
+      const payment = await vendorPaymentStore.getPayment(vpPayMatch[1]);
+      if (!payment) return problem(404, "payment-not-found", "Payment not found.");
+      if (payment.status === "paid") {
+        return json(
+          {
+            error: "payment-already-paid",
+            message: "Payment is already paid.",
+            detail: "Payment is already paid.",
+            payment,
+            test_data: config.environment !== "production",
+            correlation_id: cid,
+          },
+          409,
+        );
+      }
+      if (payment.status === "cancelled") {
+        return problem(409, "payment-cancelled", "Cancelled payments cannot be paid.");
+      }
+      const outcome = await executeVendorPaymentRecord(payment);
+      if (outcome.error) {
+        return json(
+          {
+            error: "payment-failed",
+            detail: outcome.error,
+            message: outcome.error,
+            payment: outcome.payment,
+            posted: false,
+            test_data: config.environment !== "production",
+            correlation_id: cid,
+          },
+          502,
+        );
+      }
+      return json({
+        payment: outcome.payment,
+        result: outcome.result,
+        posted: true,
+        test_data: config.environment !== "production",
+        correlation_id: cid,
+      });
+    } catch (error) {
+      return problem(502, "vendor-payment-pay-failed", (error as Error).message);
+    }
+  }
+
+  const vpCancelMatch = /^\/v1\/admin\/finance\/vendor-payments\/([A-Za-z0-9_-]+)\/cancel$/.exec(
+    url.pathname,
+  );
+  if (vpCancelMatch && req.method === "POST") {
+    const operator = await requireAnyRole(req, ["super_admin", "finance_operator"]);
+    if ("response" in operator) return operator.response;
+    try {
+      const payment = await vendorPaymentStore.getPayment(vpCancelMatch[1]);
+      if (!payment) return problem(404, "payment-not-found", "Payment not found.");
+      if (payment.status !== "scheduled" && payment.status !== "failed") {
+        return problem(409, "payment-not-cancellable", `Payment is ${payment.status} and cannot be cancelled.`);
+      }
+      const updated = await vendorPaymentStore.updatePayment(payment.id, {
+        status: "cancelled",
+        error: null,
+      });
+      return json({
+        payment: updated,
+        test_data: config.environment !== "production",
+        correlation_id: cid,
+      });
+    } catch (error) {
+      return problem(502, "vendor-payment-cancel-failed", (error as Error).message);
+    }
+  }
+
+  const vpDetailMatch = /^\/v1\/admin\/finance\/vendor-payments\/([A-Za-z0-9_-]+)$/.exec(
+    url.pathname,
+  );
+  if (vpDetailMatch && req.method === "GET") {
+    const operator = await requireAnyRole(req, ["super_admin", "finance_operator"]);
+    if ("response" in operator) return operator.response;
+    try {
+      const payment = await vendorPaymentStore.getPayment(vpDetailMatch[1]);
+      if (!payment) return problem(404, "payment-not-found", "Payment not found.");
+      return json({
+        payment,
+        test_data: config.environment !== "production",
+        correlation_id: cid,
+      });
+    } catch (error) {
+      return problem(502, "vendor-payment-read-failed", (error as Error).message);
     }
   }
 
