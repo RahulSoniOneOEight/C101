@@ -3,6 +3,7 @@ import {
   bucketForDaysOverdue,
   buildAgeingReport,
   daysOverdue,
+  parseTrytonDate,
   parseTrytonMinor,
   type AgeingSourceLine,
 } from "./ageing.js";
@@ -33,6 +34,18 @@ describe("ageing buckets", () => {
     expect(parseTrytonMinor(10.5)).toBe(1050);
     expect(parseTrytonMinor("abc")).toBe(0);
     expect(parseTrytonMinor(null)).toBe(0);
+    // Tryton JSON-RPC Decimal wrapper objects.
+    expect(parseTrytonMinor({ __class__: "Decimal", decimal: "1234.50" })).toBe(123450);
+    expect(parseTrytonMinor({ __class__: "Decimal", decimal: "-0.05" })).toBe(-5);
+    expect(parseTrytonMinor({ __class__: "Decimal", decimal: "0.00" })).toBe(0);
+  });
+
+  test("Tryton dates parse from RPC date objects and ISO strings", () => {
+    expect(parseTrytonDate({ __class__: "date", year: 2026, month: 12, day: 8 })).toBe("2026-12-08");
+    expect(parseTrytonDate("2026-12-08")).toBe("2026-12-08");
+    expect(parseTrytonDate("2026-12-08T10:00:00.000Z")).toBe("2026-12-08");
+    expect(parseTrytonDate(null)).toBe("");
+    expect(parseTrytonDate({ year: "x" })).toBe("");
   });
 });
 

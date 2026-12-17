@@ -55,7 +55,13 @@ import { PickupOrderStore, type PickupOrder, type PickupOrderSeed } from "./stor
 import { FinanceConfigStore } from "./store/finance-config-store.js";
 import { DEFAULT_TCS_RATE_BPS, formatRatePercent } from "./finance/tax-config.js";
 import { buildJournalPosting } from "./finance/journal-entry.js";
-import { buildAgeingReport, parseTrytonMinor, type AgeingSourceLine, type AgeingKind } from "./finance/ageing.js";
+import {
+  buildAgeingReport,
+  parseTrytonDate,
+  parseTrytonMinor,
+  type AgeingSourceLine,
+  type AgeingKind,
+} from "./finance/ageing.js";
 import {
   buildGstReturns,
   ordersFromOrderGroups,
@@ -8712,14 +8718,52 @@ ${input.body}
       }
       await client.clearRuleCache().catch(() => undefined);
       client.setContext({ company: companyId, companies: [companyId] });
-      const lineIds = await client.search(
-        "account.move.line",
-        [
-          ["move_state", "=", "posted"],
-          ["reconciliation", "=", null],
-        ],
-        2000,
-      );
+      // Tryton 8: account.account.type is a relation with receivable/payable flags.
+      const typeIds = await client.search("account.account.type", [], 100);
+      const accountTypes = typeIds.length
+        ? await client.read("account.account.type", typeIds, ["id", "name", "receivable", "payable"])
+        : [];
+      const receivableTypeIds = accountTypes
+        .filter((row) => row.receivable === true)
+        .map((row) => Number(row.id));
+      const payableTypeIds = accountTypes
+        .filter((row) => row.payable === true)
+        .map((row) => Number(row.id));
+      const arAccountIds = receivableTypeIds.length
+        ? await client.search(
+            "account.account",
+            [
+              ["company", "=", companyId],
+              ["type", "in", receivableTypeIds],
+            ],
+            500,
+          )
+        : [];
+      const apAccountIds = payableTypeIds.length
+        ? await client.search(
+            "account.account",
+            [
+              ["company", "=", companyId],
+              ["type", "in", payableTypeIds],
+            ],
+            500,
+          )
+        : [];
+      const kindByAccount = new Map<number, AgeingKind>();
+      for (const id of arAccountIds) kindByAccount.set(id, "receivable");
+      for (const id of apAccountIds) kindByAccount.set(id, "payable");
+      const controlAccountIds = [...kindByAccount.keys()];
+      const lineIds = controlAccountIds.length
+        ? await client.search(
+            "account.move.line",
+            [
+              ["account", "in", controlAccountIds],
+              ["move_state", "=", "posted"],
+              ["reconciliation", "=", null],
+            ],
+            2000,
+          )
+        : [];
       const lines: AgeingSourceLine[] = [];
       if (lineIds.length) {
         const rows = await client.read("account.move.line", lineIds, [
@@ -8745,10 +8789,10 @@ ${input.body}
         const accountById = new Map(accounts.map((row) => [Number(row.id), row]));
         const partyById = new Map(parties.map((row) => [Number(row.id), row]));
         for (const row of rows) {
-          const account = accountById.get(trytonRefId(row.account) ?? -1);
-          const accountType = typeof account?.type === "string" ? account.type : "";
-          if (accountType !== "receivable" && accountType !== "payable") continue;
-          const kindOfLine = accountType as AgeingKind;
+          const accountId = trytonRefId(row.account) ?? -1;
+          const kindOfLine = kindByAccount.get(accountId);
+          if (!kindOfLine) continue;
+          const account = accountById.get(accountId);
           const debit = parseTrytonMinor(row.debit);
           const credit = parseTrytonMinor(row.credit);
           const amountMinor = kindOfLine === "receivable" ? debit - credit : credit - debit;
@@ -8758,8 +8802,8 @@ ${input.body}
             partyCode: typeof party?.code === "string" && party.code ? party.code : null,
             partyName: typeof party?.name === "string" ? party.name : null,
             accountCode: typeof account?.code === "string" ? account.code : "",
-            date: typeof row.date === "string" ? row.date.slice(0, 10) : "",
-            dueDate: typeof row.maturity_date === "string" ? row.maturity_date.slice(0, 10) : null,
+            date: parseTrytonDate(row.date),
+            dueDate: parseTrytonDate(row.maturity_date) || null,
             amountMinor,
           });
         }
@@ -8769,6 +8813,10 @@ ${input.body}
         report,
         company: companyName,
         open_lines_scanned: lineIds.length,
+        control_accounts: {
+          receivable: arAccountIds.length,
+          payable: apAccountIds.length,
+        },
         test_data: config.environment !== "production",
         correlation_id: cid,
       });
@@ -8948,7 +8996,7 @@ ${input.body}
         for (const row of rows) {
           const move = moveById.get(trytonRefId(row.move) ?? -1);
           if (!move || String(move.state ?? "") !== "posted") continue;
-          const date = typeof move.date === "string" ? move.date.slice(0, 10) : "";
+          const date = parseTrytonDate(move.date);
           if (!date) continue;
           const debitMinor = parseTrytonMinor(row.debit);
           const creditMinor = parseTrytonMinor(row.credit);
@@ -9088,7 +9136,7 @@ ${input.body}
       const voucher = buildVoucherDetail({
         moveId: Number(move.id),
         number: typeof move.number === "string" ? move.number : null,
-        date: typeof move.date === "string" ? move.date.slice(0, 10) : "",
+        date: parseTrytonDate(move.date),
         state: typeof move.state === "string" ? move.state : "",
         journalCode: typeof journal?.code === "string" ? journal.code : "",
         journalName: typeof journal?.name === "string" ? journal.name : "",

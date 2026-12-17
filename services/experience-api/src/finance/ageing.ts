@@ -60,16 +60,47 @@ export function bucketForDaysOverdue(days: number): AgeingBucket {
   return "90+";
 }
 
-/** Parse a Tryton decimal string ("1234.50") or number into integer minor units. */
+/**
+ * Parse a Tryton amount into integer minor units. Tryton JSON-RPC returns Decimal values as
+ * `{ __class__: "Decimal", decimal: "1234.50" }`; plain strings and numbers are accepted too.
+ */
 export function parseTrytonMinor(value: unknown): number {
   if (typeof value === "number") return Number.isFinite(value) ? Math.round(value * 100) : 0;
-  if (typeof value !== "string") return 0;
-  const trimmed = value.trim();
+  let trimmed: string;
+  if (typeof value === "string") {
+    trimmed = value.trim();
+  } else if (value && typeof value === "object" && "decimal" in value) {
+    trimmed = String((value as { decimal: unknown }).decimal).trim();
+  } else {
+    return 0;
+  }
   if (!/^-?\d+(?:\.\d+)?$/.test(trimmed)) return 0;
   const negative = trimmed.startsWith("-");
   const [whole, fraction = ""] = trimmed.replace("-", "").split(".");
   const minor = Number(whole) * 100 + Number((fraction + "00").slice(0, 2));
   return negative ? -minor : minor;
+}
+
+/**
+ * Parse a Tryton date into YYYY-MM-DD. Tryton JSON-RPC returns dates as
+ * `{ __class__: "date", year, month, day }`; ISO strings are accepted too. Returns "" if unknown.
+ */
+export function parseTrytonDate(value: unknown): string {
+  if (typeof value === "string") {
+    const match = /^(\d{4}-\d{2}-\d{2})/.exec(value.trim());
+    return match ? match[1] : "";
+  }
+  if (value && typeof value === "object") {
+    const date = value as { year?: unknown; month?: unknown; day?: unknown };
+    if (
+      Number.isInteger(date.year) &&
+      Number.isInteger(date.month) &&
+      Number.isInteger(date.day)
+    ) {
+      return `${date.year}-${String(date.month).padStart(2, "0")}-${String(date.day).padStart(2, "0")}`;
+    }
+  }
+  return "";
 }
 
 /** Net open amount for a line in minor units (only positive balances are aged). */
