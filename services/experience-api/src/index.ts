@@ -9104,7 +9104,7 @@ ${input.body}
     } catch (error) {
       const message = (error as Error).message;
       return problem(
-        /not found|doesn't exist|does not exist/i.test(message) ? 404 : 502,
+        /not found|doesn.t exist|does not exist|trying to read record/i.test(message) ? 404 : 502,
         "purchase-detail-failed",
         message,
       );
