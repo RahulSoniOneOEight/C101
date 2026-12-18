@@ -149,12 +149,14 @@ export function opsLoginPage(options: {
   csrf: string;
   next: string;
   error?: string;
+  notice?: string;
 }): string {
   return layout(
     "Sign in",
     `<h1>Authenticator code</h1>
      <p>Signed in as <strong>${escapeHtml(options.email)}</strong> through Cloudflare Access.
         Enter the six-digit code from your authenticator app.</p>
+     ${options.notice ? `<div class="banner ok">${escapeHtml(options.notice)}</div>` : ""}
      ${options.error ? `<div class="error">${escapeHtml(options.error)}</div>` : ""}
      <form method="post" action="/v1/ops/totp/verify">
        <input type="hidden" name="csrf" value="${escapeHtml(options.csrf)}" />

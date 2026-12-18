@@ -33,6 +33,16 @@ assert.ok(login.includes('autocomplete="one-time-code"'));
 assert.ok(login.includes(email));
 assert.ok(login.includes("Cloudflare Access"));
 
+const refreshed = opsLoginPage({
+  email,
+  csrf: token,
+  next: "/dashboard/",
+  notice: "Your sign-in was refreshed after the session timed out.",
+});
+assert.ok(refreshed.includes('class="banner ok"'));
+assert.ok(refreshed.includes("sign-in was refreshed"));
+console.log("PASS login page renders refresh notice");
+
 const escaped = opsLoginPage({
   email: '<script>alert(1)</script>@example.com',
   csrf: token,

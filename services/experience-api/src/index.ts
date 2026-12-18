@@ -1009,7 +1009,7 @@ function clearOpsSessionCookie(): string {
 }
 
 function safeOpsNext(value: string | null | undefined): string {
-  if (!value || !value.startsWith("/") || value.startsWith("//")) return "/dashboard";
+  if (!value || !value.startsWith("/") || value.startsWith("//")) return "/dashboard/";
   return value.slice(0, 500);
 }
 
@@ -5724,11 +5724,16 @@ async function handle(req: Request, url: URL, cid: string): Promise<Response> {
       readCookie(req.headers.get("cookie"), OPS_SESSION_COOKIE),
     );
     if (existing?.email === staff.email) return opsRedirect(next);
+    const notice =
+      url.searchParams.get("notice") === "refreshed"
+        ? "Your sign-in was refreshed after the session timed out. Enter the authenticator code to continue."
+        : undefined;
     return opsHtml(
       opsLoginPage({
         email: staff.email,
         csrf: issueFormToken(staff.email, opsContext.formKey),
         next,
+        ...(notice ? { notice } : {}),
       }),
     );
   }
@@ -5804,8 +5809,9 @@ async function handle(req: Request, url: URL, cid: string): Promise<Response> {
   // form (preserving a safe `next` target) instead of returning a bare JSON 404.
   if (url.pathname === "/v1/ops/totp/verify" && req.method === "GET") {
     const next = safeOpsNext(url.searchParams.get("next"));
-    const suffix = next && next !== "/dashboard" ? `?next=${encodeURIComponent(next)}` : "";
-    return opsRedirect(`/ops/login${suffix}`);
+    const params = new URLSearchParams({ notice: "refreshed" });
+    if (next !== "/dashboard/") params.set("next", next);
+    return opsRedirect(`/ops/login?${params.toString()}`);
   }
 
   if (url.pathname === "/v1/ops/totp/enroll" && req.method === "GET") {
@@ -5834,7 +5840,7 @@ async function handle(req: Request, url: URL, cid: string): Promise<Response> {
       );
     }
     let code = "";
-    let next = "/dashboard";
+    let next = "/dashboard/";
     let csrfToken = "";
     try {
       const form = await req.formData();
@@ -5859,6 +5865,12 @@ async function handle(req: Request, url: URL, cid: string): Promise<Response> {
         403,
       );
     }
+    // Already signed in (e.g. a stale tab or a double-submitted form after another tab
+    // succeeded): land on the destination instead of rejecting a now-replayed code.
+    const existing = await opsContext.sessions.resolveSession(
+      readCookie(req.headers.get("cookie"), OPS_SESSION_COOKIE),
+    );
+    if (existing?.email === staff.email) return opsRedirect(next);
     if (staff.lockedUntil && new Date(staff.lockedUntil).getTime() > Date.now()) {
       return opsHtml(
         opsNoticePage({
