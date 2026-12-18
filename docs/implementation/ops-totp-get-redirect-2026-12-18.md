@@ -49,3 +49,42 @@ After the redirect the operator gets a fresh login form (new CSRF token tied to 
 Cloudflare Access identity) and can enter the authenticator code again. If the browser has an old
 page/tab cached, reload `https://ops.gobazarbee.com/ops/login` (or `/ops/start`) before entering
 the code.
+
+## Post-fix login QC (observed in production proxy logs, 14:37–14:41 UTC)
+
+```
+14:37:51 GET  /dashboard/settings/users   302  -> /ops/sso
+14:37:51 GET  /ops/sso                    303
+14:37:52 GET  /ops/login                  200  (TOTP form)
+14:38:22 POST /v1/ops/totp/verify         303  (accepted code, session cookie set)
+14:38:23 GET  /dashboard/                 302  -> /ops/sso
+14:38:23 GET  /ops/sso                    303  (console session minted)
+14:38:24 GET  /dashboard/                 200
+14:38:24 POST /v1/ops/totp/verify         401  (one unaccepted/replayed code attempt - validation working)
+14:38:37 POST /v1/ops/totp/verify         303  (accepted code)
+14:38:38 GET  /dashboard/                 302 -> /ops/sso (303) -> 14:38:39 GET /dashboard/ 200
+14:38:39 GET  /dashboard/assets/mercur-admin-Dvw38fvB.js 200
+14:38:41 GET  /admin/users/me             200
+14:41:48 GET  /admin/products             200
+14:41:52 GET  /admin/buildkart/product-studio/... 200
+14:41:52 POST /admin/buildkart/inventory/summary  200
+```
+
+No 5xx or unexpected errors from the Experience API after login; console assets and admin API
+calls returned 200/304. Direct matrix on the deployed container:
+
+```
+GET  /v1/ops/gate                        -> 401 (no CF JWT, gate closed)
+GET  /ops/start | /ops/login | /ops/enroll -> 401 HTML "Access required"
+GET  /ops/sso                            -> 303 /ops/login?next=/dashboard/
+GET  /ops/invite                         -> 303 /ops/login?next=/ops/invite
+GET  /v1/ops/staff                       -> 401 authentication-required JSON
+GET  /v1/ops/totp/verify                 -> 303 /ops/login
+GET  /v1/ops/totp/verify?next=%2Fops%2Fstaff -> 303 /ops/login?next=%2Fops%2Fstaff
+GET  /v1/ops/totp/enroll                 -> 303 /ops/enroll
+POST /v1/ops/totp/verify (no CF identity) -> 401 access-required JSON
+POST /v1/ops/totp/verify (bad origin)     -> 403 HTML Rejected
+POST /v1/ops/totp/enroll (no CF identity) -> 401 access-required JSON
+External https://ops.gobazarbee.com/* (no CF cookie) -> 302 Cloudflare Access login
+```
+
