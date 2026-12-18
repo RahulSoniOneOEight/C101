@@ -26,6 +26,13 @@ import {
   uploadProductVideo,
 } from "../../lib/product-images";
 import { EnvironmentBadge } from "../../components/environment-badge";
+import {
+  generateVariantCombinations,
+  isPlaceholderVariantName,
+  variantLockInfo,
+  variantNameError,
+  variantRowStatus,
+} from "./variant-model";
 
 declare const __BACKEND_URL__: string;
 
@@ -231,7 +238,7 @@ const EMPTY_FORM: FormState = {
 const EMPTY_SPEC: Spec = { name: "", value: "", unit: "" };
 
 const emptyVariant = (): Variant => ({
-  title: "Default",
+  title: "",
   details: "",
   image_url: "",
   images: [],
@@ -260,7 +267,9 @@ function normalizeVariantMedia(
   return {
     ...emptyVariant(),
     ...(variant as Partial<Variant>),
-    title: draftString(variant.title, "Default").trim() || "Default",
+    // Keep an empty title empty: "Default" is a legacy placeholder that the editor asks operators
+    // to rename instead of silently keeping it as a customer-facing label.
+    title: draftString(variant.title).trim(),
     details: draftString(variant.details),
     image_url: images[0] ?? "",
     images,
@@ -1751,6 +1760,18 @@ export function ProductStudioForm({
   const [bulkSelected, setBulkSelected] = useState<string[]>([]);
   const [pendingFix, setPendingFix] = useState<ReadinessIssue | null>(null);
   const [openVariantIndex, setOpenVariantIndex] = useState<number | null>(null);
+  const [optionValueDrafts, setOptionValueDrafts] = useState<Record<number, string>>({});
+  const [selectedVariantIndexes, setSelectedVariantIndexes] = useState<number[]>([]);
+  const [bulkSellerId, setBulkSellerId] = useState("");
+  const [addVariantModalOpen, setAddVariantModalOpen] = useState(false);
+  const [addVariantDraft, setAddVariantDraft] = useState({
+    title: "",
+    sku: "",
+    seller_id: "",
+    details: "",
+  });
+  const [addVariantError, setAddVariantError] = useState<string | null>(null);
+  const [addVariantSaving, setAddVariantSaving] = useState(false);
   const [newImageUrl, setNewImageUrl] = useState("");
   const [openInventorySku, setOpenInventorySku] = useState<string | null>(null);
   const autoOpenedVariant = useRef(false);
@@ -1823,6 +1844,7 @@ export function ProductStudioForm({
           setSpecs(normalizeDraftSpecs(saved.specs));
           setTags(normalizeDraftTags(saved.tags));
           setOptions(restoredOptions);
+          setOptionValueDrafts({});
           setVariants(
             restoredVariants.length > 0 ? restoredVariants : [emptyVariant()],
           );
@@ -1864,7 +1886,9 @@ export function ProductStudioForm({
             : [{ ...EMPTY_SPEC }],
         );
         setTags(product.tags);
-        setOptions(product.options ?? []);
+        setOptions((product.options ?? []).filter((option) => option.name !== "__default__"));
+        setOptionValueDrafts({});
+        setSelectedVariantIndexes([]);
         // U-014: legacy/studio products can carry variants with no option links.
         // Fill each empty value from the variant title when exactly one option
         // value matches, so the editor is not deadlocked behind the read-only
@@ -1956,14 +1980,26 @@ export function ProductStudioForm({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loaded, offers]);
 
+  // Keep row selections valid when variants are removed or generated.
+  useEffect(() => {
+    setSelectedVariantIndexes((current) =>
+      current.filter((index) => index < variants.length),
+    );
+  }, [variants.length]);
+
   // A single variant is the common case, so open it directly instead of making the operator click
-  // "Open" to fill the only row.
+  // "Edit" to fill the only row.
   useEffect(() => {
     if (!loaded) return;
     if (variants.length !== 1) return;
     if (openVariantIndex !== null || autoOpenedVariant.current) return;
     const only = variants[0];
-    if (!only.sku.trim() || !only.details.trim() || !only.seller_id) {
+    if (
+      !only.title.trim() ||
+      !only.sku.trim() ||
+      !only.details.trim() ||
+      !only.seller_id
+    ) {
       autoOpenedVariant.current = true;
       setOpenVariantIndex(0);
     }
@@ -2058,7 +2094,7 @@ export function ProductStudioForm({
     variants.length > 0 &&
     variants.every(
       (variant) =>
-        Boolean(variant.title.trim()) &&
+        !isPlaceholderVariantName(variant.title) &&
         Boolean(variant.details.trim()) &&
         Boolean(variant.sku.trim()),
     ) &&
@@ -2117,7 +2153,15 @@ export function ProductStudioForm({
     ],
   );
 
-  const structuralLocked = status === "published" || offers.length > 0;
+  const lockInfo = variantLockInfo({
+    status,
+    offerCount: offers.length,
+    studioManaged,
+    optionsEditable,
+    optionsCount: options.length,
+    canEdit,
+  });
+  const structuralLocked = lockInfo.structuralLocked;
   const coverImage = variants.flatMap((variant) => variant.images ?? []).find(Boolean) ?? "";
   const reviewActionDisabled = reviewLoading || dirty || offerDirty;
   const actingSellerLabel =
@@ -2145,10 +2189,10 @@ export function ProductStudioForm({
       required: true,
     },
     {
-      label: "Every variant has a name",
+      label: "Every variant has a customer-facing name",
       ok:
         variants.length > 0 &&
-        variants.every((variant) => Boolean(variant.title.trim())),
+        variants.every((variant) => !isPlaceholderVariantName(variant.title)),
       required: true,
     },
     {
@@ -2338,14 +2382,17 @@ export function ProductStudioForm({
     setVariants((current) =>
       current.filter((_, position) => position !== index),
     );
+    setSelectedVariantIndexes([]);
+    setOpenVariantIndex(null);
     setDirty(true);
   };
 
   const addVariant = () => {
-    setVariants((current) => [
-      ...current,
-      { ...emptyVariant(), title: `Variant ${current.length + 1}` },
-    ]);
+    setVariants((current) => {
+      const next = [...current, emptyVariant()];
+      setOpenVariantIndex(next.length - 1);
+      return next;
+    });
     setDirty(true);
     setNotice(null);
   };
@@ -2354,12 +2401,15 @@ export function ProductStudioForm({
     setVariants((current) => {
       const source = current[index];
       if (!source) return current;
-      return [
+      const next = [
         ...current,
         {
           ...source,
           id: undefined,
-          title: `${source.title.trim() || `Variant ${index + 1}`} copy`,
+          title:
+            source.title.trim() && !isPlaceholderVariantName(source.title)
+              ? `${source.title.trim()} copy`
+              : "",
           images: [...(source.images ?? [])],
           sku: "",
           ean: "",
@@ -2367,10 +2417,306 @@ export function ProductStudioForm({
           barcode: "",
         },
       ];
+      setOpenVariantIndex(next.length - 1);
+      return next;
     });
     setDirty(true);
     setNotice(null);
   };
+
+  const toggleVariantSelected = (index: number) => {
+    setSelectedVariantIndexes((current) =>
+      current.includes(index)
+        ? current.filter((value) => value !== index)
+        : [...current, index].sort((left, right) => left - right),
+    );
+  };
+
+  const toggleAllVariantsSelected = () => {
+    setSelectedVariantIndexes((current) =>
+      current.length === variants.length
+        ? []
+        : variants.map((_, index) => index),
+    );
+  };
+
+  const selectedVariantIndexSet = new Set(selectedVariantIndexes);
+
+  const duplicateSelectedVariants = () => {
+    if (selectedVariantIndexes.length === 0) return;
+    setVariants((current) => {
+      const copies = selectedVariantIndexes
+        .map((index) => current[index])
+        .filter(Boolean)
+        .map((source) => ({
+          ...source,
+          id: undefined,
+          title:
+            source.title.trim() && !isPlaceholderVariantName(source.title)
+              ? `${source.title.trim()} copy`
+              : "",
+          images: [...(source.images ?? [])],
+          sku: "",
+          ean: "",
+          upc: "",
+          barcode: "",
+        }));
+      return [...current, ...copies];
+    });
+    setSelectedVariantIndexes([]);
+    setDirty(true);
+    setNotice({
+      kind: "info",
+      text: "Duplicated selected variants. Add unique SKUs before saving.",
+    });
+  };
+
+  const removeSelectedVariants = () => {
+    if (selectedVariantIndexes.length === 0) return;
+    if (selectedVariantIndexes.length >= variants.length) {
+      setNotice({ kind: "error", text: "Keep at least one variant." });
+      return;
+    }
+    setVariants((current) =>
+      current.filter((_, index) => !selectedVariantIndexSet.has(index)),
+    );
+    setSelectedVariantIndexes([]);
+    setOpenVariantIndex(null);
+    setDirty(true);
+    setNotice(null);
+  };
+
+  const applySellerToSelected = () => {
+    if (selectedVariantIndexes.length === 0) return;
+    if (!bulkSellerId) {
+      setNotice({
+        kind: "error",
+        text: "Choose a seller for the selected variants.",
+      });
+      return;
+    }
+    setVariants((current) =>
+      current.map((variant, index) =>
+        selectedVariantIndexSet.has(index)
+          ? { ...variant, seller_id: bulkSellerId }
+          : variant,
+      ),
+    );
+    setDirty(true);
+    setNotice({
+      kind: "info",
+      text: `Assigned seller to ${selectedVariantIndexes.length} selected variant${selectedVariantIndexes.length === 1 ? "" : "s"}.`,
+    });
+  };
+
+  // ---- Option axes (new / unlocked products) ----
+  const addOptionRow = () => {
+    if (options.length >= 3) {
+      setNotice({ kind: "error", text: "A product can have at most 3 options." });
+      return;
+    }
+    setOptions((current) => [...current, { name: "", values: [] }]);
+    setOptionValueDrafts((current) => ({ ...current, [options.length]: "" }));
+    setDirty(true);
+    setNotice(null);
+  };
+
+  const removeOptionRow = (index: number) => {
+    setOptions((current) =>
+      current.filter((_, position) => position !== index),
+    );
+    setOptionValueDrafts({});
+    setSelectedVariantIndexes([]);
+    setDirty(true);
+  };
+
+  const updateOptionName = (index: number, name: string) => {
+    setOptions((current) =>
+      current.map((option, position) =>
+        position === index ? { ...option, name } : option,
+      ),
+    );
+    setDirty(true);
+    setNotice(null);
+  };
+
+  const updateOptionValues = (index: number, raw: string) => {
+    setOptionValueDrafts((current) => ({ ...current, [index]: raw }));
+    const values = raw
+      .split(",")
+      .map((value) => value.trim())
+      .filter(Boolean);
+    setOptions((current) =>
+      current.map((option, position) =>
+        position === index ? { ...option, values } : option,
+      ),
+    );
+    setDirty(true);
+    setNotice(null);
+  };
+
+  const generateVariantsFromOptions = () => {
+    let combinations: Array<{ title: string; options: Record<string, string> }>;
+    try {
+      combinations = generateVariantCombinations(options);
+    } catch (error) {
+      setNotice({ kind: "error", text: (error as Error).message });
+      return;
+    }
+    const existingByKey = new Map(
+      variants.map((variant) => [
+        combinationKey(options, variant.options),
+        variant,
+      ]),
+    );
+    const nextVariants = combinations.map((combination) => {
+      const source = existingByKey.get(
+        combinationKey(options, combination.options),
+      );
+      if (!source) {
+        return {
+          ...emptyVariant(),
+          title: combination.title,
+          options: combination.options,
+        };
+      }
+      return {
+        ...source,
+        title:
+          source.title.trim() && !isPlaceholderVariantName(source.title)
+            ? source.title
+            : combination.title,
+        options: combination.options,
+      };
+    });
+    setVariants(nextVariants);
+    setSelectedVariantIndexes([]);
+    setOpenVariantIndex(null);
+    setOptionValueDrafts({});
+    setDirty(true);
+    setNotice({
+      kind: "info",
+      text: `Generated ${nextVariants.length} variant${nextVariants.length === 1 ? "" : "s"} from options. Fill SKUs, sellers and details, then save.`,
+    });
+  };
+
+  // ---- Add variant to a live / offered product (audited server flow) ----
+  const openAddVariantModal = () => {
+    const defaultSeller =
+      offers.find((offer) => offer.seller_id)?.seller_id ??
+      actingSellerId ??
+      sellers.data?.sellers?.[0]?.id ??
+      "";
+    setAddVariantDraft({
+      title: "",
+      sku: "",
+      seller_id: mode === "admin" ? defaultSeller : "",
+      details: "",
+    });
+    setAddVariantError(null);
+    setAddVariantModalOpen(true);
+  };
+
+  const closeAddVariantModal = () => {
+    if (addVariantSaving) return;
+    setAddVariantModalOpen(false);
+    setAddVariantError(null);
+  };
+
+  const submitAddVariant = async () => {
+    if (!productId || addVariantSaving) return;
+    const nameProblem = variantNameError(addVariantDraft.title);
+    if (nameProblem) {
+      setAddVariantError(nameProblem);
+      return;
+    }
+    if (!addVariantDraft.sku.trim()) {
+      setAddVariantError("Enter a unique SKU for the new variant.");
+      return;
+    }
+    if (mode === "admin" && !addVariantDraft.seller_id) {
+      setAddVariantError("Select the seller who owns the new variant’s offer.");
+      return;
+    }
+    if (!addVariantDraft.details.trim()) {
+      setAddVariantError(
+        "Add the customer-facing details for the new variant.",
+      );
+      return;
+    }
+    setAddVariantSaving(true);
+    setAddVariantError(null);
+    const title = addVariantDraft.title.trim();
+    const sku = addVariantDraft.sku.trim();
+    try {
+      const result = await request<{ product: StudioProduct }>(
+        `${apiBase}/${productId}/variants`,
+        {
+          method: "POST",
+          body: JSON.stringify({
+            title,
+            sku,
+            details: addVariantDraft.details.trim(),
+            ...(mode === "admin"
+              ? { seller_id: addVariantDraft.seller_id }
+              : {}),
+          }),
+        },
+      );
+      const product = result.product;
+      setOptions(
+        (product.options ?? []).filter((option) => option.name !== "__default__"),
+      );
+      setOptionValueDrafts({});
+      const nextVariants = product.variants?.length
+        ? product.variants.map((variant) =>
+            normalizeVariantMedia(variant as unknown as Record<string, unknown>),
+          )
+        : [emptyVariant()];
+      setVariants(nextVariants);
+      setOffers(product.offers ?? []);
+      setStatus(product.status);
+      setLifecycleState(product.lifecycle_state ?? null);
+      setCanEdit(product.can_edit);
+      setOptionsEditable(Boolean(product.options_editable));
+      setStudioManaged(Boolean(product.studio_managed));
+      setReadiness(product.readiness ?? null);
+      setActivity(product.activity ?? []);
+      setAvailableChannels(
+        product.available_channels ?? product.sales_channels ?? [],
+      );
+      setSelectedChannelIds(
+        (product.sales_channels ?? []).map((channel) => channel.id),
+      );
+      const addedIndex = nextVariants.findIndex((variant) => variant.sku === sku);
+      setOpenVariantIndex(addedIndex >= 0 ? addedIndex : null);
+      setSelectedVariantIndexes([]);
+      setAddVariantModalOpen(false);
+      setDirty(false);
+      setLastSaved(new Date().toLocaleTimeString());
+      setNotice({
+        kind: "success",
+        text: `Variant “${title}” added. Set its B2C price in Pricing before it can sell.`,
+      });
+    } catch (error) {
+      setAddVariantError(
+        (error as Error).message || "The variant could not be added.",
+      );
+    } finally {
+      setAddVariantSaving(false);
+    }
+  };
+
+  // Close the add-variant dialog on Escape.
+  useEffect(() => {
+    if (!addVariantModalOpen) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") closeAddVariantModal();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [addVariantModalOpen, addVariantSaving]);
 
   const fillBlankSkus = () => {
     const prefix = skuPrefix.trim();
@@ -2662,6 +3008,27 @@ export function ProductStudioForm({
       });
       return;
     }
+    const variantNameProblems = variants
+      .map((variant, index) => {
+        const issue = variantNameError(variant.title);
+        return issue ? `Variant ${index + 1}: ${issue}` : null;
+      })
+      .filter(Boolean);
+    if (variantNameProblems.length > 0) {
+      setNotice({ kind: "error", text: variantNameProblems.join(" ") });
+      return;
+    }
+    const variantDetailProblems = variants
+      .map((variant, index) =>
+        !variant.details.trim()
+          ? `Variant ${index + 1} (${variant.title.trim()}): add customer-facing details.`
+          : null,
+      )
+      .filter(Boolean);
+    if (variantDetailProblems.length > 0) {
+      setNotice({ kind: "error", text: variantDetailProblems.join(" ") });
+      return;
+    }
     if (duplicateSkus.size > 0) {
       setNotice({ kind: "error", text: "SKUs must be unique." });
       return;
@@ -2752,7 +3119,11 @@ export function ProductStudioForm({
       setLastSaved(new Date().toLocaleTimeString());
       setStatus(result.product.status);
       setCanEdit(result.product.can_edit);
-      setOptions(result.product.options ?? []);
+      setOptions(
+        (result.product.options ?? []).filter((option) => option.name !== "__default__"),
+      );
+      setOptionValueDrafts({});
+      setSelectedVariantIndexes([]);
       setVariants(
         result.product.variants?.length
           ? result.product.variants.map((variant) =>
@@ -2825,7 +3196,11 @@ export function ProductStudioForm({
       );
       setStatus(product.status);
       setOffers(product.offers ?? []);
-      setOptions(product.options ?? []);
+      setOptions(
+        (product.options ?? []).filter((option) => option.name !== "__default__"),
+      );
+      setOptionValueDrafts({});
+      setSelectedVariantIndexes([]);
       setOptionsEditable(Boolean(product.options_editable));
       setVariants(
         product.variants?.length ? product.variants : [emptyVariant()],
@@ -2885,6 +3260,8 @@ export function ProductStudioForm({
     setSpecs([{ ...EMPTY_SPEC }]);
     setTags([]);
     setOptions([]);
+    setOptionValueDrafts({});
+    setSelectedVariantIndexes([]);
     setVariants([emptyVariant()]);
     setSkuPrefix("");
     setTagInput("");
@@ -2893,6 +3270,49 @@ export function ProductStudioForm({
     if (productId) {
       navigate("/product-studio");
     }
+  };
+
+  const duplicateAsNewProduct = () => {
+    if (!productId) return;
+    const targetKey = `buildkart:product-studio:${mode}:new`;
+    if (
+      localStorage.getItem(targetKey) &&
+      !window.confirm(
+        "Replace the existing unsaved new-product draft with a copy of this product?",
+      )
+    ) {
+      return;
+    }
+    const draft = {
+      form: {
+        ...form,
+        title: `${form.title.trim() || "Product"} (copy)`,
+      },
+      specs: validSpecs.length > 0 ? validSpecs : [{ ...EMPTY_SPEC }],
+      tags,
+      options: options
+        .filter((option) => option.name.trim() !== "__default__")
+        .map((option) => ({ name: option.name, values: [...option.values] })),
+      variants: variants.map((variant) => ({
+        ...variant,
+        id: undefined,
+        sku: "",
+        ean: "",
+        upc: "",
+        barcode: "",
+        images: [...(variant.images ?? [])],
+      })),
+      updated_at: Date.now(),
+    };
+    localStorage.setItem(targetKey, JSON.stringify(draft));
+    navigate("/products/new?view=variants", {
+      state: {
+        studioNotice: {
+          kind: "info",
+          text: `Duplicated “${form.title.trim() || "product"}”. Assign new SKUs and review before saving — saving publishes the new listing.`,
+        },
+      },
+    });
   };
 
   const mediaUploading = imageUploading !== null || videoUploading !== null;
@@ -2922,9 +3342,12 @@ export function ProductStudioForm({
         !form.category_id ? "category" : null,
         variants.some(
           (variant) =>
-            !variant.title.trim() || !variant.sku.trim() || !variant.seller_id,
+            isPlaceholderVariantName(variant.title) ||
+            !variant.details.trim() ||
+            !variant.sku.trim() ||
+            !variant.seller_id,
         )
-          ? "seller, SKU and details on every variant"
+          ? "customer-facing name, SKU, seller and details on every variant"
           : null,
       ].filter(Boolean)
     : [];
@@ -2988,12 +3411,22 @@ export function ProductStudioForm({
             </Text>
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            {productId ? (
+              <Button
+                size="small"
+                variant="secondary"
+                type="button"
+                onClick={duplicateAsNewProduct}
+                data-testid="product-duplicate"
+              >
+                Duplicate as new product
+              </Button>
+            ) : null}
             <Link to="/products">
               <Button size="small" variant="secondary">
                 Back to products
               </Button>
             </Link>
-
           </div>
         </div>
 
@@ -3488,66 +3921,106 @@ export function ProductStudioForm({
                 variants.length === 1 ? "" : "s"
               }`}
             >
-              {structuralLocked ? (
-                <div className="mb-3 rounded-lg border border-ui-border-base bg-ui-bg-subtle px-4 py-3">
-                  <Text size="small" className="text-ui-fg-subtle">
-                    This product is published or has seller offers. Adding,
-                    duplicating or removing variants and SKU changes are locked.
-                    Variant names, details and images remain editable.
+              {lockInfo.lockMessage ? (
+                <div
+                  className="mb-3 rounded-lg border border-ui-border-base bg-ui-bg-subtle px-4 py-3"
+                  data-testid="variant-lock-banner"
+                >
+                  <Text
+                    size="small"
+                    className="text-ui-fg-subtle"
+                    data-testid="variant-lock-reason"
+                  >
+                    {lockInfo.lockMessage}
                   </Text>
                 </div>
               ) : null}
-              {options.length > 0 && mode === "admin" ? (
-                <details className="mb-3 rounded-lg border border-ui-border-base bg-ui-bg-subtle px-4 py-3">
-                  <summary className="cursor-pointer text-xs font-medium text-ui-fg-subtle">
-                    Technical: legacy option axes ({options.length})
-                  </summary>
-                  <div className="mt-2 flex flex-col gap-1">
-                    {options.map((option, index) => (
-                      <p key={`${option.name}-${index}`} className="text-xs text-ui-fg-subtle">
-                        {option.name || `Option ${index + 1}`}: {option.values.join(", ")}
-                      </p>
-                    ))}
-                  </div>
-                  <p className="mt-2 text-xs text-ui-fg-subtle">
-                    Retained for compatibility with historical records. Legacy
-                    option mechanics are hidden from normal variant editing.
-                  </p>
-                </details>
+              {!productId ? (
+                <div
+                  className="mb-3 rounded-lg border border-ui-border-base bg-ui-bg-subtle px-4 py-3"
+                  data-testid="variant-lock-notice"
+                >
+                  <Text size="small" className="text-ui-fg-base">
+                    Add all pack sizes or grades now. Saving this new product
+                    publishes it immediately and locks variant structure and
+                    SKUs — after that, new variants can only be added through
+                    the audited Add variant flow.
+                  </Text>
+                  <Text size="small" className="mt-1 block text-ui-fg-subtle">
+                    Every variant needs a customer-facing name, unique SKU,
+                    seller, details and a price (set pricing after saving).
+                  </Text>
+                </div>
               ) : null}
-              {!optionsEditable ? (
-                <div className="rounded-lg border border-ui-border-base bg-ui-bg-subtle px-4 py-3">
+              {options.length > 0 && (structuralLocked || !optionsEditable) ? (
+                <div
+                  className="mb-3 rounded-lg border border-ui-border-base bg-ui-bg-subtle px-4 py-3"
+                  data-testid="variant-options-readonly"
+                >
                   <Text size="small" className="text-ui-fg-subtle">
-                    Imported catalogue variants are structural read-only; names,
-                    details and images remain editable.
+                    Variant options:{" "}
+                    {options
+                      .map(
+                        (option) =>
+                          `${option.name || "Option"} (${option.values.join(", ")})`,
+                      )
+                      .join(" · ")}
+                    . Options are locked for this product; variant names,
+                    details and images remain editable below.
                   </Text>
                 </div>
               ) : null}
 
-              <div className="mt-6 flex flex-wrap items-end justify-between gap-3 border-t border-ui-border-base pt-5">
-                <div>
-                  <Heading level="h2">Variants</Heading>
-                  <Text size="small" className="mt-1 text-ui-fg-subtle">
-                    {variants.length} variant{variants.length === 1 ? "" : "s"} · Each variant needs a unique SKU
-                  </Text>
-                </div>
+              <div className="mt-3 flex flex-wrap items-end justify-between gap-3 border-t border-ui-border-base pt-5">
+                <Text
+                  size="small"
+                  className="text-ui-fg-subtle"
+                  data-testid="variants-count"
+                >
+                  {variants.length} variant{variants.length === 1 ? "" : "s"} · Each variant needs a unique SKU
+                </Text>
                 <div className="flex flex-wrap items-end gap-2">
-                  {options.length === 0 && optionsEditable ? (
-                    <Button
-                      size="small"
-                      type="button"
-                      variant="secondary"
-                      onClick={addVariant}
-                      disabled={
-                        structuralLocked ||
-                        imageUploading !== null ||
-                        videoUploading !== null
-                      }
-                    >
-                      Add variant
-                    </Button>
-                  ) : null}
-                  {!structuralLocked &&
+                  {(() => {
+                    const uploading =
+                      imageUploading !== null || videoUploading !== null;
+                    const liveBlocked = dirty || offerDirty;
+                    const optionsOnly = options.length > 0;
+                    const addDisabled = uploading
+                      ? true
+                      : structuralLocked
+                        ? !lockInfo.canAddLiveVariant || liveBlocked
+                        : optionsOnly || !optionsEditable || !canEdit;
+                    const addTitle = uploading
+                      ? "Wait for the media upload to finish."
+                      : structuralLocked
+                        ? !lockInfo.canAddLiveVariant
+                          ? lockInfo.addDisabledReason ?? "Adding variants is not available here."
+                          : liveBlocked
+                            ? "Save or discard your unsaved changes before adding a variant."
+                            : "Add a new SKU and seller offer to this live product."
+                        : optionsOnly
+                          ? "Use Generate variants below for option-based products."
+                          : lockInfo.addDisabledReason ?? "Add another variant row before saving.";
+                    return (
+                      <span title={addTitle}>
+                        <Button
+                          size="small"
+                          type="button"
+                          variant="secondary"
+                          onClick={() => {
+                            if (structuralLocked) openAddVariantModal();
+                            else if (!optionsOnly && optionsEditable) addVariant();
+                          }}
+                          disabled={addDisabled}
+                          aria-describedby="variant-add-help"
+                          data-testid="variant-add-button"
+                        >
+                          Add variant
+                        </Button>
+                      </span>
+                    );
+                  })()}
+                  {lockInfo.canEditStructure &&
                   variants.filter((variant) => !variant.sku.trim()).length > 1 ? (
                     <>
                       <label className="flex flex-col gap-1">
@@ -3573,10 +4046,197 @@ export function ProductStudioForm({
                   ) : null}
                 </div>
               </div>
+              <Text
+                id="variant-add-help"
+                size="xsmall"
+                className="mt-1 block text-ui-fg-subtle"
+                data-testid="variant-add-help"
+              >
+                {imageUploading !== null || videoUploading !== null
+                  ? "Wait for the media upload to finish before changing variants."
+                  : structuralLocked
+                    ? !lockInfo.canAddLiveVariant
+                      ? lockInfo.addDisabledReason ?? ""
+                      : dirty || offerDirty
+                        ? "Save or discard your unsaved changes before adding a variant."
+                        : "Adding a variant creates a new SKU, seller offer and inventory item and is recorded in Activity."
+                    : options.length > 0
+                      ? "Use Generate variants below to rebuild the rows from the option values."
+                      : "Add all variants before saving — saving publishes the product and locks its variant structure."}
+              </Text>
+
+              {!structuralLocked && optionsEditable ? (
+                <div
+                  className="mt-3 rounded-lg border border-ui-border-base bg-ui-bg-subtle px-4 py-3"
+                  data-testid="variant-options-editor"
+                >
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div>
+                      <p className="text-sm font-medium text-ui-fg-base">
+                        Variant options (optional)
+                      </p>
+                      <p className="text-xs text-ui-fg-subtle">
+                        Define up to 3 options (for example Pack size, Grade)
+                        and generate variant rows automatically. Leave empty to
+                        add rows one at a time.
+                      </p>
+                    </div>
+                    <Button
+                      size="small"
+                      type="button"
+                      variant="secondary"
+                      onClick={addOptionRow}
+                      disabled={options.length >= 3}
+                      data-testid="variant-add-option"
+                    >
+                      Add option
+                    </Button>
+                  </div>
+                  {options.length > 0 ? (
+                    <div className="mt-3 flex flex-col gap-2">
+                      {options.map((option, index) => (
+                        <div
+                          key={`option-${index}`}
+                          className="flex flex-wrap items-center gap-2"
+                        >
+                          <div style={{ flex: "1 1 180px", minWidth: 0 }}>
+                            <Input
+                              aria-label={`Option ${index + 1} name`}
+                              placeholder="Option name (e.g., Pack size)"
+                              value={option.name}
+                              onChange={(event) =>
+                                updateOptionName(index, event.target.value)
+                              }
+                              data-testid={`variant-option-name-${index}`}
+                            />
+                          </div>
+                          <div style={{ flex: "1.4 1 240px", minWidth: 0 }}>
+                            <Input
+                              aria-label={`Option ${index + 1} values`}
+                              placeholder="Values, comma-separated (e.g., 25 kg, 50 kg)"
+                              value={
+                                optionValueDrafts[index] ??
+                                option.values.join(", ")
+                              }
+                              onChange={(event) =>
+                                updateOptionValues(index, event.target.value)
+                              }
+                              data-testid={`variant-option-values-${index}`}
+                            />
+                          </div>
+                          <Button
+                            size="small"
+                            type="button"
+                            variant="transparent"
+                            onClick={() => removeOptionRow(index)}
+                            aria-label={`Remove option ${option.name || index + 1}`}
+                          >
+                            Remove
+                          </Button>
+                        </div>
+                      ))}
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Button
+                          size="small"
+                          type="button"
+                          variant="secondary"
+                          onClick={generateVariantsFromOptions}
+                          disabled={!optionRowsComplete}
+                          data-testid="variant-generate-options"
+                        >
+                          Generate variants
+                        </Button>
+                        <Text size="small" className="text-ui-fg-subtle">
+                          Replaces the current rows with the option
+                          combinations; matching rows keep their SKU, seller
+                          and details.
+                        </Text>
+                      </div>
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
 
               {!optionsMatchVariants ? (
                 <div className="mt-3 rounded-lg border border-ui-border-error bg-ui-bg-error px-4 py-3 text-sm text-ui-fg-error">
-                  Option values are read-only. Save the product or contact support.
+                  Option values do not match every variant row. Regenerate
+                  variants from options or adjust the option values before saving.
+                </div>
+              ) : null}
+
+              {lockInfo.canSelectRows && selectedVariantIndexes.length > 0 ? (
+                <div
+                  className="mt-3 flex flex-wrap items-center gap-2 rounded-lg border border-ui-border-base bg-ui-bg-subtle px-4 py-2"
+                  data-testid="variant-bulk-bar"
+                >
+                  <Text size="small" className="font-medium text-ui-fg-base">
+                    {selectedVariantIndexes.length} selected
+                  </Text>
+                  <span
+                    title={
+                      options.length > 0
+                        ? "Use Generate variants for option-based products."
+                        : undefined
+                    }
+                  >
+                    <Button
+                      size="small"
+                      type="button"
+                      variant="secondary"
+                      disabled={
+                        options.length > 0 ||
+                        imageUploading !== null ||
+                        videoUploading !== null
+                      }
+                      onClick={duplicateSelectedVariants}
+                    >
+                      Duplicate selected
+                    </Button>
+                  </span>
+                  <Button
+                    size="small"
+                    type="button"
+                    variant="secondary"
+                    disabled={imageUploading !== null || videoUploading !== null}
+                    onClick={removeSelectedVariants}
+                  >
+                    Remove selected
+                  </Button>
+                  {mode === "admin" ? (
+                    <>
+                      <select
+                        aria-label="Seller for selected variants"
+                        className="h-8 rounded-md border border-ui-border-base bg-ui-bg-field px-3 text-sm text-ui-fg-base"
+                        value={bulkSellerId}
+                        onChange={(event) => setBulkSellerId(event.target.value)}
+                        data-testid="variant-bulk-seller"
+                      >
+                        <option value="">Choose seller…</option>
+                        {(sellers.data?.sellers ?? []).map((seller) => (
+                          <option key={seller.id} value={seller.id}>
+                            {seller.name}
+                          </option>
+                        ))}
+                      </select>
+                      <Button
+                        size="small"
+                        type="button"
+                        variant="secondary"
+                        disabled={!bulkSellerId}
+                        onClick={applySellerToSelected}
+                      >
+                        Apply seller
+                      </Button>
+                    </>
+                  ) : null}
+                  <Button
+                    size="small"
+                    type="button"
+                    variant="transparent"
+                    onClick={() => setSelectedVariantIndexes([])}
+                  >
+                    Clear selection
+                  </Button>
                 </div>
               ) : null}
 
@@ -3584,11 +4244,26 @@ export function ProductStudioForm({
                 <Table>
                   <Table.Header>
                     <Table.Row>
+                      {lockInfo.canSelectRows ? (
+                        <Table.HeaderCell>
+                          <input
+                            type="checkbox"
+                            aria-label="Select all variants"
+                            checked={
+                              variants.length > 0 &&
+                              selectedVariantIndexes.length === variants.length
+                            }
+                            onChange={toggleAllVariantsSelected}
+                          />
+                        </Table.HeaderCell>
+                      ) : null}
                       <Table.HeaderCell>Variant</Table.HeaderCell>
-                      <Table.HeaderCell>Variant SKU</Table.HeaderCell>
+                      <Table.HeaderCell>SKU</Table.HeaderCell>
                       <Table.HeaderCell>Seller</Table.HeaderCell>
-                      <Table.HeaderCell>Details</Table.HeaderCell>
+                      <Table.HeaderCell>Stock</Table.HeaderCell>
                       <Table.HeaderCell>B2C price</Table.HeaderCell>
+                      <Table.HeaderCell>B2B / MOQ</Table.HeaderCell>
+                      <Table.HeaderCell>Status</Table.HeaderCell>
                       <Table.HeaderCell>
                         <span className="sr-only">Actions</span>
                       </Table.HeaderCell>
@@ -3607,17 +4282,89 @@ export function ProductStudioForm({
                           ),
                       );
                       const invalid = skuDuplicate || combinationDuplicate;
+                      const variantOffer = offers.find(
+                        (offer) => offer.variant_id === variant.id,
+                      );
+                      const amount = variantOffer
+                        ? b2cBaseAmount(variantOffer)
+                        : null;
+                      const b2bMinor = variantOffer
+                        ? b2bAmountMinor(variantOffer)
+                        : null;
+                      const rowStatus = variantRowStatus({
+                        title: variant.title,
+                        details: variant.details,
+                        sku: variant.sku,
+                        sellerId: variant.seller_id,
+                        hasOffer: Boolean(variantOffer),
+                        hasBasePrice: Boolean(amount && amount > 0),
+                      });
+                      const stockItem = variant.sku.trim()
+                        ? inventory.find(
+                            (row) =>
+                              row.sku.trim().toLowerCase() ===
+                              variant.sku.trim().toLowerCase(),
+                          )
+                        : undefined;
+                      const label =
+                        variant.title.trim() || `Unnamed variant ${index + 1}`;
+                      const thumbnail = (variant.images ?? [])[0] ?? "";
                       return (
-                        <Table.Row key={variant.id ?? index}>
+                        <Table.Row
+                          key={variant.id ?? index}
+                          data-state={
+                            openVariantIndex === index ? "selected" : undefined
+                          }
+                        >
+                          {lockInfo.canSelectRows ? (
+                            <Table.Cell>
+                              <input
+                                type="checkbox"
+                                aria-label={`Select variant ${label}`}
+                                checked={selectedVariantIndexSet.has(index)}
+                                onChange={() => toggleVariantSelected(index)}
+                              />
+                            </Table.Cell>
+                          ) : null}
                           <Table.Cell>
-                            <p className="text-sm font-medium text-ui-fg-base">
-                              {variant.title.trim() || `Variant ${index + 1}`}
-                            </p>
-                            {invalid ? (
-                              <p className="text-xs text-ui-fg-error">
-                                Duplicate SKU or option combination
-                              </p>
-                            ) : null}
+                            <div className="flex items-start gap-2">
+                              {thumbnail ? (
+                                <img
+                                  src={thumbnail}
+                                  alt=""
+                                  style={{
+                                    width: 36,
+                                    height: 36,
+                                    objectFit: "cover",
+                                  }}
+                                  className="rounded-md border border-ui-border-base"
+                                />
+                              ) : (
+                                <div
+                                  style={{ width: 36, height: 36 }}
+                                  className="flex shrink-0 items-center justify-center rounded-md border border-dashed border-ui-border-base text-[10px] text-ui-fg-subtle"
+                                >
+                                  No img
+                                </div>
+                              )}
+                              <div className="min-w-0">
+                                <p className="text-sm font-medium text-ui-fg-base">
+                                  {variant.title.trim() || "Unnamed variant"}
+                                </p>
+                                {isPlaceholderVariantName(variant.title) ? (
+                                  <p className="text-xs text-ui-fg-error">
+                                    {variant.title.trim()
+                                      ? "Rename — customers see this label"
+                                      : "Add a customer-facing name"}
+                                  </p>
+                                ) : null}
+                                {invalid ? (
+                                  <p className="text-xs text-ui-fg-error">
+                                    Duplicate SKU or option combination
+                                  </p>
+                                ) : null}
+                              </div>
+                            </div>
                           </Table.Cell>
                           <Table.Cell>
                             <span
@@ -3627,7 +4374,7 @@ export function ProductStudioForm({
                                   : "text-sm text-ui-fg-error"
                               }
                             >
-                              {variant.sku.trim() || "⛔ Missing"}
+                              {variant.sku.trim() || "Missing"}
                             </span>
                           </Table.Cell>
                           <Table.Cell>
@@ -3643,34 +4390,64 @@ export function ProductStudioForm({
                                     (seller) =>
                                       seller.id === variant.seller_id,
                                   )?.name ?? variant.seller_id
-                                : "⛔ Missing"}
+                                : "Missing"}
                             </span>
                           </Table.Cell>
                           <Table.Cell>
-                            <span className="text-xs text-ui-fg-subtle">
-                              {variant.details.trim() || "Missing details"}
+                            <span
+                              className="text-sm text-ui-fg-base"
+                              title={
+                                stockItem?.tryton.found
+                                  ? `On hand ${stockItem.tryton.on_hand}, reserved ${stockItem.tryton.reserved}`
+                                  : stockItem
+                                    ? "No Tryton stock record yet"
+                                    : undefined
+                              }
+                            >
+                              {!variant.sku.trim()
+                                ? "—"
+                                : inventoryLoading
+                                  ? "…"
+                                  : stockItem?.tryton.found
+                                    ? `${stockItem.tryton.atp} ATP`
+                                    : "—"}
                             </span>
                           </Table.Cell>
                           <Table.Cell>
-                            {(() => {
-                              const variantOffer = offers.find(
-                                (offer) => offer.variant_id === variant.id,
-                              );
-                              const amount = variantOffer
-                                ? b2cBaseAmount(variantOffer)
-                                : null;
-                              return (
-                                <span
-                                  className={
-                                    amount
-                                      ? "text-sm text-ui-fg-base"
-                                      : "text-sm text-ui-fg-subtle"
-                                  }
-                                >
-                                  {amount ? inrMinor(amount) : "Not set"}
+                            <span
+                              className={
+                                amount
+                                  ? "text-sm text-ui-fg-base"
+                                  : "text-sm text-ui-fg-subtle"
+                              }
+                            >
+                              {amount ? inrMinor(amount) : "Not set"}
+                            </span>
+                          </Table.Cell>
+                          <Table.Cell>
+                            {b2bMinor ? (
+                              <div>
+                                <span className="text-sm text-ui-fg-base">
+                                  {inrMinor(b2bMinor)}
                                 </span>
-                              );
-                            })()}
+                                {variantOffer?.b2b_pricing?.moq ? (
+                                  <span className="block text-xs text-ui-fg-subtle">
+                                    MOQ {variantOffer.b2b_pricing.moq}
+                                  </span>
+                                ) : null}
+                              </div>
+                            ) : (
+                              <span className="text-sm text-ui-fg-subtle">
+                                —
+                              </span>
+                            )}
+                          </Table.Cell>
+                          <Table.Cell>
+                            <span title={rowStatus.detail}>
+                              <StatusBadge color={rowStatus.color}>
+                                {rowStatus.label}
+                              </StatusBadge>
+                            </span>
                           </Table.Cell>
                           <Table.Cell>
                             <div className="flex flex-wrap justify-end gap-1">
@@ -3678,39 +4455,48 @@ export function ProductStudioForm({
                                 size="small"
                                 type="button"
                                 variant="secondary"
+                                aria-expanded={openVariantIndex === index}
+                                aria-controls="studio-variant-editor"
+                                aria-label={`${
+                                  openVariantIndex === index
+                                    ? "Close editor for"
+                                    : "Edit variant"
+                                } ${label}`}
                                 onClick={() =>
                                   setOpenVariantIndex((current) =>
                                     current === index ? null : index,
                                   )
                                 }
+                                data-testid={`variant-edit-${index}`}
                               >
-                                {openVariantIndex === index ? "Close" : "Open"}
+                                {openVariantIndex === index ? "Close" : "Edit"}
                               </Button>
-                              {!structuralLocked &&
-                              optionsEditable &&
+                              {lockInfo.canEditStructure &&
                               options.length === 0 ? (
                                 <Button
                                   size="small"
                                   type="button"
                                   variant="transparent"
-                                  disabled={imageUploading !== null || videoUploading !== null}
+                                  disabled={
+                                    imageUploading !== null ||
+                                    videoUploading !== null
+                                  }
                                   onClick={() => duplicateVariant(index)}
                                 >
                                   Duplicate
                                 </Button>
                               ) : null}
-                              {!structuralLocked &&
-                              optionsEditable &&
+                              {lockInfo.canEditStructure &&
                               variants.length > 1 ? (
                                 <Button
                                   size="small"
                                   type="button"
                                   variant="transparent"
-                                  disabled={imageUploading !== null || videoUploading !== null}
-                                  onClick={() => {
-                                    removeVariant(index);
-                                    setOpenVariantIndex(null);
-                                  }}
+                                  disabled={
+                                    imageUploading !== null ||
+                                    videoUploading !== null
+                                  }
+                                  onClick={() => removeVariant(index)}
                                 >
                                   Remove
                                 </Button>
@@ -3728,9 +4514,14 @@ export function ProductStudioForm({
                 (() => {
                   const index = openVariantIndex;
                   const variant = variants[index];
-                  const label = variant.title.trim() || `Variant ${index + 1}`;
+                  const label = variant.title.trim() || `Unnamed variant ${index + 1}`;
+                  const placeholderName = isPlaceholderVariantName(variant.title);
                   return (
-                    <div className="mt-3 rounded-lg border border-ui-border-base p-4">
+                    <div
+                      id="studio-variant-editor"
+                      data-testid="variant-editor"
+                      className="mt-3 rounded-lg border border-ui-border-base p-4"
+                    >
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div>
                           <p className="text-sm font-medium text-ui-fg-base">
@@ -3774,13 +4565,16 @@ export function ProductStudioForm({
                               Seller (owns this variant's offer) *
                             </span>
                             <select
-                              className="h-8 w-full rounded-md border border-ui-border-base bg-ui-bg-field px-3 text-sm text-ui-fg-base"
+                              className="h-8 w-full rounded-md border border-ui-border-base bg-ui-bg-field px-3 text-sm text-ui-fg-base disabled:cursor-not-allowed disabled:opacity-60"
                               value={variant.seller_id}
                               onChange={(event) =>
                                 updateVariant(index, {
                                   seller_id: event.target.value,
                                 })
                               }
+                              disabled={structuralLocked}
+                              aria-describedby="variant-seller-hint"
+                              data-testid="variant-seller"
                             >
                               <option value="">Select a seller</option>
                               {(sellers.data?.sellers ?? []).map((seller) => (
@@ -3789,9 +4583,13 @@ export function ProductStudioForm({
                                 </option>
                               ))}
                             </select>
-                            <span className="text-xs text-ui-fg-subtle">
-                              The offer, price and stock belong to this variant
-                              and seller.
+                            <span
+                              id="variant-seller-hint"
+                              className="text-xs text-ui-fg-subtle"
+                            >
+                              {structuralLocked
+                                ? "Seller is locked once the product is published or has seller offers."
+                                : "The offer, price and stock belong to this variant and seller."}
                             </span>
                           </label>
                         ) : (
@@ -3810,8 +4608,23 @@ export function ProductStudioForm({
                                 title: event.target.value,
                               })
                             }
-                            placeholder="Variant name"
+                            placeholder="e.g., 50 kg bag"
+                            aria-invalid={placeholderName ? true : undefined}
+                            aria-describedby="variant-name-hint"
+                            data-testid="variant-name-input"
                           />
+                          <span
+                            id="variant-name-hint"
+                            className={
+                              placeholderName
+                                ? "text-xs text-ui-fg-error"
+                                : "text-xs text-ui-fg-subtle"
+                            }
+                          >
+                            {placeholderName
+                              ? "Customers see this name — replace the placeholder with the pack size or grade."
+                              : "Customers see this name. Use the pack size or grade."}
+                          </span>
                         </label>
                         <label className="flex flex-col gap-1">
                           <span className="text-xs text-ui-fg-subtle">Variant SKU (used by offers, stock and orders) *</span>
@@ -3824,11 +4637,29 @@ export function ProductStudioForm({
                             }
                             placeholder="Unique SKU"
                             disabled={structuralLocked}
+                            title={
+                              structuralLocked
+                                ? "SKU is locked once the product is published or has seller offers."
+                                : undefined
+                            }
+                            aria-describedby={
+                              structuralLocked ? "variant-sku-hint" : undefined
+                            }
+                            data-testid="variant-sku-input"
                           />
+                          {structuralLocked ? (
+                            <span
+                              id="variant-sku-hint"
+                              className="text-xs text-ui-fg-subtle"
+                            >
+                              Existing SKU is locked to protect offers, stock
+                              and orders. Add a new variant to introduce a new SKU.
+                            </span>
+                          ) : null}
                         </label>
                         <label className="flex flex-col gap-1 md:col-span-2">
                           <span className="text-xs text-ui-fg-subtle">
-                            Variant description (shown on the product page) *
+                            Variant details (shown on the product page) *
                           </span>
                           <Textarea
                             value={variant.details}
@@ -3837,8 +4668,14 @@ export function ProductStudioForm({
                                 details: event.target.value,
                               })
                             }
-                            placeholder="What the buyer should see for this variant"
+                            placeholder="What the buyer should see for this variant (e.g., 50 kg bag of OPC 43 cement)"
+                            data-testid="variant-details-input"
                           />
+                          {!variant.details.trim() ? (
+                            <span className="text-xs text-ui-fg-error">
+                              Add customer-facing details before saving.
+                            </span>
+                          ) : null}
                         </label>
                         <div
                           id="studio-variant-media"
@@ -5338,6 +6175,198 @@ export function ProductStudioForm({
             >
               {productId ? "Save changes" : "Create product"}
             </Button>
+          </div>
+        </div>
+      ) : null}
+      {addVariantModalOpen ? (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="variant-add-title"
+          data-testid="variant-add-backdrop"
+          style={{
+            position: "fixed",
+            inset: 0,
+            zIndex: 80,
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            background: "rgba(0,0,0,0.45)",
+            padding: 16,
+          }}
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) closeAddVariantModal();
+          }}
+        >
+          <div
+            data-testid="variant-add-modal"
+            style={{
+              width: "100%",
+              maxWidth: 560,
+              background: "var(--ui-bg-base, #ffffff)",
+              borderRadius: 12,
+              border: "1px solid var(--ui-border-base, #e4e4e7)",
+              padding: 20,
+              maxHeight: "90vh",
+              overflowY: "auto",
+              boxShadow: "0 20px 50px rgba(0,0,0,0.25)",
+            }}
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <Heading level="h2" id="variant-add-title">
+                  Add variant to live product
+                </Heading>
+                <Text size="small" className="mt-1 block text-ui-fg-subtle">
+                  Creates a new SKU, seller offer and inventory item. Existing
+                  variants, SKUs and options stay locked; the addition is
+                  recorded in Activity.
+                </Text>
+              </div>
+              <Button
+                size="small"
+                type="button"
+                variant="transparent"
+                onClick={closeAddVariantModal}
+                aria-label="Close add variant dialog"
+                data-testid="variant-add-close"
+              >
+                ×
+              </Button>
+            </div>
+            <div className="mt-4 flex flex-col gap-3">
+              <label className="flex flex-col gap-1">
+                <span className="text-xs text-ui-fg-subtle">
+                  Variant name (shown to customers) *
+                </span>
+                <Input
+                  id="variant-add-name"
+                  value={addVariantDraft.title}
+                  onChange={(event) => {
+                    setAddVariantDraft((current) => ({
+                      ...current,
+                      title: event.target.value,
+                    }));
+                    setAddVariantError(null);
+                  }}
+                  placeholder="e.g., 50 kg bag"
+                  disabled={addVariantSaving}
+                  autoFocus
+                  data-testid="variant-add-name"
+                />
+                <span className="text-xs text-ui-fg-subtle">
+                  Use the pack size or grade — “Default” is not shown to
+                  customers.
+                </span>
+              </label>
+              <label className="flex flex-col gap-1">
+                <span className="text-xs text-ui-fg-subtle">
+                  Variant SKU (used by offers, stock and orders) *
+                </span>
+                <Input
+                  id="variant-add-sku"
+                  value={addVariantDraft.sku}
+                  onChange={(event) => {
+                    setAddVariantDraft((current) => ({
+                      ...current,
+                      sku: event.target.value,
+                    }));
+                    setAddVariantError(null);
+                  }}
+                  placeholder="Unique SKU"
+                  disabled={addVariantSaving}
+                  data-testid="variant-add-sku"
+                />
+              </label>
+              {mode === "admin" ? (
+                <label className="flex flex-col gap-1">
+                  <span className="text-xs text-ui-fg-subtle">
+                    Seller (owns this variant’s offer) *
+                  </span>
+                  <select
+                    className="h-8 w-full rounded-md border border-ui-border-base bg-ui-bg-field px-3 text-sm text-ui-fg-base"
+                    value={addVariantDraft.seller_id}
+                    onChange={(event) => {
+                      setAddVariantDraft((current) => ({
+                        ...current,
+                        seller_id: event.target.value,
+                      }));
+                      setAddVariantError(null);
+                    }}
+                    disabled={addVariantSaving}
+                    data-testid="variant-add-seller"
+                  >
+                    <option value="">Select a seller</option>
+                    {(sellers.data?.sellers ?? []).map((seller) => (
+                      <option key={seller.id} value={seller.id}>
+                        {seller.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              ) : (
+                <Text size="small" className="text-ui-fg-subtle">
+                  Sold by your seller account. The offer, price and stock belong
+                  to this variant and your account.
+                </Text>
+              )}
+              <label className="flex flex-col gap-1">
+                <span className="text-xs text-ui-fg-subtle">
+                  Variant details (shown on the product page) *
+                </span>
+                <Textarea
+                  id="variant-add-details"
+                  rows={3}
+                  value={addVariantDraft.details}
+                  onChange={(event) => {
+                    setAddVariantDraft((current) => ({
+                      ...current,
+                      details: event.target.value,
+                    }));
+                    setAddVariantError(null);
+                  }}
+                  placeholder="e.g., 50 kg bag of OPC 43 grade cement"
+                  disabled={addVariantSaving}
+                  data-testid="variant-add-details"
+                />
+              </label>
+              <Text size="small" className="text-ui-fg-subtle">
+                After adding: set its B2C price in Pricing (step 7) and check
+                stock in Inventory. New variants need a positive price and stock
+                to appear on the storefront.
+              </Text>
+            </div>
+            {addVariantError ? (
+              <div
+                role="alert"
+                data-testid="variant-add-error"
+                className="mt-3 rounded-lg border border-ui-border-error bg-ui-bg-error px-3 py-2 text-sm text-ui-fg-error"
+              >
+                {addVariantError}
+              </div>
+            ) : null}
+            <div className="mt-5 flex flex-wrap justify-end gap-2">
+              <Button
+                size="small"
+                type="button"
+                variant="secondary"
+                onClick={closeAddVariantModal}
+                disabled={addVariantSaving}
+                data-testid="variant-add-cancel"
+              >
+                Cancel
+              </Button>
+              <Button
+                size="small"
+                type="button"
+                isLoading={addVariantSaving}
+                disabled={addVariantSaving}
+                onClick={() => void submitAddVariant()}
+                data-testid="variant-add-submit"
+              >
+                Add variant
+              </Button>
+            </div>
           </div>
         </div>
       ) : null}

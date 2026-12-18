@@ -26,6 +26,7 @@ import { recordSellerProductActivity } from "./seller-activity";
 import {
   importedVariantStructureMismatch,
   sellerProvisionReasonRequired,
+  variantNameIssue,
   variantOptionsEqual,
   vendorSellerAssignmentConflict,
 } from "./product-studio-guard";
@@ -1737,6 +1738,187 @@ async function verifyVariantVideoUrls(
   }
 }
 
+/**
+ * Adds one new variant (SKU) to an existing studio-managed product, including products that are
+ * already published or have seller offers. Existing variant structure, SKUs and options stay
+ * locked; the new variant gets its own seller offer, inventory item and an audited Activity entry.
+ */
+export async function addStudioVariant(
+  scope: MedusaContainer,
+  mode: StudioMode,
+  actorId: string,
+  sellerId: string | null,
+  productId: string,
+  input: StudioVariantInput,
+): Promise<Awaited<ReturnType<typeof loadStudioProduct>>> {
+  const current = await loadStudioProduct(scope, mode, sellerId, productId);
+  if (!current.product.can_edit) {
+    throw new StudioError(403, "You do not have permission to edit this product.");
+  }
+  if (!current.product.studio_managed) {
+    throw new StudioError(
+      409,
+      "Imported catalogue variants are read-only; a new variant cannot be added here.",
+    );
+  }
+  if ((current.product.options ?? []).length > 0) {
+    throw new StudioError(
+      409,
+      "This product uses variant options; adding a single variant is not supported here. Create a new product with the option values instead.",
+    );
+  }
+
+  let seller: string | null = null;
+  if (mode === "vendor") {
+    if (!sellerId) {
+      throw new StudioError(401, "Seller authentication required.");
+    }
+    if (vendorSellerAssignmentConflict(input.seller_id, sellerId)) {
+      throw new StudioError(
+        403,
+        "You can only manage offers for your own seller account.",
+      );
+    }
+    seller = sellerId;
+  } else {
+    seller = clean(input.seller_id);
+    if (!seller) {
+      throw new StudioError(422, "Select a seller for the new variant.");
+    }
+  }
+
+  const nameIssue = variantNameIssue(input.title);
+  if (nameIssue) throw new StudioError(422, nameIssue);
+  const sku = clean(input.sku);
+  if (!sku) throw new StudioError(422, "SKU is required for a new variant.");
+  const details = clean(input.details);
+  if (!details) {
+    throw new StudioError(422, "Variant details are required for a new variant.");
+  }
+
+  const existingSkus = new Set(
+    (current.product.variants ?? [])
+      .map((row: { sku?: string | null }) =>
+        String(row.sku ?? "").trim().toLowerCase(),
+      )
+      .filter(Boolean),
+  );
+  if (existingSkus.has(sku.toLowerCase())) {
+    throw new StudioError(422, `SKU "${sku}" is already used on this product.`);
+  }
+
+  const normalized = normalizeVariants([], [
+    {
+      ...input,
+      id: null,
+      title: clean(input.title),
+      sku,
+      details,
+      seller_id: seller,
+    },
+  ])[0];
+  await validateSkuUniqueness(scope, "", [normalized]);
+  await verifyVariantVideoUrls(scope, productId, [normalized]);
+
+  const previousVariantCount = (current.product.variants ?? []).length;
+  const previousOfferCount = (current.product.offers ?? []).length;
+
+  await createProductVariantsWorkflow(scope).run({
+    input: {
+      product_variants: [
+        {
+          product_id: productId,
+          title: normalized.title,
+          sku: normalized.sku ?? undefined,
+          ean: normalized.ean ?? undefined,
+          upc: normalized.upc ?? undefined,
+          barcode: normalized.barcode ?? undefined,
+          metadata: variantMetadataFrom(normalized),
+          manage_inventory: false,
+        },
+      ],
+    },
+  });
+
+  let createdVariantId: string | null = null;
+  try {
+    const { data: createdRows } = await query(scope).graph({
+      entity: "variant",
+      fields: ["id", "sku"],
+      filters: { product_id: productId, sku: normalized.sku },
+      pagination: { take: 10, skip: 0 },
+    });
+    createdVariantId =
+      String(
+        (createdRows ?? []).find(
+          (row: { sku?: string | null }) =>
+            String(row.sku ?? "").trim().toLowerCase() ===
+            String(normalized.sku).toLowerCase(),
+        )?.id ?? "",
+      ) || null;
+    if (!createdVariantId) {
+      throw new StudioError(500, "New variant was created without an id.");
+    }
+    await ensureSellerOffers(scope, seller, productId, actorId, [
+      normalized.sku as string,
+    ]);
+    await provisionOfferStock(scope, seller, [normalized.sku as string]);
+  } catch (error) {
+    if (createdVariantId) {
+      try {
+        await deleteProductVariantsWorkflow(scope).run({
+          input: { ids: [createdVariantId] },
+        });
+      } catch (cleanupError) {
+        console.error(
+          "[product-studio] variant add rollback failed",
+          cleanupError,
+        );
+      }
+    }
+    throw error;
+  }
+
+  await recordProductAuditChangeWorkflow(scope).run({
+    input: {
+      actor_id: actorId,
+      changes: [
+        {
+          product_id: productId,
+          internal_note: `Added variant “${normalized.title}” (SKU ${normalized.sku}) to a live product`,
+          actions: [
+            {
+              product_id: productId,
+              action: ProductChangeActionType.UPDATE,
+              details: {
+                source: "product_studio",
+                actor_role: mode,
+                change: "variant_added",
+                variant: {
+                  id: createdVariantId,
+                  title: normalized.title,
+                  sku: normalized.sku,
+                  seller_id: seller,
+                },
+                before: {
+                  variant_count: previousVariantCount,
+                  offer_count: previousOfferCount,
+                },
+                after: {
+                  variant_count: previousVariantCount + 1,
+                  offer_count: previousOfferCount + 1,
+                },
+              },
+            },
+          ],
+        },
+      ],
+    },
+  });
+
+  return loadStudioProduct(scope, mode, sellerId, productId);
+}
+
 export async function saveStudioProduct(
   scope: MedusaContainer,
   mode: StudioMode,
@@ -1754,6 +1936,14 @@ export async function saveStudioProduct(
   const attributes = studioAttributes(input.specifications);
   const options = normalizeOptions(input.options);
   const variants = normalizeVariants(options, input.variants);
+  if (!productId && options.length === 0) {
+    variants.forEach((variant, index) => {
+      const issue = variantNameIssue(variant.title);
+      if (issue) {
+        throw new StudioError(422, `Variant ${index + 1}: ${issue}`);
+      }
+    });
+  }
   await validateSkuUniqueness(scope, productId ?? "", variants);
   if (mode === "vendor") {
     if (!sellerId) {
@@ -1985,6 +2175,17 @@ export async function saveStudioProduct(
           throw new StudioError(
             409,
             "Variant option assignments are locked because this product is published or has offers.",
+          );
+        }
+        const previousVariant = (loadedCurrent.product.variants ?? []).find(
+          (row: any) => row.id === id,
+        ) as { seller_id?: string | null } | undefined;
+        const previousSeller = clean(previousVariant?.seller_id ?? null);
+        const nextSeller = clean(variant.sellerId);
+        if (previousSeller && (nextSeller ?? "") !== previousSeller) {
+          throw new StudioError(
+            409,
+            "Seller changes are locked because this product is published or has offers.",
           );
         }
       }

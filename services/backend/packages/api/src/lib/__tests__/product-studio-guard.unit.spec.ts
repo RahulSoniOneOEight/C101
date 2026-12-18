@@ -1,9 +1,27 @@
 import {
   importedVariantStructureMismatch,
   sellerProvisionReasonRequired,
+  variantNameIssue,
   variantOptionsEqual,
   vendorSellerAssignmentConflict,
 } from "../product-studio-guard";
+
+describe("variantNameIssue", () => {
+  it("rejects empty and placeholder variant names", () => {
+    expect(variantNameIssue("")).toContain("customer-facing name");
+    expect(variantNameIssue("   ")).toContain("customer-facing name");
+    expect(variantNameIssue("Default")).toContain("placeholder");
+    expect(variantNameIssue("default")).toContain("placeholder");
+    expect(variantNameIssue("Variant 2")).toContain("placeholder");
+    expect(variantNameIssue("Unnamed variant")).toContain("placeholder");
+  });
+
+  it("accepts meaningful customer-facing variant names", () => {
+    expect(variantNameIssue("50 kg bag")).toBeNull();
+    expect(variantNameIssue("OPC 43 Grade")).toBeNull();
+    expect(variantNameIssue("Standard")).toBeNull();
+  });
+});
 
 describe("variantOptionsEqual", () => {
   it("detects changed option mappings even when axes are unchanged", () => {

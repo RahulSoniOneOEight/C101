@@ -43,6 +43,21 @@ export function importedVariantStructureMismatch(
   return seen.size !== existing.size;
 }
 
+/**
+ * Customer-facing variant names must be meaningful. "Default" / "Variant 1" are placeholders that
+ * used to leak onto the storefront; a live or new variant needs a real label (e.g., "50 kg bag").
+ */
+export function variantNameIssue(title: string | null | undefined): string | null {
+  const value = String(title ?? "").trim();
+  if (!value) {
+    return "Give the variant a customer-facing name (for example, “50 kg bag”).";
+  }
+  if (/^(default|unnamed variant|variant\s*\d+)$/i.test(value)) {
+    return "Use a customer-facing variant name such as “50 kg bag” instead of a placeholder.";
+  }
+  return null;
+}
+
 /** Canonical comparison of variant option mappings (axis title -> selected value). */
 export function variantOptionsEqual(
   left: Record<string, string> | null | undefined,
