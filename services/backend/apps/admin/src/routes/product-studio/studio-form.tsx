@@ -2162,6 +2162,9 @@ export function ProductStudioForm({
     canEdit,
   });
   const structuralLocked = lockInfo.structuralLocked;
+  const pricedOfferCount = offers.filter(
+    (offer) => b2cBaseAmount(offer) !== null,
+  ).length;
   const coverImage = variants.flatMap((variant) => variant.images ?? []).find(Boolean) ?? "";
   const reviewActionDisabled = reviewLoading || dirty || offerDirty;
   const actingSellerLabel =
@@ -3921,6 +3924,48 @@ export function ProductStudioForm({
                 variants.length === 1 ? "" : "s"
               }`}
             >
+              <div
+                className="mb-3 flex flex-wrap items-center gap-2"
+                data-testid="variant-status-strip"
+              >
+                <StatusBadge
+                  color={
+                    !productId
+                      ? "grey"
+                      : status === "published"
+                        ? "green"
+                        : status === "proposed"
+                          ? "blue"
+                          : "orange"
+                  }
+                >
+                  {!productId
+                    ? "Not saved"
+                    : status === "published"
+                      ? "Published"
+                      : status}
+                </StatusBadge>
+                <span className="text-xs text-ui-fg-subtle">
+                  {variants.length} variant{variants.length === 1 ? "" : "s"}
+                </span>
+                <span className="text-xs text-ui-fg-subtle">·</span>
+                <span
+                  className="text-xs text-ui-fg-subtle"
+                  data-testid="variant-priced-summary"
+                >
+                  {offers.length > 0
+                    ? `${pricedOfferCount} of ${offers.length} offer${offers.length === 1 ? "" : "s"} priced`
+                    : "No seller offers yet"}
+                </span>
+                {offers.length > 0 ? (
+                  <>
+                    <span className="text-xs text-ui-fg-subtle">·</span>
+                    <span className="text-xs text-ui-fg-subtle">
+                      {lockInfo.structuralLocked ? "Structure locked" : "Structure editable"}
+                    </span>
+                  </>
+                ) : null}
+              </div>
               {lockInfo.lockMessage ? (
                 <div
                   className="mb-3 rounded-lg border border-ui-border-base bg-ui-bg-subtle px-4 py-3"
@@ -4063,6 +4108,9 @@ export function ProductStudioForm({
                     : options.length > 0
                       ? "Use Generate variants below to rebuild the rows from the option values."
                       : "Add all variants before saving — saving publishes the product and locks its variant structure."}
+                {structuralLocked && lockInfo.published && lockInfo.offerCount > 0
+                  ? " Unpublishing does not remove seller offers, so existing SKUs stay locked."
+                  : ""}
               </Text>
 
               {!structuralLocked && optionsEditable ? (
@@ -4312,9 +4360,25 @@ export function ProductStudioForm({
                       return (
                         <Table.Row
                           key={variant.id ?? index}
+                          data-testid={`variant-row-${index}`}
                           data-state={
                             openVariantIndex === index ? "selected" : undefined
                           }
+                          style={{ cursor: "pointer" }}
+                          title="Click to open this variant"
+                          onClick={(event) => {
+                            const target = event.target as HTMLElement | null;
+                            if (
+                              target?.closest(
+                                "button,input,select,textarea,a,label",
+                              )
+                            ) {
+                              return;
+                            }
+                            setOpenVariantIndex((current) =>
+                              current === index ? null : index,
+                            );
+                          }}
                         >
                           {lockInfo.canSelectRows ? (
                             <Table.Cell>
@@ -4348,11 +4412,25 @@ export function ProductStudioForm({
                                 </div>
                               )}
                               <div className="min-w-0">
-                                <p className="text-sm font-medium text-ui-fg-base">
-                                  {variant.title.trim() || "Unnamed variant"}
-                                </p>
+                                <Input
+                                  value={variant.title}
+                                  onChange={(event) =>
+                                    updateVariant(index, {
+                                      title: event.target.value,
+                                    })
+                                  }
+                                  placeholder="e.g., 50 kg bag"
+                                  aria-label={`Variant name for ${label}`}
+                                  aria-invalid={
+                                    isPlaceholderVariantName(variant.title)
+                                      ? true
+                                      : undefined
+                                  }
+                                  style={{ minWidth: 190 }}
+                                  data-testid={`variant-title-inline-${index}`}
+                                />
                                 {isPlaceholderVariantName(variant.title) ? (
-                                  <p className="text-xs text-ui-fg-error">
+                                  <p className="mt-1 text-xs text-ui-fg-error">
                                     {variant.title.trim()
                                       ? "Rename — customers see this label"
                                       : "Add a customer-facing name"}
@@ -4367,15 +4445,35 @@ export function ProductStudioForm({
                             </div>
                           </Table.Cell>
                           <Table.Cell>
-                            <span
-                              className={
-                                variant.sku.trim()
-                                  ? "text-sm text-ui-fg-base"
-                                  : "text-sm text-ui-fg-error"
-                              }
-                            >
-                              {variant.sku.trim() || "Missing"}
-                            </span>
+                            {lockInfo.canEditStructure ? (
+                              <Input
+                                value={variant.sku}
+                                onChange={(event) =>
+                                  updateVariant(index, {
+                                    sku: event.target.value,
+                                  })
+                                }
+                                placeholder="Unique SKU"
+                                aria-label={`SKU for ${label}`}
+                                aria-invalid={
+                                  skuDuplicate || !variant.sku.trim()
+                                    ? true
+                                    : undefined
+                                }
+                                style={{ minWidth: 160 }}
+                                data-testid={`variant-sku-inline-${index}`}
+                              />
+                            ) : (
+                              <span
+                                className={
+                                  variant.sku.trim()
+                                    ? "text-sm text-ui-fg-base"
+                                    : "text-sm text-ui-fg-error"
+                                }
+                              >
+                                {variant.sku.trim() || "Missing"}
+                              </span>
+                            )}
                           </Table.Cell>
                           <Table.Cell>
                             <span
@@ -6218,9 +6316,9 @@ export function ProductStudioForm({
                   Add variant to live product
                 </Heading>
                 <Text size="small" className="mt-1 block text-ui-fg-subtle">
-                  Creates a new SKU, seller offer and inventory item. Existing
-                  variants, SKUs and options stay locked; the addition is
-                  recorded in Activity.
+                  Creates a new SKU, seller offer and inventory item with zero
+                  stock. Existing variants, SKUs and options stay locked; the
+                  addition is recorded in Activity.
                 </Text>
               </div>
               <Button
@@ -6331,9 +6429,9 @@ export function ProductStudioForm({
                 />
               </label>
               <Text size="small" className="text-ui-fg-subtle">
-                After adding: set its B2C price in Pricing (step 7) and check
-                stock in Inventory. New variants need a positive price and stock
-                to appear on the storefront.
+                After adding: set its B2C price in Pricing (step 7) and
+                provision stock in Inventory. New variants start at zero stock
+                and stay hidden on the storefront until priced and stocked.
               </Text>
             </div>
             {addVariantError ? (

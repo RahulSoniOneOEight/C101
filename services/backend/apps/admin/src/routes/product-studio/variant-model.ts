@@ -86,9 +86,13 @@ export function variantLockInfo(input: {
         : published
           ? "This product is published."
           : `This product has ${offerLabel}.`;
+    const unpublishNote =
+      published && offerCount > 0
+        ? " Unpublishing does not remove seller offers, so existing SKUs stay locked."
+        : "";
     lockMessage = directVariants
-      ? `${reason} Use Add variant to create a new SKU and seller offer; existing SKUs, removals and options stay locked. Names, details and images remain editable.`
-      : `${reason} Variant options and SKUs are locked; names, details and images remain editable.`;
+      ? `${reason} Use Add variant to create a new SKU and seller offer; existing SKUs, removals and options stay locked. Names, details and images remain editable.${unpublishNote}`
+      : `${reason} Variant options and SKUs are locked; names, details and images remain editable.${unpublishNote}`;
   }
 
   let addDisabledReason: string | null = null;

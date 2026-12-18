@@ -1741,7 +1741,8 @@ async function verifyVariantVideoUrls(
 /**
  * Adds one new variant (SKU) to an existing studio-managed product, including products that are
  * already published or have seller offers. Existing variant structure, SKUs and options stay
- * locked; the new variant gets its own seller offer, inventory item and an audited Activity entry.
+ * locked; the new variant gets its own seller offer, inventory item (zero stock — stock must be
+ * provisioned explicitly) and an audited Activity entry.
  */
 export async function addStudioVariant(
   scope: MedusaContainer,
@@ -1862,7 +1863,8 @@ export async function addStudioVariant(
     await ensureSellerOffers(scope, seller, productId, actorId, [
       normalized.sku as string,
     ]);
-    await provisionOfferStock(scope, seller, [normalized.sku as string]);
+    // Deliberately no provisionOfferStock() here: a live addition starts at zero stock so the
+    // operator explicitly provisions inventory through the normal stock authority before selling.
   } catch (error) {
     if (createdVariantId) {
       try {
