@@ -32,6 +32,9 @@ assert.ok(login.includes('action="/v1/ops/totp/verify"'));
 assert.ok(login.includes('autocomplete="one-time-code"'));
 assert.ok(login.includes(email));
 assert.ok(login.includes("Cloudflare Access"));
+assert.ok(login.includes('name="remember"'));
+assert.ok(login.includes("Remember this device for 30 days"));
+console.log("PASS login page renders remember-device option");
 
 const refreshed = opsLoginPage({
   email,

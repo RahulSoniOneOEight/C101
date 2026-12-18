@@ -164,10 +164,16 @@ export function opsLoginPage(options: {
        <label for="code">Authenticator or recovery code</label>
        <input id="code" name="code" inputmode="numeric" autocomplete="one-time-code"
               autofocus required />
+       <label class="check" for="remember" style="margin-top:.75rem"
+              title="Skip the authenticator code on this browser for 30 days. Cloudflare Access is still required.">
+         <input id="remember" type="checkbox" name="remember" value="1" />
+         Remember this device for 30 days
+       </label>
        <button type="submit">Verify</button>
      </form>
      <div class="footer">Lost your device? Use one of the recovery codes you saved, or ask a
-       superadmin to reset your enrolment.</div>`,
+       superadmin to reset your enrolment. Remembered devices are revoked automatically when your
+       authenticator is reset or your account is disabled.</div>`,
   );
 }
 

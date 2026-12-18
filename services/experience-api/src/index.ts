@@ -199,6 +199,13 @@ import { AuthRateLimiter } from "./auth/rate-limit.js";
 import { AccessJwtVerifier } from "./auth/ops-access-jwt.js";
 import { OpsGate, OPS_SESSION_COOKIE, readCookie } from "./auth/ops-gate.js";
 import { OpsSessionStore } from "./auth/ops-session.js";
+import {
+  OpsTrustedDeviceStore,
+  OPS_DEVICE_COOKIE,
+  OPS_DEVICE_TTL_SECONDS,
+  rememberDeviceRequested,
+  trustedDeviceBindingMatches,
+} from "./auth/ops-devices.js";
 import { CloudflareAccessGroupSync } from "./auth/ops-cloudflare-sync.js";
 import { MedusaAdminInvites } from "./auth/medusa-invites.js";
 import { MedusaSso } from "./auth/medusa-sso.js";
@@ -445,6 +452,7 @@ const opsContext = (() => {
     "bazarbee:ops-realm:v1",
     config.opsSessionTtlSeconds,
   );
+  const devices = new OpsTrustedDeviceStore(config.experienceDatabaseUrl);
   const verifier = new AccessJwtVerifier({
     teamDomain: config.opsAccessTeamDomain,
     audience: config.opsAccessAudience as string,
@@ -486,7 +494,7 @@ const opsContext = (() => {
         redisUrl: config.redisUrl,
       })
     : null;
-  return { staff, sessions, verifier, gate, formKey, groupSync, medusaInvites, medusaSso, offboard };
+  return { staff, sessions, devices, verifier, gate, formKey, groupSync, medusaInvites, medusaSso, offboard };
 })();
 
 if (opsContext?.groupSync) {
@@ -994,9 +1002,13 @@ function opsHtml(html: string, status = 200): Response {
   });
 }
 
-function opsRedirect(location: string, cookie?: string): Response {
+function opsRedirect(location: string, cookie?: string | string[]): Response {
   const headers = new Headers({ location, "cache-control": "no-store" });
-  if (cookie) headers.set("set-cookie", cookie);
+  if (Array.isArray(cookie)) {
+    for (const value of cookie) headers.append("set-cookie", value);
+  } else if (cookie) {
+    headers.set("set-cookie", cookie);
+  }
   return new Response(null, { status: 303, headers });
 }
 
@@ -1006,6 +1018,14 @@ function opsSessionCookie(token: string, ttlSeconds: number): string {
 
 function clearOpsSessionCookie(): string {
   return `${OPS_SESSION_COOKIE}=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0`;
+}
+
+function opsDeviceCookie(token: string, ttlSeconds = OPS_DEVICE_TTL_SECONDS): string {
+  return `${OPS_DEVICE_COOKIE}=${token}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${ttlSeconds}`;
+}
+
+function clearOpsDeviceCookie(): string {
+  return `${OPS_DEVICE_COOKIE}=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0`;
 }
 
 function safeOpsNext(value: string | null | undefined): string {
@@ -1032,6 +1052,32 @@ async function opsIdentity(req: Request): Promise<{ email: string; sub: string |
   if (!opsContext) return null;
   const verified = await opsContext.verifier.verify(req.headers.get("cf-access-jwt-assertion"));
   return verified.ok ? { email: verified.claims.email, sub: verified.claims.sub } : null;
+}
+
+async function resolveTrustedDevice(
+  req: Request,
+  staff: {
+    email: string;
+    status: string;
+    totpEnrolled: boolean;
+    totpConfirmedAt: string | null;
+    lockedUntil: string | null;
+  },
+): Promise<{ id: string; totpConfirmedAt: string } | null> {
+  if (!opsContext) return null;
+  if (staff.status !== "active" || !staff.totpEnrolled || !staff.totpConfirmedAt) return null;
+  if (staff.lockedUntil && new Date(staff.lockedUntil).getTime() > Date.now()) return null;
+  const token = readCookie(req.headers.get("cookie"), OPS_DEVICE_COOKIE);
+  if (!token) return null;
+  try {
+    const device = await opsContext.devices.verify(token, staff.email);
+    if (!device) return null;
+    if (!trustedDeviceBindingMatches(device.totpConfirmedAt, staff.totpConfirmedAt)) return null;
+    return { id: device.id, totpConfirmedAt: device.totpConfirmedAt as string };
+  } catch (error) {
+    console.warn("[ops-device] verify failed:", (error as Error).message);
+    return null;
+  }
 }
 
 type OpsActor = { email: string; staff: OpsStaff };
@@ -5665,6 +5711,20 @@ async function handle(req: Request, url: URL, cid: string): Promise<Response> {
       readCookie(req.headers.get("cookie"), OPS_SESSION_COOKIE),
     );
     if (!session || session.email !== staff.email) {
+      const device = await resolveTrustedDevice(req, staff);
+      if (device) {
+        const issued = await opsContext.sessions.issueSession({
+          email: staff.email,
+          name: staff.name,
+          roles: staff.roles,
+          accessSub: identity.sub,
+          totpAt: device.totpConfirmedAt,
+        });
+        return opsRedirect(
+          "/ops/start",
+          opsSessionCookie(issued.session_token, issued.expires_in_seconds),
+        );
+      }
       return opsRedirect("/ops/login?next=/ops/start");
     }
     if (staff.status !== "active") {
@@ -5724,6 +5784,17 @@ async function handle(req: Request, url: URL, cid: string): Promise<Response> {
       readCookie(req.headers.get("cookie"), OPS_SESSION_COOKIE),
     );
     if (existing?.email === staff.email) return opsRedirect(next);
+    const device = await resolveTrustedDevice(req, staff);
+    if (device) {
+      const issued = await opsContext.sessions.issueSession({
+        email: staff.email,
+        name: staff.name,
+        roles: staff.roles,
+        accessSub: identity.sub,
+        totpAt: device.totpConfirmedAt,
+      });
+      return opsRedirect(next, opsSessionCookie(issued.session_token, issued.expires_in_seconds));
+    }
     const notice =
       url.searchParams.get("notice") === "refreshed"
         ? "Your sign-in was refreshed after the session timed out. Enter the authenticator code to continue."
@@ -5842,11 +5913,13 @@ async function handle(req: Request, url: URL, cid: string): Promise<Response> {
     let code = "";
     let next = "/dashboard/";
     let csrfToken = "";
+    let remember = false;
     try {
       const form = await req.formData();
       code = String(form.get("code") ?? "").trim();
       next = safeOpsNext(String(form.get("next") ?? ""));
       csrfToken = String(form.get("csrf") ?? "");
+      remember = rememberDeviceRequested(form.get("remember"));
     } catch {
       return problem(400, "invalid-request-body", "Expected a form body.");
     }
@@ -5903,7 +5976,31 @@ async function handle(req: Request, url: URL, cid: string): Promise<Response> {
         accessSub: identity.sub,
         totpAt: new Date().toISOString(),
       });
-      return opsRedirect(next, opsSessionCookie(issued.session_token, issued.expires_in_seconds));
+      const cookies = [opsSessionCookie(issued.session_token, issued.expires_in_seconds)];
+      if (remember && staff.totpConfirmedAt) {
+        try {
+          const trusted = await opsContext.devices.issue({
+            email: staff.email,
+            totpConfirmedAt: staff.totpConfirmedAt,
+            userAgent: req.headers.get("user-agent"),
+            ttlSeconds: OPS_DEVICE_TTL_SECONDS,
+          });
+          cookies.push(opsDeviceCookie(trusted.token));
+        } catch (error) {
+          console.warn("[ops-device] issue failed:", (error as Error).message);
+        }
+      } else {
+        const presented = readCookie(req.headers.get("cookie"), OPS_DEVICE_COOKIE);
+        if (presented) {
+          try {
+            await opsContext.devices.revokeByToken(presented);
+          } catch (error) {
+            console.warn("[ops-device] revoke failed:", (error as Error).message);
+          }
+          cookies.push(clearOpsDeviceCookie());
+        }
+      }
+      return opsRedirect(next, cookies);
     }
 
     const failure = await opsContext.staff.registerFailure(staff.email);
