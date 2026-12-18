@@ -1407,3 +1407,35 @@ active_changes:
       mercur-admin-C3enabkF.js verified with new flow/route markers; old copy absent; api+worker
       healthy, no errors; public api/web 200; ops login 302; no production DB writes for QC.
     followup_qc: 104-pass-0-fail-4-info (108 checks); admin_tests 18-pass; admin_build pass
+
+- change_id: CHG-121
+  status: preview-verified-awaiting-deploy-approval
+  approval_required: true
+  implementation_authorized: true
+  production_release_authorized: false
+  approved_by: human-requester
+  approved_at_utc: '2026-12-18'
+  approval_source: chat-can-implement-p0-p1-p2-and-qc-flows
+  scope: product-studio-variant-ux-p0-p1-p2
+  related: [CHG-120, CHG-111]
+  lane: E
+  proposal: client-projects/client101/changes/CHG-121.yaml
+  evidence: client-projects/client101/evidence/CHG-121/product-variant-ux-p0-p1-p2.md
+  implementation_commit: 00d31e96
+  qc:
+    api_typecheck: pass
+    api_unit_tests: 140-pass-13-files
+    admin_typecheck: pass
+    admin_tests: 25-pass-4-files
+    admin_build: pass
+    playwright_product_variant_checks: 36-total-35-pass-0-fail-1-info
+    playwright_category_regression: 108-total-104-pass-0-fail-4-info
+    page_errors: 0
+    unhandled_rejections: 0
+    screenshots_reviewed: yes
+    disposable_real_api_db_rehearsal: 50-pass-0-fail
+    rehearsal_stack_removed: true
+    production_modified_by_rehearsal: false
+  production_release:
+    status: pending-human-approval
+    note: needs rebuilt bazarbee-prod-medusa image (admin bundle + API routes/lib); prod untouched
