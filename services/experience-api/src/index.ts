@@ -5799,6 +5799,19 @@ async function handle(req: Request, url: URL, cid: string): Promise<Response> {
   }
 
   // POST /v1/ops/totp/verify — verify TOTP or a recovery code and issue the ops session.
+  // A GET to the form action happens when a Cloudflare Access session expires mid-login, when
+  // the URL is opened directly, or from a stale bookmark. Send the operator back to the login
+  // form (preserving a safe `next` target) instead of returning a bare JSON 404.
+  if (url.pathname === "/v1/ops/totp/verify" && req.method === "GET") {
+    const next = safeOpsNext(url.searchParams.get("next"));
+    const suffix = next && next !== "/dashboard" ? `?next=${encodeURIComponent(next)}` : "";
+    return opsRedirect(`/ops/login${suffix}`);
+  }
+
+  if (url.pathname === "/v1/ops/totp/enroll" && req.method === "GET") {
+    return opsRedirect("/ops/enroll");
+  }
+
   if (url.pathname === "/v1/ops/totp/verify" && req.method === "POST") {
     if (!opsContext) return problem(404, "not-found");
     if (!sameOriginPost(req)) {
