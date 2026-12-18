@@ -69,6 +69,11 @@ import {
   receiptRequiresApproval,
 } from "./finance/cod-approvals.js";
 import {
+  buildOpeningJournalPayload,
+  parseOpeningStockCsv,
+  parseOpeningTrialBalanceCsv,
+} from "./finance/opening-balances.js";
+import {
   buildAgeingReport,
   parseTrytonDate,
   parseTrytonMinor,
@@ -12438,6 +12443,85 @@ ${input.body}
     } catch (error) {
       return problem(502, "voucher-read-failed", (error as Error).message);
     }
+  }
+
+  // ---- Opening stock (0.2) and opening trial balance (0.5) previews ----
+
+  if (url.pathname === "/v1/admin/inventory/opening-stock/preview" && req.method === "POST") {
+    const operator = await requireAnyRole(req, ["erp_operator", "finance_operator", "super_admin"]);
+    if ("response" in operator) return operator.response;
+    let body: Record<string, unknown>;
+    try {
+      body = (await req.json()) as Record<string, unknown>;
+    } catch {
+      return problem(400, "invalid-request-body", "Expected a JSON body.");
+    }
+    const content = typeof body.content === "string" ? body.content : "";
+    if (!content.trim()) return problem(422, "content-required", "CSV content is required.");
+    if (content.length > 2_000_000) {
+      return problem(413, "content-too-large", "Opening stock CSV is limited to 2 MB.");
+    }
+    const defaultCompanyName =
+      typeof body.default_company_name === "string" && body.default_company_name.trim()
+        ? body.default_company_name.trim()
+        : undefined;
+    const preview = parseOpeningStockCsv(
+      content,
+      defaultCompanyName ? { defaultCompanyName } : {},
+    );
+    return json({
+      preview,
+      test_data: config.environment !== "production",
+      correlation_id: cid,
+    });
+  }
+
+  if (url.pathname === "/v1/admin/finance/opening-balances/preview" && req.method === "POST") {
+    const operator = await requireAnyRole(req, ["finance_operator", "super_admin"]);
+    if ("response" in operator) return operator.response;
+    let body: Record<string, unknown>;
+    try {
+      body = (await req.json()) as Record<string, unknown>;
+    } catch {
+      return problem(400, "invalid-request-body", "Expected a JSON body.");
+    }
+    const content = typeof body.content === "string" ? body.content : "";
+    if (!content.trim()) return problem(422, "content-required", "CSV content is required.");
+    if (content.length > 2_000_000) {
+      return problem(413, "content-too-large", "Opening trial balance CSV is limited to 2 MB.");
+    }
+    const preview = parseOpeningTrialBalanceCsv(content);
+    const company =
+      typeof body.company === "string" && body.company.trim() ? body.company.trim() : "BazarBee India";
+    const journal =
+      typeof body.journal === "string" && body.journal.trim() ? body.journal.trim() : "MISC";
+    const dateRaw = typeof body.date === "string" && body.date.trim() ? body.date.trim() : indiaDate();
+    const date = validIsoDate(dateRaw);
+    if (!date) return problem(422, "invalid-date", "date must be a valid YYYY-MM-DD date.");
+    const description = typeof body.description === "string" ? body.description.trim() : "";
+    let journalPayload: Record<string, unknown> | null = null;
+    let journalErrors: string[] = [];
+    if (preview.errors.length === 0) {
+      const built = buildOpeningJournalPayload({
+        company,
+        journal,
+        date,
+        description,
+        lines: preview.lines,
+      });
+      journalPayload = built.payload ?? null;
+      journalErrors = built.errors;
+    }
+    return json({
+      preview,
+      journal: journalPayload,
+      journal_errors: journalErrors,
+      company,
+      journal_code: journal,
+      date,
+      test_data: config.environment !== "production",
+      correlation_id: cid,
+    });
   }
 
   // Outbox monitor: list posting failures / queue state for the finance operator.
