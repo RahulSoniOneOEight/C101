@@ -1,5 +1,5 @@
 change_id: CHG-121
-revision: 1
+revision: 2
 status: preview-verified-awaiting-deploy-approval
 request: >-
   Implement the P0, P1 and P2 product-catalogue variant UX improvements (governed Add variant on
@@ -30,6 +30,8 @@ scope_lock:
   - services/backend/apps/admin/src/routes/product-studio/studio-form.tsx
   - services/backend/apps/admin/src/routes/product-studio/variant-model.ts
   - services/backend/apps/admin/tests/product-variant-model.test.ts
+  - services/backend/apps/vendor/src/routes/product-studio/studio-form.tsx
+  - services/backend/apps/vendor/src/routes/product-studio/variant-model.ts
   - docs/implementation/product-variant-management.md
   - client-projects/client101/changes/CHG-121.yaml
   - client-projects/client101/evidence/CHG-121/product-variant-ux-p0-p1-p2.md
@@ -37,20 +39,22 @@ scope_lock:
 
 outcome:
   p0:
-    - Governed Add variant on published/offered products: new dialog + POST /admin/buildkart/product-studio/:id/variants (and vendor counterpart) creates the variant, seller offer + inventory item (studio default stock), and an audited Activity entry; existing variants/SKUs/removals stay locked. Existing offer seller preselected; placeholder names/SKUs/details validated client and server; duplicate SKU maps inline.
+    - Governed Add variant on published/offered products: new dialog + POST /admin/buildkart/product-studio/:id/variants (and vendor counterpart) creates the variant, seller offer + inventory item with zero stock (no inventory level provisioned), and an audited Activity entry; existing variants/SKUs/removals stay locked. Existing offer seller preselected in admin; vendor modal uses own seller. Placeholder names/SKUs/details validated client and server; duplicate SKU maps inline.
     - Pre-publish warning on new products: Variants callout + toolbar helper explain that saving publishes immediately and locks variant structure and SKUs.
-    - Actionable lock UX: banner derives exact trigger (published, 1 seller offer, etc.), explains editable fields and Add variant path; disabled Add variant and locked SKU/seller inputs have plain-language reasons and aria hints.
+    - Actionable lock UX: banner derives exact trigger (published, 1 seller offer, etc.), explains editable fields and Add variant path, and states that unpublishing does not remove seller offers so existing SKUs stay locked; disabled Add variant and locked SKU/seller inputs have plain-language reasons and aria hints.
   p1:
     - Optional option axes (up to 3, max 100 combinations) with Generate variants producing editable rows with readable names (e.g., 25 kg / OPC 43) and preserved matching data; plain-language read-only option summary replaces developer jargon.
-    - Upgraded variants table: thumbnail, Variant rename warning, SKU, Seller, Stock (ATP via inventory summary), B2C price, B2B/MOQ, Status badge with reason, accessible Edit action (aria-label/aria-expanded/aria-controls).
-    - Bulk actions for unlocked direct rows: row/select-all checkboxes, Apply seller, Duplicate selected (disabled for option rows), Remove selected (keeps at least one), Clear selection.
+    - Upgraded variants table: thumbnail, inline-editable Variant name + rename warning, SKU (inline-editable on unlocked rows, locked text elsewhere), Seller, Stock (ATP via inventory summary), B2C price, B2B/MOQ, Status badge with reason, accessible Edit action (aria-label/aria-expanded/aria-controls), row-click opens the editor (interactive controls excluded).
+    - Bulk actions for unlocked rows: row/select-all checkboxes, Apply seller (admin), Duplicate selected (disabled for option rows), Remove selected (keeps at least one), Clear selection.
     - Placeholder variant names removed: new rows start unnamed; save requires customer-facing name and details; backend rejects placeholder/empty names on new products and live add; legacy Default rows show rename warning and block save; shared placeholder rule in guard + admin model.
     - Seller reassignment locked in UI and server-side on published/offered products (409).
   p2:
-    - Cleaned section hierarchy (removed duplicate inner heading/count; lock notice by toolbar; help line under Add variant).
+    - Cleaned section hierarchy (removed duplicate inner heading/count; lock notice by toolbar; compact status strip with Published/Not saved, variant count, priced offers and structure state; help line under Add variant).
     - Variant/SKU additions recorded in Activity (variant_added detail + note).
-    - Duplicate as new product header action clones a new-product draft at /products/new?view=variants with copy title and blank SKUs/barcodes.
+    - Duplicate as new product header action clones a new-product draft at /products/new?view=variants with copy title and blank SKUs/barcodes (admin + vendor).
+    - Vendor/seller panel parity: variant UX ported to apps/vendor product-studio studio-form with shared endpoint.
     - Accessible dialog (role=dialog, aria-modal, labelled title, Escape/backdrop close), variant-specific checkbox/action names, described-by help.
+    - Decision recorded: destructive variant changes (remove/SKU/seller/options) stay locked in P0 minimum-viable scope; no automated approval-queue change request (separate governed archive/transfer design required).
     - Docs: product-variant-management.md flow guide + Shopify benchmark + residual limits.
 
 verification_plan:
@@ -64,19 +68,22 @@ preview_result:
   api_typecheck: pass
   api_unit_tests_all_lib: 140-pass-13-files (452 expects)
   admin_typecheck: pass
-  admin_tests: 25-pass-4-files (64 expects)
-  admin_build: pass (mercur-admin-B5WvDRa3.js 8.50 MB)
-  playwright_product_variant_qc: 35-pass-0-fail-1-info (36 checks)
+  admin_tests: 25-pass-4-files (65 expects)
+  admin_build: pass (mercur-admin-DRdUD-Jn.js 8,504,734 bytes)
+  vendor_typecheck: pass
+  vendor_build: pass (mercur-vendor-tnC9D1kd.js 7,659,457 bytes)
+  playwright_product_variant_qc: 39-pass-0-fail-1-info (40 checks)
+  playwright_vendor_variant_qc: 19-pass-0-fail (19 checks)
   playwright_category_regression: 104-pass-0-fail-4-info (108 checks)
   page_errors: 0
   unhandled_rejections: 0
   screenshots_reviewed: yes
-  disposable_real_api_db_rehearsal: 50-pass-0-fail
+  disposable_real_api_db_rehearsal: 51-pass-0-fail (zero stock verified in DB)
   rehearsal_stack_removed: true
   production_modified_by_rehearsal: false
 production_release:
   status: pending-human-approval
   note: >-
-    Needs a rebuilt bazarbee-prod-medusa image (admin bundle + API routes/lib) and explicit human
-    approval. Production was not modified by this change.
+    Needs a rebuilt bazarbee-prod-medusa image (admin bundle + vendor bundle + API routes/lib) and
+    explicit human approval. Production was not modified by this change.
 evidence: client-projects/client101/evidence/CHG-121/product-variant-ux-p0-p1-p2.md
