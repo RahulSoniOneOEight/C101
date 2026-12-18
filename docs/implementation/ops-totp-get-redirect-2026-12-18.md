@@ -88,3 +88,21 @@ POST /v1/ops/totp/enroll (no CF identity) -> 401 access-required JSON
 External https://ops.gobazarbee.com/* (no CF cookie) -> 302 Cloudflare Access login
 ```
 
+## Login smoothness follow-ups (commit `297e3ba8`, image `bazarbee-prod-experience-api:297e3ba8-opsfix2`)
+
+- `POST /v1/ops/totp/verify`: if a valid ops session already exists for the Cloudflare
+  identity (second tab / double submit after another attempt succeeded), redirect straight to
+  `next` instead of answering 401 "code already used". Removes the stale-tab 401 seen at
+  14:38:24 UTC.
+- `GET /v1/ops/totp/verify` → `303 /ops/login?notice=refreshed` and the login page shows a
+  green notice ("Your sign-in was refreshed after the session timed out. Enter the authenticator
+  code to continue.") when a `next` target exists it is preserved.
+- Default `next` is `/dashboard/` (was `/dashboard`), removing one 301 hop through nginx.
+- Live check after deploy:
+  `GET /v1/ops/totp/verify -> 303 /ops/login?notice=refreshed`;
+  `GET /v1/ops/totp/verify?next=/ops/staff -> 303 /ops/login?notice=refreshed&next=%2Fops%2Fstaff`;
+  `GET /v1/ops/totp/enroll -> 303 /ops/enroll`; POST verify without CF identity -> 401 access-required.
+- Ops session TTL default remains 8 hours (`OPS_SESSION_TTL_SECONDS`). Cloudflare Access session
+  duration is a Cloudflare Zero Trust policy setting (not changed here).
+
+
