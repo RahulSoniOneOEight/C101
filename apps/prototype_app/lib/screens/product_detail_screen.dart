@@ -177,8 +177,14 @@ class _ProductDetailState extends ConsumerState<_ProductDetail> {
             const SizedBox(height: AgencySpacing.sm),
             _priceRow(context, selectedVariant, selected),
             _availability(context, selectedVariant),
-            if (pickupSku.isNotEmpty && buyerPincode != null)
-              PickupAvailabilityLine(sku: pickupSku, pincode: buyerPincode),
+            if (product.fulfilment.allowsPickup &&
+                pickupSku.isNotEmpty &&
+                buyerPincode != null)
+              PickupAvailabilityLine(
+                sku: pickupSku,
+                pincode: buyerPincode,
+                sellerId: selected?.id,
+              ),
             const SizedBox(height: AgencySpacing.md),
             if (variants.isNotEmpty) ...<Widget>[
               _variantSection(context, variants, selectedVariant),
@@ -191,7 +197,11 @@ class _ProductDetailState extends ConsumerState<_ProductDetail> {
                 unitPrice: effectivePrice,
                 priceAvailable: effectivePrice != null),
             const SizedBox(height: AgencySpacing.md),
-            const FulfilmentPromiseCard(),
+            FulfilmentPromiseCard(
+              fulfilment: product.fulfilment,
+              sku: pickupSku.isNotEmpty ? pickupSku : null,
+              sellerId: selected?.id,
+            ),
             const SizedBox(height: AgencySpacing.lg),
             _keySpecs(context, selectedVariant),
             const SizedBox(height: AgencySpacing.lg),

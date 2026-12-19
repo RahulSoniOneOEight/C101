@@ -1444,18 +1444,18 @@ active_changes:
     note: needs rebuilt bazarbee-prod-medusa image (admin bundle + vendor bundle + API routes/lib); prod untouched
 
 - change_id: CHG-122
-  status: phase-1-2-implemented-qc-passed-awaiting-phase-3-and-deploy-approval
+  status: phase-1-3-implemented-qc-passed-awaiting-staging-rehearsal-and-deploy-approval
   approval_required: true
   implementation_authorized: true
   production_release_authorized: false
   approved_by: human-requester
   approved_at_utc: '2026-12-19'
-  approval_source: chat-complete-phase-1-and-phase-2-and-qc
-  scope: product-fulfilment-modes-phase-1-2
+  approval_source: chat-complete-phase-1-and-phase-2-and-qc + chat-complete-phase-3-and-qc
+  scope: product-fulfilment-modes-phase-1-3
   related: [CHG-121, CHG-120]
   lane: E
   proposal: client-projects/client101/changes/CHG-122.yaml
-  evidence: client-projects/client101/evidence/CHG-122/product-fulfilment-modes-phase1-2.md
+  evidence: client-projects/client101/evidence/CHG-122/product-fulfilment-modes-phase1-3.md
   plan: docs/implementation/product-fulfilment-modes-plan.md
   qc:
     api_typecheck: pass
@@ -1468,6 +1468,13 @@ active_changes:
     vendor_typecheck: pass
     vendor_build: pass (mercur-vendor-JT7AJ70V.js)
     web_typecheck: pass
+    web_tests: 8-pass-0-fail (node --test tests)
+    web_build: pass (next build)
+    web_browser_qc: 55-pass-0-fail (Playwright production web build + mock Experience API; PDP pickup/delivery/both, pickup-only and delivery-only COD orders, Trade PDP, mobile overflow, no leakage)
+    flutter_analyze: pass (0 issues)
+    flutter_tests: 348-pass-0-fail (17 new fulfilment tests)
+    flutter_web_build: pass (flutter build web --release)
+    screenshots_reviewed: web checkout pickup_only, mobile PDP pickup_only, order confirmed pickup
     disposable_real_api_db_qc:
       phase_1: 101-pass-1-harness-assertion-typo (verified corrected separately)
       vendor_studio: 16-pass-0-fail
@@ -1478,5 +1485,5 @@ active_changes:
     rehearsal_stack_removed: true
     production_modified_by_rehearsal: false
   production_release:
-    status: pending-phase-3-and-human-approval
-    note: Phase 3 web/Flutter UI + staging seed/rollback rehearsal remain; production untouched
+    status: pending-human-approval
+    note: Staging pickup-point seeding/rollback rehearsal and deploy approval remain; production untouched

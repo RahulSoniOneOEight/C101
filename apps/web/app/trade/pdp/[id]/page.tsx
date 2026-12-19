@@ -184,7 +184,11 @@ export default async function TradePdpPage({
           <p className="trade-card-delivery">{delivery}</p>
 
           <TradePricingPanel product={pricedProduct} />
-          <ProductFulfilment />
+          <ProductFulfilment
+            sku={offer?.sku ?? null}
+            sellerId={offer?.seller_id ?? null}
+            fulfilment={product.fulfilment ?? null}
+          />
           <div className="trade-pdp-actions">
             <DiscussProductButton
               title={product.title}

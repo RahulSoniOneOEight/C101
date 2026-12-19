@@ -7,6 +7,10 @@ import { useCart } from "@/lib/cart";
 import { deliveryChangeEventName, readDeliveryAddress } from "@/lib/delivery";
 import { readPromoCode, writePromoCode } from "@/lib/promo-code";
 import type { CartQuote } from "@/lib/experience-api";
+import {
+  fulfilmentStatusMessage,
+  type FulfilmentMethod,
+} from "@/lib/fulfilment";
 import { ProductImage } from "../components/product-image";
 
 type State =
@@ -99,6 +103,12 @@ export function CheckoutForm({
     paymentMode === "cod" ? "cod" : "razorpay",
   );
   const [fulfilment, setFulfilment] = useState<"delivery" | "pickup">("delivery");
+  const [unavailableModes, setUnavailableModes] = useState<{
+    delivery?: string;
+    pickup?: string;
+  }>({});
+  const unavailableModesRef = useRef<{ delivery?: string; pickup?: string }>({});
+  const [modeNotice, setModeNotice] = useState<string | null>(null);
   const [postalCode, setPostalCode] = useState("302001");
   const [city, setCity] = useState("Jaipur");
   const [quote, setQuote] = useState<QuoteState>({ status: "idle" });
@@ -142,11 +152,18 @@ export function CheckoutForm({
     if (saved) setAppliedPromo(saved);
   }, []);
 
+  // A new basket starts with a clean fulfilment-availability slate.
+  useEffect(() => {
+    unavailableModesRef.current = {};
+    setUnavailableModes({});
+    setModeNotice(null);
+  }, [linesKey]);
+
   // Load an authoritative quote (subtotal, automatic discount, delivery, total) from the API.
   useEffect(() => {
     if (!ready || items.length === 0 || !cartChannel) return;
     // Keep the last valid quote while a six-digit postal code is being typed.
-    if (fulfilment === "delivery" && !/^\d{6}$/.test(postalCode)) return;
+    if (!/^\d{6}$/.test(postalCode)) return;
     const controller = new AbortController();
     const timer = window.setTimeout(async () => {
       setQuote({ status: "loading" });
@@ -167,12 +184,17 @@ export function CheckoutForm({
             fulfilment,
           }),
         });
-        const data = (await response.json()) as CartQuote & { error?: string };
+        const data = (await response.json()) as CartQuote & {
+          error?: string;
+          code?: string | null;
+        };
         if (!response.ok) {
           const failure = new Error(data.error ?? "Could not calculate the order total.") as Error & {
             status?: number;
+            code?: string | null;
           };
           failure.status = response.status;
+          failure.code = data.code ?? null;
           throw failure;
         }
         setQuote({ status: "ready", data });
@@ -180,7 +202,25 @@ export function CheckoutForm({
         if ((error as Error).name === "AbortError") return;
         const message = (error as Error).message;
         const status = (error as Error & { status?: number }).status;
-        if (appliedPromo && status === 400) {
+        const code = (error as Error & { code?: string | null }).code ?? null;
+        const currentMode: FulfilmentMethod = fulfilment;
+        const otherMode: FulfilmentMethod =
+          currentMode === "delivery" ? "pickup" : "delivery";
+        const blockedMode: FulfilmentMethod | null =
+          code === "delivery-not-eligible"
+            ? "delivery"
+            : code === "pickup-not-eligible"
+              ? "pickup"
+              : status === 400 && /pickup-only/i.test(message)
+                ? "delivery"
+                : status === 400 && /delivery-only/i.test(message)
+                  ? "pickup"
+                  : null;
+        if (
+          appliedPromo &&
+          status === 400 &&
+          blockedMode === null
+        ) {
           // The server rejected the code and kept the existing offer. Surface the reason and
           // re-quote without the rejected code. A transport/service failure must not be blamed
           // on the code, so only a 400 rejection clears it.
@@ -189,6 +229,23 @@ export function CheckoutForm({
           setAppliedPromo("");
           setQuote({ status: "loading" });
           return;
+        }
+        if (blockedMode) {
+          const nextUnavailable = {
+            ...unavailableModesRef.current,
+            [blockedMode]: message,
+          };
+          unavailableModesRef.current = nextUnavailable;
+          setUnavailableModes(nextUnavailable);
+          // One mode per cart: show the sole permitted mode automatically when
+          // the other mode is rejected for the basket's products.
+          if (blockedMode === currentMode && !nextUnavailable[otherMode]) {
+            setFulfilment(otherMode);
+            setModeNotice(
+              `${blockedMode === "delivery" ? "Delivery" : "Pickup"} is not available for this cart. Showing ${otherMode} instead.`,
+            );
+            return;
+          }
         }
         setQuote({ status: "error", message });
       }
@@ -205,12 +262,40 @@ export function CheckoutForm({
 
   const quoted = quote.status === "ready" ? quote.data : null;
   const singleSeller =
-    quoted?.pickupEligible ??
-    (typeof quoted?.sellerCount === "number"
+    typeof quoted?.sellerCount === "number"
       ? quoted.sellerCount <= 1
-      : sellerNames.length <= 1);
+      : sellerNames.length <= 1;
+  const deliveryStatus = quoted?.fulfilment?.delivery ?? null;
+  const pickupStatus = quoted?.fulfilment?.pickup ?? null;
+  const deliveryBlockedMessage =
+    (deliveryStatus && !deliveryStatus.eligible
+      ? fulfilmentStatusMessage("delivery", deliveryStatus)
+      : null) ??
+    unavailableModes.delivery ??
+    null;
+  const pickupBlockedServerMessage =
+    pickupStatus && pickupStatus.status === "ineligible"
+      ? fulfilmentStatusMessage("pickup", pickupStatus)
+      : null;
+  const pickupBlockedMessage =
+    pickupBlockedServerMessage ?? unavailableModes.pickup ?? null;
+  const quotedDeliveryEligible = quoted
+    ? deliveryStatus
+      ? deliveryStatus.eligible
+      : quoted.deliveryEligible !== false
+    : null;
+  const quotedPickupEligible = quoted
+    ? pickupStatus
+      ? pickupStatus.eligible || pickupStatus.status === "requires_pincode"
+      : Boolean(quoted.pickupEligible)
+    : null;
+  const deliveryAvailable =
+    quotedDeliveryEligible !== false && !unavailableModes.delivery;
+  const pickupPaymentAvailable = paymentMode !== "simulated";
   const pickupAvailable =
-    singleSeller && paymentMode !== "simulated" && cartChannel === "b2c";
+    pickupPaymentAvailable &&
+    !unavailableModes.pickup &&
+    (quoted ? quotedPickupEligible === true : singleSeller);
   const summarySubtotal = quoted?.subtotal ?? subtotalMinor;
   const summaryCurrency = quoted?.currency ?? currency;
   const autoPromotion =
@@ -744,14 +829,23 @@ export function CheckoutForm({
               role="radio"
               aria-checked={fulfilment === "delivery"}
               className={`payment-choice option${fulfilment === "delivery" ? " selected" : ""}`}
-              onClick={() => setFulfilment("delivery")}
+              onClick={() => {
+                if (!deliveryAvailable) return;
+                setFulfilment("delivery");
+                setModeNotice(null);
+              }}
+              disabled={!deliveryAvailable}
             >
               <span className="payment-radio" aria-hidden="true">
                 {fulfilment === "delivery" ? "●" : "○"}
               </span>
               <div>
                 <strong>Delivery</strong>
-                <p>Delivered to your address in 3–5 business days.</p>
+                <p>
+                  {deliveryAvailable
+                    ? "Delivered to your address in 3–5 business days."
+                    : (deliveryBlockedMessage ?? "Not available for items in this cart.")}
+                </p>
               </div>
               {fulfilment === "delivery" ? <span className="status-pill">Selected</span> : null}
             </button>
@@ -761,7 +855,9 @@ export function CheckoutForm({
               aria-checked={fulfilment === "pickup"}
               className={`payment-choice option${fulfilment === "pickup" ? " selected" : ""}`}
               onClick={() => {
-                if (pickupAvailable) setFulfilment("pickup");
+                if (!pickupAvailable) return;
+                setFulfilment("pickup");
+                setModeNotice(null);
               }}
               disabled={!pickupAvailable}
             >
@@ -771,32 +867,60 @@ export function CheckoutForm({
               <div>
                 <strong>Pickup from the seller</strong>
                 <p>
-                  {singleSeller
+                  {pickupAvailable
                     ? `Collect from ${pickupSeller}. Pay by cash or UPI at pickup.`
-                    : "Available when every item is from one seller."}
+                    : (pickupBlockedMessage ??
+                      (!pickupPaymentAvailable
+                        ? "Pickup needs pay-at-pickup, which is enabled on the live store."
+                        : !singleSeller
+                          ? "Available when every item is from one seller."
+                          : "Pickup is not available for this cart."))}
                 </p>
               </div>
               {fulfilment === "pickup" ? <span className="status-pill">Selected</span> : null}
             </button>
           </div>
-          {!singleSeller ? (
+          {modeNotice ? (
+            <p className="field-hint" role="status" data-testid="fulfilment-mode-notice">
+              {modeNotice}
+            </p>
+          ) : null}
+          {!deliveryAvailable && deliveryBlockedMessage ? (
+            <p className="field-hint" data-testid="delivery-unavailable-reason">
+              Delivery unavailable: {deliveryBlockedMessage}
+            </p>
+          ) : null}
+          {!pickupAvailable && pickupBlockedMessage ? (
+            <p className="field-hint" data-testid="pickup-unavailable-reason">
+              Pickup unavailable: {pickupBlockedMessage}
+            </p>
+          ) : null}
+          {!singleSeller && pickupAvailable ? (
             <p className="field-hint">
               Pickup is available only when every item in your cart is from one seller. Remove
               items from other sellers to use pickup.
             </p>
           ) : null}
-          {singleSeller && paymentMode === "simulated" ? (
+          {singleSeller && paymentMode === "simulated" && !pickupBlockedMessage ? (
             <p className="field-hint">
               Pickup needs pay-at-pickup, which is enabled on the live store.
             </p>
           ) : null}
           {fulfilment === "pickup" ? (
             <div className="notice">
-              <strong>Pickup from {quoted?.pickup?.pointName ?? pickupSeller}</strong>
+              <strong>
+                {quoted?.pickup?.pointName
+                  ? `Pickup from ${quoted.pickup.pointName}`
+                  : `Pickup from ${pickupSeller}`}
+              </strong>
               <p>
                 {quoted?.pickup
                   ? `${quoted.pickup.pointName ? `${quoted.pickup.pointName} · ` : ""}${quoted.pickup.city}, ${quoted.pickup.state} ${quoted.pickup.postalCode} · ${quoted.pickup.hours}. ${quoted.pickup.addressNote}`
-                  : "The seller will share the exact pickup address after order confirmation."}{" "}
+                  : quote.status === "loading"
+                    ? `Checking pickup availability for ${postalCode}…`
+                    : quote.status === "error"
+                      ? `Pickup could not be confirmed for ${postalCode}: ${quote.message}`
+                      : "The seller will share the exact pickup address after order confirmation."}{" "}
                 Pay by cash or UPI when you collect.
               </p>
             </div>
@@ -851,6 +975,24 @@ export function CheckoutForm({
               <label>
                 Last name
                 <input name="lastName" required autoComplete="family-name" placeholder="Buyer" />
+              </label>
+              <label className="form-span">
+                Pickup pincode
+                <input
+                  name="postalCode"
+                  required
+                  inputMode="numeric"
+                  pattern="\d{6}"
+                  autoComplete="postal-code"
+                  placeholder="327001"
+                  value={postalCode}
+                  onChange={(event) =>
+                    setPostalCode(event.target.value.replace(/\D/g, "").slice(0, 6))
+                  }
+                />
+                <span className="field-hint">
+                  Used to find the pickup point serving you. Change it to check another pincode.
+                </span>
               </label>
             </div>
           </div>
@@ -1072,7 +1214,9 @@ export function CheckoutForm({
           disabled={
             state.status === "busy" ||
             !cartChannel ||
-            (fulfilment === "pickup" && !pickupAvailable)
+            (fulfilment === "pickup" && !pickupAvailable) ||
+            (fulfilment === "delivery" && !deliveryAvailable) ||
+            (!pickupAvailable && !deliveryAvailable)
           }
         >
           {state.status === "busy"

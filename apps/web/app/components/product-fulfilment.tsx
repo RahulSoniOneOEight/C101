@@ -7,6 +7,12 @@ import {
   readDeliveryAddress,
   type DeliveryAddress,
 } from "@/lib/delivery";
+import {
+  defaultFulfilmentMethod,
+  pickupAvailabilityMessage,
+  productFulfilmentSummary,
+  type ProductFulfilmentSummary,
+} from "@/lib/fulfilment";
 
 type Mode = "delivery" | "pickup";
 type PromiseState =
@@ -24,18 +30,30 @@ type PickupPointView = {
 
 type PickupState =
   | { status: "loading" }
-  | { status: "ready"; available: boolean; point: PickupPointView | null }
+  | {
+      status: "ready";
+      available: boolean;
+      point: PickupPointView | null;
+      message: string | null;
+      needsPincode?: boolean;
+    }
   | { status: "error" };
 
 export function ProductFulfilment({
   sku,
   sellerId,
+  fulfilment,
 }: {
   sku?: string | null;
   sellerId?: string | null;
+  fulfilment?: Partial<ProductFulfilmentSummary> | null;
 } = {}) {
+  const policy = productFulfilmentSummary(fulfilment);
+  const misconfigured = Boolean(policy.configuration_error);
+  const deliveryAllowed = policy.allows_delivery;
+  const pickupAllowed = policy.allows_pickup;
   const [address, setAddress] = useState<DeliveryAddress>(DEFAULT_DELIVERY);
-  const [mode, setMode] = useState<Mode>("delivery");
+  const [mode, setMode] = useState<Mode>(() => defaultFulfilmentMethod(policy));
   const [promise, setPromise] = useState<PromiseState>({ status: "loading" });
   const [pickup, setPickup] = useState<PickupState>({ status: "loading" });
 
@@ -51,8 +69,15 @@ export function ProductFulfilment({
     };
   }, []);
 
+  // A product with only one permitted fulfilment mode always shows that mode.
   useEffect(() => {
-    if (mode !== "delivery") return;
+    if (misconfigured) return;
+    if (!deliveryAllowed && pickupAllowed) setMode("pickup");
+    else if (!pickupAllowed && deliveryAllowed) setMode("delivery");
+  }, [deliveryAllowed, pickupAllowed, misconfigured]);
+
+  useEffect(() => {
+    if (!deliveryAllowed || mode !== "delivery") return;
     const controller = new AbortController();
     setPromise({ status: "loading" });
     fetch(`/api/serviceability?postcode=${encodeURIComponent(address.pincode)}`, {
@@ -77,18 +102,29 @@ export function ProductFulfilment({
         setPromise({ status: "error" });
       });
     return () => controller.abort();
-  }, [address.pincode, mode]);
+  }, [address.pincode, deliveryAllowed, mode]);
 
   // Pickup coverage is resolved against the buyer's pincode, so it only runs
   // when the pickup tab is open. A failure never blocks the product page.
   useEffect(() => {
-    if (mode !== "pickup") return;
-    if (!sku && !sellerId) {
-      setPickup({ status: "ready", available: false, point: null });
+    if (!pickupAllowed || mode !== "pickup") return;
+    if (!/^\d{6}$/.test(address.pincode)) {
+      setPickup({
+        status: "ready",
+        available: false,
+        point: null,
+        message: "Enter a six-digit delivery pincode to check pickup availability.",
+        needsPincode: true,
+      });
       return;
     }
-    if (!/^\d{6}$/.test(address.pincode)) {
-      setPickup({ status: "ready", available: false, point: null });
+    if (!sku && !sellerId) {
+      setPickup({
+        status: "ready",
+        available: false,
+        point: null,
+        message: "Pickup availability is not available for this product.",
+      });
       return;
     }
     const controller = new AbortController();
@@ -103,6 +139,8 @@ export function ProductFulfilment({
       .then(async (response) => {
         const data = (await response.json()) as {
           available?: boolean;
+          reason?: string | null;
+          message?: string | null;
           point?: {
             name?: string;
             city?: string;
@@ -110,9 +148,20 @@ export function ProductFulfilment({
             pincode?: string;
             hours?: string;
           } | null;
-          error?: string;
         };
-        if (!response.ok) throw new Error(data.error ?? "Pickup could not be checked.");
+        if (!response.ok) {
+          if (response.status === 400) {
+            setPickup({
+              status: "ready",
+              available: false,
+              point: null,
+              message: data.message ?? "Enter a six-digit pincode to check pickup.",
+              needsPincode: true,
+            });
+            return;
+          }
+          throw new Error(data.message ?? "Pickup could not be checked.");
+        }
         const point = data.available && data.point ? data.point : null;
         setPickup({
           status: "ready",
@@ -126,6 +175,11 @@ export function ProductFulfilment({
                 hours: typeof point.hours === "string" ? point.hours : "",
               }
             : null,
+          message: point
+            ? null
+            : (typeof data.message === "string" && data.message.trim()
+                ? data.message
+                : pickupAvailabilityMessage(data.reason, address.pincode)),
         });
       })
       .catch((error) => {
@@ -133,32 +187,59 @@ export function ProductFulfilment({
         setPickup({ status: "error" });
       });
     return () => controller.abort();
-  }, [address.pincode, mode, sku, sellerId]);
+  }, [address.pincode, pickupAllowed, mode, sku, sellerId]);
+
+  if (misconfigured) {
+    return (
+      <div className="fulfilment-card" data-testid="product-fulfilment-misconfigured">
+        <div className="fulfilment-body">
+          <div>
+            <span className="eyebrow">Fulfilment</span>
+            <p className="fulfilment-note">
+              Fulfilment options are not available for this product right now. Please check back
+              later or contact support.
+            </p>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  const onlyOneMode = deliveryAllowed !== pickupAllowed;
 
   return (
-    <div className="fulfilment-card">
+    <div className="fulfilment-card" data-testid="product-fulfilment">
       <div className="fulfilment-tabs" role="tablist" aria-label="Fulfilment method">
-        <button
-          type="button"
-          role="tab"
-          aria-selected={mode === "delivery"}
-          className={mode === "delivery" ? "fulfilment-tab active" : "fulfilment-tab"}
-          onClick={() => setMode("delivery")}
-        >
-          Delivery
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={mode === "pickup"}
-          className={mode === "pickup" ? "fulfilment-tab active" : "fulfilment-tab"}
-          onClick={() => setMode("pickup")}
-        >
-          Pickup
-        </button>
+        {deliveryAllowed ? (
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mode === "delivery"}
+            className={mode === "delivery" ? "fulfilment-tab active" : "fulfilment-tab"}
+            onClick={() => setMode("delivery")}
+          >
+            Delivery
+          </button>
+        ) : null}
+        {pickupAllowed ? (
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mode === "pickup"}
+            className={mode === "pickup" ? "fulfilment-tab active" : "fulfilment-tab"}
+            onClick={() => setMode("pickup")}
+          >
+            Pickup
+          </button>
+        ) : null}
+        {onlyOneMode ? (
+          <span className="eyebrow" style={{ marginLeft: "auto", alignSelf: "center" }}>
+            {pickupAllowed ? "Pickup only" : "Delivery only"}
+          </span>
+        ) : null}
       </div>
 
-      {mode === "delivery" ? (
+      {mode === "delivery" && deliveryAllowed ? (
         <div className="fulfilment-body">
           <div>
             <span className="eyebrow">Deliver to</span>
@@ -168,11 +249,11 @@ export function ProductFulfilment({
             </strong>
             <p className="fulfilment-note">
               {promise.status === "loading"
-                ? "Checking delivery…"
+                ? "Checking delivery�?�"
                 : promise.status === "error"
                   ? "Delivery check unavailable. Confirm at checkout."
                   : promise.serviceable
-                    ? `Estimated in ${promise.etaDays} days · simulated staging promise`
+                    ? `Estimated in ${promise.etaDays} days A� simulated staging promise`
                     : "Delivery is not available for this pincode."}
             </p>
           </div>
@@ -189,20 +270,25 @@ export function ProductFulfilment({
           <div>
             <span className="eyebrow">Pickup point</span>
             {pickup.status === "loading" ? (
-              <p className="fulfilment-note">Checking pickup for {address.pincode}…</p>
+              <p className="fulfilment-note">Checking pickup for {address.pincode}�?�</p>
             ) : pickup.status === "ready" && pickup.available && pickup.point ? (
               <>
                 <strong>{pickup.point.name || address.city}</strong>
                 <p className="fulfilment-note">
-                  {pickup.point.city}, {pickup.point.state} {pickup.point.pincode} ·{" "}
+                  {pickup.point.city}, {pickup.point.state} {pickup.point.pincode} A�{" "}
                   {pickup.point.hours}. The seller shares the exact street address after
-                  order confirmation.
+                  order confirmation. Pay cash or UPI at pickup.
                 </p>
               </>
-            ) : (
+            ) : pickup.status === "error" ? (
               <p className="fulfilment-note">
-                Pickup is not available for {address.pincode || "this pincode"}. Choose delivery
-                or change your pincode.
+                Pickup check unavailable. Confirm at checkout or choose delivery.
+              </p>
+            ) : (
+              <p className="fulfilment-note" data-testid="pickup-unavailable-reason">
+                {pickup.status === "ready" && pickup.message
+                  ? pickup.message
+                  : `Pickup is not available for ${address.pincode || "this pincode"}.`}
               </p>
             )}
           </div>

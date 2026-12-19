@@ -1,6 +1,7 @@
 ﻿import 'package:agency_flutter_ui/agency_flutter_ui.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
@@ -48,6 +49,8 @@ class CheckoutScreen extends ConsumerStatefulWidget {
 
 class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
   final TextEditingController _emailController = TextEditingController();
+  final TextEditingController _pickupPincodeController =
+      TextEditingController();
 
   String? _selectedAddressId;
   bool _submitting = false;
@@ -67,7 +70,21 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
   @override
   void dispose() {
     _emailController.dispose();
+    _pickupPincodeController.dispose();
     super.dispose();
+  }
+
+  FulfilmentMode _effectiveMode(
+    FulfilmentPreference preference,
+    Cart? cart,
+  ) {
+    if (cart == null) return preference.mode;
+    if (preference.mode == FulfilmentMode.delivery) {
+      if (!cart.canDeliver && cart.canPickup) return FulfilmentMode.pickup;
+      return FulfilmentMode.delivery;
+    }
+    if (!cart.canPickup && cart.canDeliver) return FulfilmentMode.delivery;
+    return FulfilmentMode.pickup;
   }
 
   Future<void> _bootstrap() async {
@@ -91,6 +108,21 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
     if (start != null && preference.mode == FulfilmentMode.delivery) {
       _selectedAddressId = start.id;
       await _applyAddress(start, saveLast: false);
+    }
+    final defaultPin = normalisePincode(start?.pincode) ??
+        normalisePincode(ref.read(defaultAddressProvider)?.pincode);
+    if (defaultPin != null && _pickupPincodeController.text.trim().isEmpty) {
+      _pickupPincodeController.text = defaultPin;
+    }
+    // A pickup-only basket has no delivery mode: default to pickup and resolve
+    // its point for the saved pincode (or leave the pincode prompt visible).
+    final cart = ref.read(cartProvider).value;
+    if (cart != null && !cart.canDeliver && cart.canPickup) {
+      final pin = normalisePincode(_pickupPincodeController.text) ??
+          normalisePincode(ref.read(buyerPincodeProvider));
+      if (pin != null) {
+        await _selectPickup(pincode: pin);
+      }
     }
     if (mounted) setState(() => _bootstrapped = true);
   }
@@ -132,6 +164,8 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
       _selectedAddressId = address.id;
       _shippingError = null;
       _inlineError = null;
+      final pin = normalisePincode(address.pincode);
+      if (pin != null) _pickupPincodeController.text = pin;
     });
     if (saveLast) {
       await ref.read(lastCheckoutAddressProvider.notifier).set(address.id);
@@ -269,20 +303,36 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
   }
 
   String? _validate() {
+    final cart = ref.read(cartProvider).value;
+    final preference = ref.read(fulfilmentPreferenceProvider);
     final pickup =
-        ref.read(fulfilmentPreferenceProvider).mode == FulfilmentMode.pickup;
+        _effectiveMode(preference, cart) == FulfilmentMode.pickup;
     if (_checkoutEmail.isEmpty) {
       return 'Sign in again to place an order.';
     }
     if (pickup) {
-      if ((ref.read(cartProvider).value?.items.isEmpty ?? true)) {
+      if ((cart?.items.isEmpty ?? true)) {
         return 'Your cart is empty.';
+      }
+      if (cart != null && !cart.canPickup) {
+        return cart.pickupBlockedMessage ??
+            'Pickup is not available for this cart.';
+      }
+      final pin = normalisePincode(_pickupPincodeController.text) ??
+          normalisePincode(_resolveAddress(ref.read(addressesProvider))?.pincode) ??
+          normalisePincode(ref.read(buyerPincodeProvider));
+      if (cart?.pickupNeedsPincode == true && pin == null) {
+        return 'Enter a six-digit pickup pincode to check pickup.';
       }
       return null;
     }
+    if (cart != null && !cart.canDeliver) {
+      return cart.deliveryBlockedMessage ??
+          'Delivery is not available for this cart.';
+    }
     final address = _resolveAddress(ref.read(addressesProvider));
     if (address == null) return 'Select a delivery address to continue.';
-    final delivery = ref.read(cartProvider).value?.delivery;
+    final delivery = cart?.delivery;
     if (delivery == null || delivery.applied.isEmpty) {
       return 'Delivery could not be resolved for this address. Retry to continue.';
     }
@@ -380,11 +430,12 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
       setState(() => _inlineError = error);
       return;
     }
+    final cart = ref.read(cartProvider).value;
     final pickup =
-        ref.read(fulfilmentPreferenceProvider).mode == FulfilmentMode.pickup;
+        _effectiveMode(ref.read(fulfilmentPreferenceProvider), cart) ==
+            FulfilmentMode.pickup;
     final address = _resolveAddress(ref.read(addressesProvider));
     final email = _checkoutEmail;
-    final cart = ref.read(cartProvider).value;
     setState(() {
       _submitting = true;
       _inlineError = null;
@@ -396,19 +447,36 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
       final client = ref.read(experienceApiProvider);
 
       if (pickup) {
+        if (!cart.canPickup) {
+          throw StateError(cart.pickupBlockedMessage ??
+              'Pickup is not available for this cart.');
+        }
         if (cart.items.any((line) => (line.offerId ?? '').isEmpty)) {
           throw StateError(
               'Pickup needs the catalogue offer for every cart line.');
         }
         final contact = _pickupContact(address);
-        final pickupDetails = cart.pickup;
+        var pickupDetails = cart.pickup;
         // A pickup order still sends a valid city and six-digit pincode for the
-        // COD request. Prefer the buyer's address / the resolved point and keep
-        // the legacy values only as a last-resort fallback.
-        final pickupPincode = normalisePincode(address?.pincode) ??
+        // COD request. Prefer the entered pickup pincode, then the buyer's
+        // address / resolved point, and keep legacy values as a last resort.
+        final enteredPincode =
+            normalisePincode(_pickupPincodeController.text);
+        final pickupPincode = enteredPincode ??
+            normalisePincode(address?.pincode) ??
             normalisePincode(pickupDetails?.customerPincode) ??
             normalisePincode(pickupDetails?.postalCode) ??
             '327001';
+        if (cart.id.isNotEmpty &&
+            (pickupDetails == null ||
+                (enteredPincode != null &&
+                    enteredPincode !=
+                        normalisePincode(pickupDetails.customerPincode)))) {
+          final updated =
+              await client.applyPickup(cart.id, postalCode: pickupPincode);
+          await ref.read(cartProvider.notifier).replaceFromServer(updated);
+          pickupDetails = updated.pickup ?? pickupDetails;
+        }
         final pickupCity = (pickupDetails?.city ?? address?.city ?? '').trim();
         final cod = await client.placeCodOrder(
           lines: cart.items
@@ -562,6 +630,14 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
   }
 
   Future<void> _switchToDelivery() async {
+    final cart = ref.read(cartProvider).value;
+    if (cart != null && !cart.canDeliver) {
+      setState(() {
+        _inlineError = cart.deliveryBlockedMessage ??
+            'Delivery is not available for this cart.';
+      });
+      return;
+    }
     final start = ref.read(checkoutStartAddressProvider);
     await ref
         .read(fulfilmentPreferenceProvider.notifier)
@@ -569,23 +645,41 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
     if (start != null) {
       await _applyAddress(start, saveLast: false);
     } else if (mounted) {
-      setState(() {});
+      setState(() {
+        _inlineError = null;
+      });
     }
   }
 
-  Future<void> _selectPickup() async {
+  Future<void> _selectPickup({String? pincode}) async {
     final cart = ref.read(cartProvider).value;
+    if (cart != null && !cart.canPickup) {
+      if (mounted) {
+        setState(() {
+          _inlineError = cart.pickupBlockedMessage ??
+              'Pickup is not available for this cart.';
+        });
+      }
+      return;
+    }
+    final address = _resolveAddress(ref.read(addressesProvider)) ??
+        ref.read(checkoutStartAddressProvider);
+    final pin = normalisePincode(pincode) ??
+        normalisePincode(_pickupPincodeController.text) ??
+        normalisePincode(address?.pincode) ??
+        normalisePincode(ref.read(buyerPincodeProvider));
+    if (pin != null && _pickupPincodeController.text != pin) {
+      _pickupPincodeController.text = pin;
+    }
     if (cart != null) {
       setState(() => _inlineError = null);
       // The coverage point is resolved against the buyer's pincode, so send the
-      // address the buyer already has instead of letting the server fall back
-      // to a stale cart address.
-      final address = _resolveAddress(ref.read(addressesProvider)) ??
-          ref.read(checkoutStartAddressProvider);
+      // entered/saved pincode instead of letting the server fall back to a
+      // stale cart address.
       try {
         final updated = await ref.read(experienceApiProvider).applyPickup(
               cart.id,
-              postalCode: normalisePincode(address?.pincode),
+              postalCode: pin,
             );
         await ref.read(cartProvider.notifier).replaceFromServer(updated);
       } catch (error) {
@@ -610,7 +704,10 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
     final addresses = ref.watch(addressesProvider);
     final address = _resolveAddress(addresses);
     final fulfilment = ref.watch(fulfilmentPreferenceProvider);
-    final isPickup = fulfilment.mode == FulfilmentMode.pickup;
+    final effectiveMode = _effectiveMode(fulfilment, cart);
+    final isPickup = effectiveMode == FulfilmentMode.pickup;
+    final canDeliver = cart?.canDeliver ?? true;
+    final canPickup = cart?.canPickup ?? true;
     // Always render the watched cart so a promo applied inside checkout updates
     // the summary immediately; shipping selections also replace this cart.
     final effectiveCart = cart;
@@ -644,7 +741,12 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
       body: ListView(
         padding: const EdgeInsets.all(AgencySpacing.md),
         children: <Widget>[
-          _fulfilmentSelector(fulfilment),
+          _fulfilmentSelector(
+            mode: effectiveMode,
+            cart: cart,
+            canDeliver: canDeliver,
+            canPickup: canPickup,
+          ),
           const SizedBox(height: AgencySpacing.md),
           if (isPickup) ...<Widget>[
             _pickupGate(),
@@ -833,9 +935,16 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
     );
   }
 
-  Widget _fulfilmentSelector(FulfilmentPreference preference) {
+  Widget _fulfilmentSelector({
+    required FulfilmentMode mode,
+    required Cart? cart,
+    required bool canDeliver,
+    required bool canPickup,
+  }) {
     final colors =
         Theme.of(context).extension<AgencyColors>() ?? AgencyColors.light;
+    final deliveryMessage = cart?.deliveryBlockedMessage;
+    final pickupMessage = cart?.pickupBlockedMessage;
     return Container(
       padding: const EdgeInsets.all(AgencySpacing.md),
       decoration: BoxDecoration(
@@ -853,15 +962,38 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
                   color: colors.contentPrimary)),
           const SizedBox(height: AgencySpacing.sm),
           FulfilmentModeSelector(
-            mode: preference.mode,
-            onChanged: (mode) {
-              if (mode == FulfilmentMode.delivery) {
+            mode: mode,
+            deliveryEnabled: canDeliver,
+            pickupEnabled: canPickup,
+            onChanged: (selected) {
+              if (selected == FulfilmentMode.delivery) {
                 _switchToDelivery();
               } else {
                 _selectPickup();
               }
             },
           ),
+          if (!canDeliver && deliveryMessage != null) ...<Widget>[
+            const SizedBox(height: AgencySpacing.xs),
+            Text(
+              'Delivery unavailable: $deliveryMessage',
+              style: TextStyle(fontSize: 11, color: colors.feedbackWarning),
+            ),
+          ],
+          if (!canPickup && pickupMessage != null) ...<Widget>[
+            const SizedBox(height: AgencySpacing.xs),
+            Text(
+              'Pickup unavailable: $pickupMessage',
+              style: TextStyle(fontSize: 11, color: colors.feedbackWarning),
+            ),
+          ],
+          if (!canDeliver && !canPickup) ...<Widget>[
+            const SizedBox(height: AgencySpacing.xs),
+            Text(
+              'This cart has no valid fulfilment method. Remove pickup-only or delivery-only items and try again.',
+              style: TextStyle(fontSize: 11, color: colors.feedbackWarning),
+            ),
+          ],
         ],
       ),
     );
@@ -870,9 +1002,12 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
   Widget _pickupGate() {
     final colors =
         Theme.of(context).extension<AgencyColors>() ?? AgencyColors.light;
-    final pickup = ref.watch(cartProvider).value?.pickup;
+    final cart = ref.watch(cartProvider).value;
+    final pickup = cart?.pickup;
     final seller = pickup?.sellerName?.trim();
     final pointName = (pickup?.pointName ?? '').trim();
+    final needsPincode = cart?.pickupNeedsPincode == true;
+    final blockedMessage = cart?.pickupBlockedMessage;
     final title = pointName.isNotEmpty
         ? pointName
         : (seller != null && seller.isNotEmpty)
@@ -916,6 +1051,54 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
             '$note Pay the seller by cash or UPI when you collect the order. No online payment is taken.',
             style: TextStyle(
                 fontSize: 12, height: 1.4, color: colors.contentSecondary),
+          ),
+          if (blockedMessage != null && !(cart?.canPickup ?? true)) ...<Widget>[
+            const SizedBox(height: AgencySpacing.xs),
+            Text(
+              blockedMessage,
+              style: TextStyle(fontSize: 12, color: colors.feedbackWarning),
+            ),
+          ],
+          const SizedBox(height: AgencySpacing.sm),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Expanded(
+                child: TextField(
+                  controller: _pickupPincodeController,
+                  enabled: !_submitting,
+                  keyboardType: TextInputType.number,
+                  inputFormatters: <TextInputFormatter>[
+                    FilteringTextInputFormatter.digitsOnly,
+                    LengthLimitingTextInputFormatter(6),
+                  ],
+                  decoration: InputDecoration(
+                    labelText: 'Pickup pincode',
+                    hintText: '327001',
+                    isDense: true,
+                    helperText: needsPincode
+                        ? 'Enter a six-digit pincode to check pickup.'
+                        : 'Used to find the pickup point serving you.',
+                  ),
+                  onChanged: (_) {
+                    if (_inlineError != null) {
+                      setState(() => _inlineError = null);
+                    }
+                  },
+                ),
+              ),
+              const SizedBox(width: AgencySpacing.sm),
+              Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: OutlinedButton(
+                  onPressed: _submitting
+                      ? null
+                      : () =>
+                          _selectPickup(pincode: _pickupPincodeController.text),
+                  child: const Text('Update point'),
+                ),
+              ),
+            ],
           ),
         ],
       ),

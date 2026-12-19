@@ -36,7 +36,11 @@ final pilotServiceabilityProvider =
 /// The product page treats this as best-effort: the endpoint is unauthenticated
 /// and read-only, and every failure resolves to null so a product page never
 /// blocks or shows an error for it.
-typedef PickupAvailabilityKey = ({String sku, String pincode});
+typedef PickupAvailabilityKey = ({
+  String sku,
+  String pincode,
+  String? sellerId,
+});
 
 final pickupAvailabilityProvider =
     FutureProvider.family<PickupAvailability?, PickupAvailabilityKey>(
@@ -45,6 +49,7 @@ final pickupAvailabilityProvider =
       return await ref.read(experienceApiProvider).checkPickupAvailability(
             sku: key.sku,
             pincode: key.pincode,
+            sellerId: key.sellerId,
           );
     } catch (_) {
       return null;

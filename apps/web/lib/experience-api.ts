@@ -5,6 +5,12 @@
  * Flutter app, then renders the authoritative result. It never manufactures transactional success.
  */
 
+import {
+  normaliseFulfilmentModeStatus,
+  type FulfilmentModeStatus,
+  type ProductFulfilmentSummary,
+} from "./fulfilment";
+
 const baseUrl = process.env.EXPERIENCE_API_BASE_URL ?? "http://localhost:9020";
 
 export const PILOT_SESSION_COOKIE = "buildkart_pilot_session";
@@ -140,9 +146,11 @@ export interface PickupAvailability {
   sku: string | null;
   customer_pincode: string | null;
   seller_id?: string | null;
-  source?: "exact" | "pincode_default" | "seller_default";
+  source?: "product" | "exact" | "pincode_default" | "seller_default";
   reason?: string | null;
+  fulfilment_reason?: string | null;
   message?: string | null;
+  product_fulfilment?: ProductFulfilmentSummary | null;
   point?: {
     id: string;
     code: string;
@@ -191,6 +199,7 @@ export interface ComposedProduct {
   description?: string | null;
   handle?: string | null;
   metadata?: Record<string, unknown> | null;
+  fulfilment?: ProductFulfilmentSummary | null;
   categories?: {
     id: string;
     name: string;
@@ -397,7 +406,13 @@ async function call<T>(path: string, init?: CallInit): Promise<T> {
       } else if (typeof problem.title === "string" && problem.title.trim()) {
         message = problem.title.trim();
       }
-      if (typeof problem.type === "string") problemType = problem.type;
+      if (typeof problem.type === "string" && problem.type !== "about:blank") {
+        problemType = problem.type;
+      } else if (typeof problem.title === "string" && problem.title.trim()) {
+        // The Experience API's RFC7807 helper carries the stable problem code
+        // in `title` with `type: "about:blank"`.
+        problemType = problem.title.trim();
+      }
     } catch {
       // Do not expose an upstream HTML/error body to the browser.
     }
@@ -1378,7 +1393,13 @@ export interface CartQuote {
   autoOffer?: { code: string; label: string } | null;
   fulfilmentMode?: "delivery" | "pickup";
   pickupEligible?: boolean;
+  deliveryEligible?: boolean;
   sellerCount?: number;
+  /** Structured server-side fulfilment eligibility for both methods. */
+  fulfilment?: {
+    delivery: FulfilmentModeStatus;
+    pickup: FulfilmentModeStatus;
+  };
   pickup?: {
     city: string;
     state: string;
@@ -1389,7 +1410,7 @@ export interface CartQuote {
     sellerName: string | null;
     pointName: string | null;
     pointCode: string | null;
-    source: "exact" | "pincode_default" | "seller_default" | "legacy";
+    source: "product" | "exact" | "pincode_default" | "seller_default" | "legacy";
     addressSharedAfterOrder: boolean;
   } | null;
   pickupCoverageMode?: "legacy" | "pilot" | "enforced";
@@ -1405,8 +1426,25 @@ interface CartView {
   currency_code?: string;
   fulfilment_mode?: "delivery" | "pickup";
   pickup_eligible?: boolean;
+  delivery_eligible?: boolean;
   pickup_coverage_mode?: "legacy" | "pilot" | "enforced";
   seller_count?: number;
+  fulfilment?: {
+    delivery?: {
+      eligible?: unknown;
+      status?: unknown;
+      reasons?: unknown;
+      message?: unknown;
+      affected_line_ids?: unknown;
+    } | null;
+    pickup?: {
+      eligible?: unknown;
+      status?: unknown;
+      reasons?: unknown;
+      message?: unknown;
+      affected_line_ids?: unknown;
+    } | null;
+  } | null;
   pickup?: {
     city?: unknown;
     state?: unknown;
@@ -1530,7 +1568,9 @@ export async function quoteCart(
   return cartQuoteFromView(view, input.lines.length);
 }
 
-function cartQuoteFromView(view: CartView, fallbackItemCount = 0): CartQuote {
+export function cartQuoteFromView(view: CartView, fallbackItemCount = 0): CartQuote {
+  const deliveryStatus = normaliseFulfilmentModeStatus(view.fulfilment?.delivery);
+  const pickupStatus = normaliseFulfilmentModeStatus(view.fulfilment?.pickup);
   const subtotal = view.item_subtotal ?? view.subtotal ?? 0;
   const promotions = Array.isArray(view.promotions)
     ? view.promotions
@@ -1568,7 +1608,13 @@ function cartQuoteFromView(view: CartView, fallbackItemCount = 0): CartQuote {
     promotions,
     autoOffer,
     fulfilmentMode: view.fulfilment_mode === "pickup" ? "pickup" : "delivery",
-    pickupEligible: Boolean(view.pickup_eligible),
+    pickupEligible:
+      pickupStatus !== null ? pickupStatus.eligible : Boolean(view.pickup_eligible),
+    deliveryEligible:
+      deliveryStatus !== null ? deliveryStatus.eligible : view.delivery_eligible !== false,
+    ...(deliveryStatus && pickupStatus
+      ? { fulfilment: { delivery: deliveryStatus, pickup: pickupStatus } }
+      : {}),
     sellerCount: typeof view.seller_count === "number" ? view.seller_count : undefined,
     pickup:
       view.pickup && typeof view.pickup === "object"
@@ -1593,6 +1639,7 @@ function cartQuoteFromView(view: CartView, fallbackItemCount = 0): CartQuote {
             pointCode:
               typeof view.pickup.point_code === "string" ? view.pickup.point_code : null,
             source:
+              view.pickup.source === "product" ||
               view.pickup.source === "exact" ||
               view.pickup.source === "pincode_default" ||
               view.pickup.source === "seller_default"

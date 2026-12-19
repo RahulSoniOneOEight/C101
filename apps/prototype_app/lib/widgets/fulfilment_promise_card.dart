@@ -5,14 +5,28 @@ import 'package:go_router/go_router.dart';
 
 import '../core/app_config.dart';
 import '../domain/account_models.dart';
+import '../domain/pickup_models.dart';
 import '../domain/storefront_ux.dart';
 import '../providers/account_providers.dart';
 import '../providers/pilot_providers.dart';
 import '../providers/storefront_ux_providers.dart';
 
-/// PDP fulfilment selector backed by the saved address and staging logistics.
+/// PDP fulfilment selector backed by the product policy, saved address and
+/// staging logistics/pickup availability.
 class FulfilmentPromiseCard extends ConsumerWidget {
-  const FulfilmentPromiseCard({super.key});
+  const FulfilmentPromiseCard({
+    this.fulfilment,
+    this.sku,
+    this.sellerId,
+    super.key,
+  });
+
+  /// Product-level fulfilment policy. Null keeps legacy `both` behaviour.
+  final ProductFulfilmentPolicy? fulfilment;
+
+  /// Selected SKU and seller for the product-page pickup lookup.
+  final String? sku;
+  final String? sellerId;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -21,6 +35,35 @@ class FulfilmentPromiseCard extends ConsumerWidget {
     final preference = ref.watch(fulfilmentPreferenceProvider);
     final address =
         _selectedAddress(ref, preference) ?? ref.watch(defaultAddressProvider);
+    final policy = fulfilment ?? const ProductFulfilmentPolicy();
+
+    if (policy.isMisconfigured) {
+      return Container(
+        padding: const EdgeInsets.all(AgencySpacing.md),
+        decoration: BoxDecoration(
+          color: colors.surfaceRaised,
+          borderRadius: BorderRadius.circular(AgencyRadius.lg),
+          border: Border.all(color: colors.borderDefault),
+        ),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            Icon(Icons.info_outline, size: 18, color: colors.feedbackWarning),
+            const SizedBox(width: AgencySpacing.sm),
+            Expanded(
+              child: Text(
+                'Fulfilment options are not available for this product right now.',
+                style: TextStyle(fontSize: 12, color: colors.contentSecondary),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    final effectiveMode = _effectiveMode(preference.mode, policy);
+    final pincode = normalisePincode(address?.pincode) ??
+        normalisePincode(ref.watch(buyerPincodeProvider));
 
     return Container(
       padding: const EdgeInsets.all(AgencySpacing.md),
@@ -52,7 +95,9 @@ class FulfilmentPromiseCard extends ConsumerWidget {
           ),
           const SizedBox(height: AgencySpacing.sm),
           FulfilmentModeSelector(
-            mode: preference.mode,
+            mode: effectiveMode,
+            deliveryEnabled: policy.allowsDelivery,
+            pickupEnabled: policy.allowsPickup,
             onChanged: (mode) {
               if (mode == FulfilmentMode.delivery) {
                 ref
@@ -63,14 +108,34 @@ class FulfilmentPromiseCard extends ConsumerWidget {
               }
             },
           ),
+          if (!policy.allowsBoth) ...<Widget>[
+            const SizedBox(height: AgencySpacing.xs),
+            Text(
+              policy.isPickupOnly
+                  ? 'Pickup only · collect from the seller and pay cash or UPI at pickup.'
+                  : 'Delivery only · this product is not available for pickup.',
+              style: TextStyle(fontSize: 11, color: colors.contentSecondary),
+            ),
+          ],
           const SizedBox(height: AgencySpacing.sm),
-          if (preference.mode == FulfilmentMode.delivery)
+          if (effectiveMode == FulfilmentMode.delivery)
             _delivery(context, ref, colors, address)
           else
-            _pickup(colors),
+            _pickup(context, ref, colors, address, pincode),
         ],
       ),
     );
+  }
+
+  FulfilmentMode _effectiveMode(
+      FulfilmentMode requested, ProductFulfilmentPolicy policy) {
+    if (!policy.allowsDelivery && policy.allowsPickup) {
+      return FulfilmentMode.pickup;
+    }
+    if (!policy.allowsPickup && policy.allowsDelivery) {
+      return FulfilmentMode.delivery;
+    }
+    return requested;
   }
 
   SavedAddress? _selectedAddress(
@@ -165,8 +230,7 @@ class FulfilmentPromiseCard extends ConsumerWidget {
                             color: colors.contentPrimary),
                       ),
                       if (serviceable && eta != null && eta > 0)
-                        Text(
-                            'Estimated in $eta days',
+                        Text('Estimated in $eta days',
                             style: TextStyle(
                                 fontSize: 11, color: colors.contentSecondary)),
                     ],
@@ -187,7 +251,155 @@ class FulfilmentPromiseCard extends ConsumerWidget {
     );
   }
 
-  Widget _pickup(AgencyColors colors) => Row(
+  Widget _pickup(
+    BuildContext context,
+    WidgetRef ref,
+    AgencyColors colors,
+    SavedAddress? address,
+    String? pin,
+  ) {
+    final code = (sku ?? '').trim();
+    final seller = (sellerId ?? '').trim();
+
+    // Without SKU context (older callers/tests) keep the local fallback copy.
+    if (code.isEmpty) {
+      return _pickupBody(
+        colors,
+        title: sellerPickupPoint.name,
+        subtitle:
+            '${sellerPickupPoint.location} · ${sellerPickupPoint.hours}',
+      );
+    }
+    if (pin == null) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Icon(Icons.storefront_outlined, size: 19, color: colors.trust),
+              const SizedBox(width: AgencySpacing.sm),
+              Expanded(
+                child: Text(
+                  'Add a delivery pincode to check pickup availability.',
+                  style: TextStyle(fontSize: 12, color: colors.contentSecondary),
+                ),
+              ),
+            ],
+          ),
+          Align(
+            alignment: Alignment.centerRight,
+            child: TextButton(
+              onPressed: () => context.push('/addresses'),
+              child: const Text('Add pincode'),
+            ),
+          ),
+        ],
+      );
+    }
+
+    final state = ref.watch(pickupAvailabilityProvider((
+      sku: code,
+      pincode: pin,
+      sellerId: seller.isEmpty ? null : seller,
+    )));
+    return state.when(
+      loading: () => Row(
+        children: <Widget>[
+          const SizedBox(
+              width: 18,
+              height: 18,
+              child: CircularProgressIndicator(strokeWidth: 2)),
+          const SizedBox(width: AgencySpacing.sm),
+          Expanded(
+            child: Text('Checking pickup for $pin…',
+                style: TextStyle(fontSize: 12, color: colors.contentSecondary)),
+          ),
+        ],
+      ),
+      error: (_, __) => _pickupProblem(context, colors, pin,
+          'Pickup could not be checked for $pin. Confirm at checkout or choose delivery.'),
+      data: (availability) {
+        final point = availability?.point;
+        if (availability?.available == true && point != null) {
+          final name = (point.name ?? '').trim();
+          final locality = point.location;
+          final hours = (point.hours ?? '').trim();
+          return _pickupBody(
+            colors,
+            title: name.isEmpty ? 'Pickup point' : name,
+            subtitle: <String>[
+              if (locality.isNotEmpty) locality,
+              if (hours.isNotEmpty) hours,
+            ].join(' · '),
+            note: availability?.message ??
+                'The exact pickup address is shared after order confirmation. Pay cash or UPI when you collect.',
+          );
+        }
+        final message = availability?.message ??
+            _pickupReasonMessage(availability?.reason, pin);
+        return _pickupProblem(context, colors, pin, message);
+      },
+    );
+  }
+
+  Widget _pickupProblem(
+    BuildContext context,
+    AgencyColors colors,
+    String pin,
+    String message,
+  ) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            Icon(Icons.info_outline, size: 18, color: colors.feedbackWarning),
+            const SizedBox(width: AgencySpacing.sm),
+            Expanded(
+              child: Text(
+                message,
+                style: TextStyle(fontSize: 12, color: colors.contentSecondary),
+              ),
+            ),
+          ],
+        ),
+        Align(
+          alignment: Alignment.centerRight,
+          child: TextButton(
+            onPressed: () => context.push('/addresses'),
+            child: const Text('Change pincode'),
+          ),
+        ),
+      ],
+    );
+  }
+
+  String _pickupReasonMessage(String? reason, String pin) {
+    return switch (reason) {
+      'coverage_disabled' => 'Pickup coverage is not enabled for this store.',
+      'pickup_not_offered' =>
+        'This product is available for delivery only.',
+      'pin_inactive' =>
+        'The assigned pickup point is not active or no longer belongs to this seller.',
+      'pin_mismatch' =>
+        "This product's pickup point differs from the pickup point serving your pincode.",
+      'inactive' => 'Pickup is not currently available for this pincode.',
+      'no_coverage' =>
+        'Pickup is not available for $pin. Choose delivery or change your pincode.',
+      _ => 'Pickup is not available for $pin. Choose delivery or change your pincode.',
+    };
+  }
+
+  Widget _pickupBody(
+    AgencyColors colors, {
+    required String title,
+    required String subtitle,
+    String note =
+        'The exact pickup address is shared after order confirmation. Pay the seller by cash or UPI when you collect.',
+  }) =>
+      Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
           Icon(Icons.storefront_outlined, size: 19, color: colors.trust),
@@ -196,18 +408,18 @@ class FulfilmentPromiseCard extends ConsumerWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: <Widget>[
-                Text(sellerPickupPoint.name,
+                Text(title,
                     style: TextStyle(
                         fontSize: 12,
                         fontWeight: FontWeight.w600,
                         color: colors.contentPrimary)),
-                Text(
-                    'The collection point and hours are confirmed at checkout.',
-                    style: TextStyle(
-                        fontSize: 11, color: colors.contentSecondary)),
+                if (subtitle.trim().isNotEmpty)
+                  Text(subtitle,
+                      style: TextStyle(
+                          fontSize: 11, color: colors.contentSecondary)),
                 const SizedBox(height: 2),
                 Text(
-                  'The exact pickup address is shared after order confirmation.',
+                  note,
                   style: TextStyle(
                       fontSize: 10,
                       height: 1.3,
@@ -240,32 +452,39 @@ class FulfilmentModeSelector extends StatelessWidget {
   const FulfilmentModeSelector({
     required this.mode,
     required this.onChanged,
+    this.deliveryEnabled = true,
+    this.pickupEnabled = true,
     super.key,
   });
 
   final FulfilmentMode mode;
   final ValueChanged<FulfilmentMode> onChanged;
+  final bool deliveryEnabled;
+  final bool pickupEnabled;
 
   @override
   Widget build(BuildContext context) {
     return Row(
       children: <Widget>[
-        Expanded(child: _button(context, FulfilmentMode.delivery)),
+        Expanded(
+            child: _button(context, FulfilmentMode.delivery, deliveryEnabled)),
         const SizedBox(width: AgencySpacing.sm),
-        Expanded(child: _button(context, FulfilmentMode.pickup)),
+        Expanded(child: _button(context, FulfilmentMode.pickup, pickupEnabled)),
       ],
     );
   }
 
-  Widget _button(BuildContext context, FulfilmentMode value) {
+  Widget _button(
+      BuildContext context, FulfilmentMode value, bool enabled) {
     final colors =
         Theme.of(context).extension<AgencyColors>() ?? AgencyColors.light;
     final selected = mode == value;
     return Semantics(
       button: true,
       selected: selected,
+      enabled: enabled,
       child: OutlinedButton(
-        onPressed: () => onChanged(value),
+        onPressed: enabled ? () => onChanged(value) : null,
         style: OutlinedButton.styleFrom(
           minimumSize: const Size.fromHeight(44),
           backgroundColor:

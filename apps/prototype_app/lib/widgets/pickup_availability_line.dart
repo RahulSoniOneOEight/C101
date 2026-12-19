@@ -15,20 +15,28 @@ class PickupAvailabilityLine extends ConsumerWidget {
   const PickupAvailabilityLine({
     required this.sku,
     required this.pincode,
+    this.sellerId,
     super.key,
   });
 
   final String sku;
   final String pincode;
+  final String? sellerId;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final code = sku.trim();
     final pin = normalisePincode(pincode);
     if (code.isEmpty || pin == null) return const SizedBox.shrink();
+    final seller = (sellerId ?? '').trim();
 
-    final availability =
-        ref.watch(pickupAvailabilityProvider((sku: code, pincode: pin))).value;
+    final availability = ref
+        .watch(pickupAvailabilityProvider((
+          sku: code,
+          pincode: pin,
+          sellerId: seller.isEmpty ? null : seller,
+        )))
+        .value;
     final point = availability?.point;
     if (availability?.available != true || point == null) {
       return const SizedBox.shrink();

@@ -1,7 +1,7 @@
-# CHG-122 — Product fulfilment modes & pickup address: Phase 1 + Phase 2 + QC
+# CHG-122 — Product fulfilment modes & pickup address: Phase 1 + Phase 2 + Phase 3 + QC
 
-Date: 2026-12-19 · Lane: E (production-bound, **not deployed**) · Status: **Phase 1 & Phase 2
-implemented, QC passed; Phase 3 (web/Flutter UI + staging rehearsal) and deploy approval remain.**
+Date: 2026-12-19 · Lane: E (production-bound, **not deployed**) · Status: **Phase 1, Phase 2 and
+Phase 3 implemented, flow QC passed; staging seeding/rollback rehearsal and deploy approval remain.**
 **Production was not modified.**
 
 Plan reviewed with ChatGPT Sol: `docs/implementation/product-fulfilment-modes-plan.md`.
@@ -73,6 +73,40 @@ Files (main): `lib/product-studio.ts`, `lib/product-import-fulfilment.ts`, `lib/
 `store/pickup-store.ts`, `catalogue/product-fulfilment.ts`, `catalogue/fulfilment-evaluator.ts`,
 `pickup/pin-resolution.ts`, `pickup/readiness.ts`, plus web B2B pickup proxies.
 
+### Phase 3 — Web + Flutter clients
+
+- **Web Shop PDP (`ProductFulfilment`)** — renders only the permitted Delivery/Pickup tabs based on
+  the product policy, defaults to the sole permitted mode, shows a `Delivery only` / `Pickup only`
+  note, displays the resolved pickup point name/locality/hours (never street address), surfaces
+  server reasons (`pickup_not_offered`, `no_coverage`, `pin_mismatch`, `coverage_disabled`, …),
+  prompts for a pincode when needed, and fails closed on misconfiguration. Shop PDP passes offer
+  SKU + seller + policy; Trade PDP now passes offer SKU + seller + policy instead of a bare card.
+- **Web checkout** — cart quote mapping carries structured delivery/pickup eligibility and stable
+  reasons; ineligible mode tabs are disabled with the server explanation; a pickup-only cart
+  auto-switches from delivery to pickup with a visible notice; both-blocked carts explain the
+  conflict and disable submit; pickup mode adds a required `Pickup pincode` field used by both the
+  quote and pay-at-pickup COD placement; quote proxy returns the stable problem code; B2B pickup is
+  no longer forced to delivery; summary/confirmation use the resolved point name/locality/hours.
+- **Flutter domain** — `Product` parses product-level `fulfilment` policy (pickup-only,
+  delivery-only, both, fail-closed misconfiguration); `Cart` parses structured fulfilment statuses,
+  messages and affected lines and exposes `canDeliver` / `canPickup` / `pickupNeedsPincode`;
+  `PickupDetails` accepts product-pin source; `PickupAvailability` parses `product_fulfilment` and
+  `fulfilment_reason`.
+- **Flutter PDP (`FulfilmentPromiseCard`)** — honours product policy (pickup-only defaults to
+  pickup; disallowed mode disabled with mode note), resolves pickup point locality/hours via the
+  availability provider with SKU + seller + buyer pincode, surfaces server unavailability reasons,
+  and prompts to add a pincode when none is known.
+- **Flutter checkout** — disables the ineligible mode with the server reason, auto-defaults
+  pickup-only carts to pickup, adds a `Pickup pincode` entry with `Update point`, re-resolves
+  pickup for the entered pincode before COD placement, and places pickup COD orders with the
+  pickup point carried into the confirmation screen. Existing pickup/locality order detail views
+  remain locality-only (private snapshot is never returned by the public API).
+- **Older Flutter client compatibility** — additive response fields are ignored by old parsers;
+  legacy carts/orders without fulfilment metadata remain usable for both modes; old checkout already
+  surfaces server problem `detail` for blocked delivery/pickup; old pickup parsing maps the new
+  `product` source to `legacy` without breaking point display. Existing 331 Flutter tests remain
+  green.
+
 ## Verification evidence
 
 | Check | Result |
@@ -87,6 +121,32 @@ Files (main): `lib/product-studio.ts`, `lib/product-import-fulfilment.ts`, `lib/
 | `bunx tsc --noEmit -p tsconfig.app.json` (vendor) | **pass** |
 | `bun run build` (vendor) | **pass** — `mercur-vendor-JT7AJ70V.js` (7,673,870 bytes) |
 | `bunx tsc --noEmit` (apps/web) | **pass** |
+| `node --test tests` (apps/web) | **8 pass, 0 fail** (including 3 new fulfilment tests) |
+| `bun run build` (apps/web) | **pass** (`next build`) |
+| `flutter analyze lib test` (apps/prototype_app) | **pass** — 0 issues |
+| `flutter test` (apps/prototype_app) | **348 pass, 0 fail** (17 new fulfilment-mode tests added; existing 331 remain green) |
+| `flutter build web --release` (apps/prototype_app) | **pass** (`build/web`) |
+
+### Web browser flow QC (production web build + realistic mock Experience API)
+
+Playwright (headless Chromium) against the production web build served by `next start` and a
+local mock Experience API carrying the new product/cart/fulfilment contract. **55 passed, 0 failed**;
+0 page errors; screenshots reviewed (web checkout pickup-only, mobile 390px PDP pickup-only,
+pickup order confirmation).
+
+Verified end to end:
+- Shop PDP pickup-only: only Pickup tab, default pickup mode, resolved point name/locality/hours,
+  no street/private snapshot leakage. Shop PDP delivery-only: only Delivery tab, serviceability.
+  Shop PDP both: both tabs, live pickup/delivery switch.
+- Pickup-only checkout (guest): delivery tab disabled with server reason, auto-selected pickup,
+  switch notice, pickup point summary + pincode field, place pickup order → confirmation shows
+  point/locality/hours, `pay at pickup`, reference; COD request carried `fulfilment=pickup`,
+  `postalCode=301019`, correct email.
+- Delivery-only checkout (guest): pickup tab disabled with server reason, delivery COD order
+  placed → confirmation shows pay on delivery; COD request carried `fulfilment=delivery`, address.
+- Trade PDP (B2B session): renders trade pricing + pickup-only policy (only Pickup tab, point
+  shown) and both-mode policy (Delivery + Pickup tabs).
+- Mobile 390px PDP pickup-only: no horizontal overflow; 0 page errors.
 
 ### Disposable real API/DB QC (production untouched)
 
@@ -107,11 +167,12 @@ removed afterwards.
 Total real HTTP/DB checks executed: **235** (233 passed; 2 QC-script defects re-verified separately;
 no product defect found). Stack and temp files removed after QC.
 
-## Not in this slice (Phase 3 / release)
+## Remaining before release (not authorized by this change)
 
-- Web and Flutter PDP/checkout UI mode-awareness (show only permitted Delivery/Pickup modes, surface
-  `requires_pincode`/reasons, Trade PDP offer context), older Flutter build compatibility check.
-- Staging pickup-point seeding / rollback rehearsal and production deployment (requires human
-  approval; production release is **not** authorized by this change).
-- No Playwright visual QC was repeated for the new Fulfilment editor in this pass (typecheck and
-  production builds passed); admin/vendor UI visual review belongs with the Phase 3 pass.
+- Staging pickup-point seeding (production-like points/coverage per active seller), deployed-host
+  rollback rehearsal (freeze edits/make restrictive products unavailable before reverting to a
+  server that would treat them as legacy `both`), and production deployment approval. Production
+  remains untouched.
+- Admin/vendor Product Studio Fulfilment editor had typecheck + production builds green; its visual
+  browser/Playwright review was not repeated in this pass (the Phase 3 web browser QC covered the
+  customer/trade storefront flows).

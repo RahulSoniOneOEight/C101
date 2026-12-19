@@ -130,7 +130,10 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: message }, { status: 400 });
     }
     if (error instanceof ExperienceApiError && [400, 404, 409].includes(error.status)) {
-      return NextResponse.json({ error: error.message }, { status: error.status });
+      return NextResponse.json(
+        { error: error.message, code: error.problemType ?? null },
+        { status: error.status },
+      );
     }
     return NextResponse.json({ error: (error as Error).message }, { status: 502 });
   }

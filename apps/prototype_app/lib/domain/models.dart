@@ -230,6 +230,7 @@ class Product {
     this.categoryPath = const <String>[],
     this.catalogueImport,
     this.imageQualityScore,
+    this.fulfilment = const ProductFulfilmentPolicy(),
   });
 
   factory Product.fromJson(Map<String, dynamic> json) {
@@ -299,6 +300,7 @@ class Product {
       badges: jsonBadges,
       badgesAreReal: jsonBadges.isNotEmpty,
       deliveryNote: json['delivery_note'] as String?,
+      fulfilment: ProductFulfilmentPolicy.fromJson(json['fulfilment']),
     );
   }
 
@@ -389,6 +391,7 @@ class Product {
           const <String>[],
       catalogueImport: metadata?['catalogue_import'] as String?,
       imageQualityScore: (json['image_quality_score'] as num?)?.toInt(),
+      fulfilment: ProductFulfilmentPolicy.fromJson(json['fulfilment']),
     );
   }
 
@@ -428,6 +431,7 @@ class Product {
         categoryPath: categoryPath ?? this.categoryPath,
         catalogueImport: catalogueImport,
         imageQualityScore: imageQualityScore,
+        fulfilment: fulfilment,
       );
 
   /// Original / compare-at price (struck through on the card).
@@ -469,6 +473,10 @@ class Product {
   /// Display-fitness score supplied by the Experience API (CHG-060), when the
   /// deployed API is new enough to compose it.
   final int? imageQualityScore;
+
+  /// Product-level fulfilment policy (`both`, `delivery_only`, `pickup_only`).
+  /// Defaults to both for older payloads that do not carry the field.
+  final ProductFulfilmentPolicy fulfilment;
 
   /// Score used for default listing order.
   ///
@@ -912,6 +920,64 @@ class CartAdjustment {
 String _coverageMode(Object? value) =>
     value == 'pilot' || value == 'enforced' ? value as String : 'legacy';
 
+/// Structured server-side fulfilment eligibility for delivery or pickup.
+class CartFulfilmentStatus {
+  const CartFulfilmentStatus({
+    required this.eligible,
+    required this.status,
+    this.reasons = const <String>[],
+    this.message,
+    this.affectedLineIds = const <String>[],
+  });
+
+  factory CartFulfilmentStatus.fromJson(Object? raw) {
+    final json = raw is Map<String, dynamic> ? raw : const <String, dynamic>{};
+    final eligible = json['eligible'] == true;
+    final status = switch (json['status']) {
+      'eligible' || 'ineligible' || 'requires_pincode' =>
+        json['status'] as String,
+      _ => eligible ? 'eligible' : 'ineligible',
+    };
+    return CartFulfilmentStatus(
+      eligible: eligible,
+      status: status,
+      reasons: (json['reasons'] as List<dynamic>? ?? const <dynamic>[])
+          .whereType<String>()
+          .toList(growable: false),
+      message: _pickupStatusText(json['message']),
+      affectedLineIds:
+          (json['affected_line_ids'] as List<dynamic>? ?? const <dynamic>[])
+              .whereType<String>()
+              .toList(growable: false),
+    );
+  }
+
+  final bool eligible;
+
+  /// `eligible`, `ineligible` or `requires_pincode`.
+  final String status;
+  final List<String> reasons;
+  final String? message;
+  final List<String> affectedLineIds;
+
+  bool get requiresPincode => status == 'requires_pincode';
+  bool get isBlocked => !eligible && !requiresPincode;
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+        'eligible': eligible,
+        'status': status,
+        'reasons': reasons,
+        'message': message,
+        'affected_line_ids': affectedLineIds,
+      };
+}
+
+String? _pickupStatusText(Object? value) {
+  if (value is! String) return null;
+  final text = value.trim();
+  return text.isEmpty ? null : text;
+}
+
 /// A Medusa shopping cart with its line items and totals.
 class Cart {
   const Cart(
@@ -926,7 +992,11 @@ class Cart {
       this.adjustments = const <CartAdjustment>[],
       this.delivery,
       this.pickup,
-      this.pickupCoverageMode = 'legacy'});
+      this.pickupCoverageMode = 'legacy',
+      this.deliveryEligible,
+      this.pickupEligible,
+      this.deliveryStatus,
+      this.pickupStatus});
 
   factory Cart.fromJson(Map<String, dynamic> json) {
     final items = (json['items'] as List<dynamic>? ?? const <dynamic>[])
@@ -942,6 +1012,18 @@ class Cart {
     Money? money(num? amount) => amount == null
         ? null
         : Money(amount: amount.toInt(), currencyCode: currency);
+    final fulfilmentRaw = json['fulfilment'];
+    final fulfilment = fulfilmentRaw is Map<String, dynamic>
+        ? fulfilmentRaw
+        : const <String, dynamic>{};
+    final deliveryStatus = fulfilment['delivery'] is Map<String, dynamic>
+        ? CartFulfilmentStatus.fromJson(fulfilment['delivery'])
+        : null;
+    final pickupStatus = fulfilment['pickup'] is Map<String, dynamic>
+        ? CartFulfilmentStatus.fromJson(fulfilment['pickup'])
+        : null;
+    final deliveryEligibleRaw = json['delivery_eligible'];
+    final pickupEligibleRaw = json['pickup_eligible'];
     return Cart(
       id: json['id'] as String? ?? '',
       items: items,
@@ -968,6 +1050,14 @@ class Cart {
           ? PickupDetails.fromJson(json['pickup'] as Map<String, dynamic>)
           : null,
       pickupCoverageMode: _coverageMode(json['pickup_coverage_mode']),
+      deliveryEligible:
+          deliveryStatus?.eligible ??
+          (deliveryEligibleRaw is bool ? deliveryEligibleRaw : null),
+      pickupEligible:
+          pickupStatus?.eligible ??
+          (pickupEligibleRaw is bool ? pickupEligibleRaw : null),
+      deliveryStatus: deliveryStatus,
+      pickupStatus: pickupStatus,
     );
   }
 
@@ -1003,6 +1093,37 @@ class Cart {
   /// or `enforced`.
   final String pickupCoverageMode;
 
+  /// Top-level eligibility flags returned by the fulfilment evaluator.
+  final bool? deliveryEligible;
+  final bool? pickupEligible;
+  final CartFulfilmentStatus? deliveryStatus;
+  final CartFulfilmentStatus? pickupStatus;
+
+  /// Whether delivery can be used for this cart. Older payloads without
+  /// fulfilment metadata default to true.
+  bool get canDeliver => deliveryStatus?.isBlocked == true
+      ? false
+      : deliveryEligible == false && deliveryStatus == null
+          ? false
+          : deliveryStatus?.eligible ??
+              (deliveryEligible == null ? true : deliveryEligible!);
+
+  /// Whether pickup is permitted for this cart. `requires_pincode` is a prompt,
+  /// not a hard block; older payloads default to allowed.
+  bool get canPickup => pickupStatus == null
+      ? (pickupEligible ?? true)
+      : pickupStatus!.eligible || pickupStatus!.requiresPincode;
+
+  String? get deliveryBlockedMessage => canDeliver
+      ? null
+      : deliveryStatus?.message ?? 'Delivery is not available for this cart.';
+
+  String? get pickupBlockedMessage => canPickup
+      ? null
+      : pickupStatus?.message ?? 'Pickup is not available for this cart.';
+
+  bool get pickupNeedsPincode => pickupStatus?.requiresPincode == true;
+
   int get itemCount => items.fold(0, (sum, item) => sum + item.quantity);
 
   bool get hasDiscount => (discountTotal?.amount ?? 0) > 0;
@@ -1021,6 +1142,13 @@ class Cart {
         if (delivery != null) 'delivery': delivery!.toJson(),
         if (pickup != null) 'pickup': pickup!.toJson(),
         'pickup_coverage_mode': pickupCoverageMode,
+        if (deliveryEligible != null) 'delivery_eligible': deliveryEligible,
+        if (pickupEligible != null) 'pickup_eligible': pickupEligible,
+        if (deliveryStatus != null || pickupStatus != null)
+          'fulfilment': <String, dynamic>{
+            if (deliveryStatus != null) 'delivery': deliveryStatus!.toJson(),
+            if (pickupStatus != null) 'pickup': pickupStatus!.toJson(),
+          },
       };
 }
 

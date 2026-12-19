@@ -24,9 +24,62 @@ String? _pickupText(Object? value) {
 }
 
 String _pickupSource(Object? value) => switch (value) {
-      'exact' || 'pincode_default' || 'seller_default' => value as String,
+      'product' ||
+      'exact' ||
+      'pincode_default' ||
+      'seller_default' =>
+        value as String,
       _ => 'legacy',
     };
+
+/// Product-level fulfilment policy from the Experience API (`fulfilment`).
+///
+/// Missing payloads mean legacy `both` behaviour; malformed explicit records
+/// arrive with both modes disallowed and a configuration error.
+class ProductFulfilmentPolicy {
+  const ProductFulfilmentPolicy({
+    this.mode = 'both',
+    this.allowsDelivery = true,
+    this.allowsPickup = true,
+    this.configurationError,
+  });
+
+  factory ProductFulfilmentPolicy.fromJson(Object? raw) {
+    if (raw is! Map<String, dynamic>) return const ProductFulfilmentPolicy();
+    final mode = switch (raw['mode']) {
+      'both' || 'delivery_only' || 'pickup_only' => raw['mode'] as String,
+      _ => null,
+    };
+    final error = _pickupText(raw['configuration_error']);
+    final delivery = raw['allows_delivery'] != false;
+    final pickup = raw['allows_pickup'] != false;
+    if (error != null || (!delivery && !pickup)) {
+      return ProductFulfilmentPolicy(
+        mode: mode,
+        allowsDelivery: false,
+        allowsPickup: false,
+        configurationError:
+            error ?? 'Fulfilment is not configured for this product.',
+      );
+    }
+    return ProductFulfilmentPolicy(
+      mode: mode ?? 'both',
+      allowsDelivery: delivery,
+      allowsPickup: pickup,
+    );
+  }
+
+  /// `both`, `delivery_only`, `pickup_only`, or null for an invalid record.
+  final String? mode;
+  final bool allowsDelivery;
+  final bool allowsPickup;
+  final String? configurationError;
+
+  bool get isMisconfigured => configurationError != null;
+  bool get isPickupOnly => !allowsDelivery && allowsPickup;
+  bool get isDeliveryOnly => allowsDelivery && !allowsPickup;
+  bool get allowsBoth => allowsDelivery && allowsPickup;
+}
 
 String _pickupCoverageMode(Object? value) => switch (value) {
       'pilot' || 'enforced' => value as String,
@@ -140,8 +193,10 @@ class PickupAvailability {
     this.source,
     this.batchId,
     this.reason,
+    this.fulfilmentReason,
     this.message,
     this.point,
+    this.productFulfilment,
   });
 
   factory PickupAvailability.fromJson(Map<String, dynamic> json) =>
@@ -154,12 +209,16 @@ class PickupAvailability {
         source: _pickupText(json['source']),
         batchId: _pickupText(json['batch_id']),
         reason: _pickupText(json['reason']),
+        fulfilmentReason: _pickupText(json['fulfilment_reason']),
         message: _pickupText(json['message']),
         point: json['point'] is Map<String, dynamic>
             ? PickupAvailabilityPoint.fromJson(
                 json['point'] as Map<String, dynamic>,
               )
             : null,
+        productFulfilment: json['product_fulfilment'] == null
+            ? null
+            : ProductFulfilmentPolicy.fromJson(json['product_fulfilment']),
       );
 
   final bool available;
@@ -174,10 +233,18 @@ class PickupAvailability {
 
   /// Why pickup is unavailable: `no_coverage`, `coverage_disabled`, ...
   final String? reason;
+
+  /// Stable structured fulfilment reason, e.g. `pickup_not_offered`.
+  final String? fulfilmentReason;
   final String? message;
 
   /// Present only when [available] is true.
   final PickupAvailabilityPoint? point;
+
+  /// Product-level policy returned alongside availability, when present.
+  final ProductFulfilmentPolicy? productFulfilment;
+
+  bool get pickupNotOffered => reason == 'pickup_not_offered';
 }
 
 /// The resolved pickup point returned by the availability endpoint.

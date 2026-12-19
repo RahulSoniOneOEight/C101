@@ -1,6 +1,6 @@
 change_id: CHG-122
-revision: 1
-status: phase-1-2-implemented-qc-passed-awaiting-phase-3-and-deploy-approval
+revision: 2
+status: phase-1-3-implemented-qc-passed-awaiting-staging-rehearsal-and-deploy-approval
 request: >-
   Implement Phase 1 (catalogue contract, Product Studio admin/vendor fulfilment + pickup
   address, CSV import/master export, pickup-point idempotent writes, order snapshot) and Phase 2
@@ -51,8 +51,24 @@ scope_lock:
   - services/experience-api/src/pickup/pin-resolution.test.ts
   - services/experience-api/src/pickup/readiness.test.ts
   - docs/implementation/product-fulfilment-modes-plan.md
+  - apps/web/lib/fulfilment.ts
+  - apps/web/app/checkout/checkout-form.tsx
+  - apps/web/app/components/product-fulfilment.tsx
+  - apps/web/app/products/[id]/page.tsx
+  - apps/web/app/trade/pdp/[id]/page.tsx
+  - apps/web/app/api/cart/quote/route.ts
+  - apps/web/lib/experience-api.ts
+  - apps/web/tests/fulfilment.test.mjs
+  - apps/prototype_app/lib/domain/models.dart
+  - apps/prototype_app/lib/domain/pickup_models.dart
+  - apps/prototype_app/lib/providers/pilot_providers.dart
+  - apps/prototype_app/lib/screens/checkout_screen.dart
+  - apps/prototype_app/lib/screens/product_detail_screen.dart
+  - apps/prototype_app/lib/widgets/fulfilment_promise_card.dart
+  - apps/prototype_app/lib/widgets/pickup_availability_line.dart
+  - apps/prototype_app/test/fulfilment_modes_test.dart
   - client-projects/client101/changes/CHG-122.yaml
-  - client-projects/client101/evidence/CHG-122/product-fulfilment-modes-phase1-2.md
+  - client-projects/client101/evidence/CHG-122/product-fulfilment-modes-phase1-3.md
   - client-projects/client101/workflow/workflow-state.yaml
 
 outcome:
@@ -69,8 +85,16 @@ outcome:
     - 'Stale quote protection: completion revalidates fulfilment and refreshes pickup point snapshot/address when the resolved point changed; ineligible carts get 409 fulfilment-changed.'
     - 'Pickup lifecycle: B2C and B2B pay-at-pickup COD placement, private address snapshot, seller queue/ready/OTP/collect verified against real API/DB.'
     - 'Public metadata sanitized: buildkart_fulfilment stripped from product list/detail and nested cart product metadata; typed fulfilment projection added.'
+  phase_3:
+    - 'Web PDP ProductFulfilment: renders only permitted Delivery/Pickup tabs (single permitted mode defaults to that mode; both-mode picker switches dynamically), mode note (Delivery only/Pickup only), pickup point name/locality/hours with no street address, server unavailability reasons, pincode prompt, and fail-closed misconfiguration message. Shop PDP passes offer SKU + seller + product policy; Trade PDP now passes offer SKU + seller + product policy.'
+    - 'Web checkout: quote response maps structured delivery/pickup eligibility and reasons; ineligible mode tabs are disabled with server explanations; sole permitted mode auto-selects; pickup mode exposes a required pickup pincode field used by quote and COD; quote proxy forwards stable problem code; B2B pickup is no longer forced to delivery; submit disabled when selected mode is unavailable; mode-switch notice and conflict explanation.'
+    - 'Web confirmation/summary uses resolved point name/locality/hours and keeps exact street address private.'
+    - 'Flutter models: Product parses product-level fulfilment policy; Cart parses structured fulfilment statuses/messages/affected lines and exposes canDeliver/canPickup/pickupNeedsPincode; PickupDetails accepts product pin source; PickupAvailability parses product_fulfilment/fulfilment_reason.'
+    - 'Flutter PDP FulfilmentPromiseCard: honours product policy (pickup-only defaults to pickup; disallowed mode disabled with mode note), shows resolved pickup point locality/hours via availability provider (SKU+seller+pincode), surfaces server reasons, and prompts for a pincode when none is known.'
+    - 'Flutter checkout: disables ineligible mode with server message, auto-defaults pickup-only carts to pickup, adds Pickup pincode field + Update point action, resolves pickup for entered pincode before COD placement, and verifies pickup COD order placement with pickup confirmation.'
+    - 'Older Flutter client compatibility: legacy payloads without fulfilment metadata remain usable for both modes (defaults); additive fields are ignored by old parsers; old checkout already surfaces server problem detail for blocked delivery/pickup; old pickup source parser maps unknown product source to legacy without breaking point display.'
   not_in_this_slice:
-    - 'Phase 3 remains: mode-aware web/Flutter PDP/checkout UI, Trade PDP offer context, older Flutter compatibility check, staging seed/rollback rehearsal, and deploy approval. Production untouched.'
+    - 'Staging pickup-point seeding, deployed-host rollback rehearsal and production deployment approval remain pending human authorization. Production untouched.'
 
 verification:
   api_typecheck: pass
@@ -83,6 +107,13 @@ verification:
   vendor_typecheck: pass
   vendor_build: pass (mercur-vendor-JT7AJ70V.js, 7,673,870 bytes)
   web_typecheck: pass
+  web_tests: 8-pass-0-fail (node --test tests; 3 new fulfilment tests)
+  web_build: pass (next build)
+  web_browser_qc: 55-pass-0-fail (Playwright against production web build + realistic mock Experience API: shop PDP pickup_only/delivery_only/both, pickup_only checkout -> COD pickup order, delivery_only checkout -> COD delivery order, Trade PDP pickup_only/both, mobile 390px no horizontal overflow, no private snapshot/street leakage, 0 page errors)
+  flutter_analyze: pass (0 issues)
+  flutter_tests: 348-pass-0-fail (17 new fulfilment-mode tests incl. PDP modes, pickup point/reason/pincode prompt, checkout mode gating, pickup-only COD placement)
+  flutter_web_build: pass (flutter build web --release)
+  screenshots_reviewed: web checkout pickup_only, web mobile PDP pickup_only, order confirmed pickup
   disposable_real_api_db_qc:
     environment: temp Postgres 15 + Redis 7 containers on remote host + local Medusa API (branch source) + local Experience API; production untouched; stack and temp scripts removed
     phase_1_checks: 101-pass-1-harness-assertion-typo (verified corrected separately)
@@ -93,5 +124,5 @@ verification:
     product_failures_found: 0
     note: two failed checks were QC-script defects (expected-value typo; missing address1/city in request), both re-verified separately with no product defect.
   production_release:
-    status: pending-phase-3-and-human-approval
-    note: not deployed; Phase 3 UI/rehearsal and release approval still required
+    status: pending-human-approval
+    note: not deployed; staging seeding/rollback rehearsal and release approval still required
