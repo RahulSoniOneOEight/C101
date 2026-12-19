@@ -5776,7 +5776,7 @@ export function ProductStudioForm({
                       Acting for seller
                     </p>
                     <p className="mt-1 text-xs text-ui-fg-subtle">
-                      Leave empty to act as BuildKart. Selecting a seller
+                      Leave empty to act as BazarBee. Selecting a seller
                       requires a reason and records both identities in the audit
                       trail.
                     </p>
@@ -5786,7 +5786,7 @@ export function ProductStudioForm({
                         value={actingSellerId}
                         onChange={(event) => setActingSellerId(event.target.value)}
                       >
-                        <option value="">Act as BuildKart</option>
+                        <option value="">Act as BazarBee</option>
                         {(sellers.data?.sellers ?? []).map((seller) => (
                           <option key={seller.id} value={seller.id}>
                             {seller.name} ({seller.id})

@@ -1,0 +1,92 @@
+change_id: CHG-123
+revision: 1
+status: implemented-local-qc-passed-awaiting-review
+request: >-
+  Rename remaining user-facing BuildKart brand copy and current documentation to BazarBee
+  (display/docs only); keep technical identifiers unchanged.
+type: bazarbee-brand-display-docs-rename
+related:
+- CHG-122
+- CHG-099
+requested_by: human-requester
+requested_at_utc: '2026-12-19'
+approval_required: true
+implementation_authorized: true
+production_release_authorized: false
+approval_source: chat-buildkart-is-now-bazarbee + scope-selection-display-docs-only
+
+lane: A
+environment: local-ui-builds-and-docs
+
+scope_lock:
+  allowed_paths:
+  - services/backend/apps/admin/src/components/erp-ui.tsx
+  - services/backend/apps/admin/src/routes/product-studio/studio-form.tsx
+  - services/backend/apps/vendor/src/routes/product-studio/studio-form.tsx
+  - services/backend/apps/vendor/src/widgets/order-workbench-status.tsx
+  - README.md
+  - SYNC_MANIFEST.md
+  - apps/web/README.md
+  - services/README.md
+  - services/cms/README.md
+  - services/experience-api/README.md
+  - services/hosted/README.md
+  - services/workspace/README.md
+  - docs/architecture/BuildKart-Backend-Managed-Elements-Mapping.md
+  - docs/architecture/BuildKart-Content-Catalogue-Asset-Management-Matrix.md
+  - docs/architecture/BuildKart-Strapi-Medusa-CMS-Evaluation.md
+  - docs/architecture/backend-first-slice-decision-pack.md
+  - docs/architecture/backend-local-staging-baseline.md
+  - docs/architecture/backend-production-gap-register.md
+  - docs/architecture/backend-production-implementation-plan.md
+  - docs/architecture/backend-staging-runbook.md
+  - docs/architecture/buildkart-backend-organisation.md
+  - docs/architecture/hosted-pilot-decision-pack.md
+  - docs/architecture/hosted-pilot-rbac-decision-pack.md
+  - docs/architecture/pilot-runbook.md
+  - docs/architecture/production-readiness-gap-assessment.md
+  - docs/architecture/production-release-gates.md
+  - docs/architecture/production-transition-decision-pack.md
+  - docs/architecture/provider-selection-decision-records.md
+  - docs/architecture/rule-registry.yaml
+  - docs/architecture/shared-backend-api-matrix.md
+  - docs/implementation/catalogue-b2b-rbac-erp-plan.md
+  - docs/implementation/catalogue-management.md
+  - docs/implementation/change-delivery-sop.md
+  - docs/implementation/order-detail-workbench-inspection.md
+  - docs/implementation/order-page-ui-blueprint-2026-10-23.md
+  - docs/implementation/product-editor-plan-2026-10-22.md
+  - docs/implementation/product-variant-management.md
+  - docs/implementation/staging-environment-context.md
+  - client-projects/client101/solution/architecture/admin-console-cms-approach.md
+  - client-projects/client101/changes/CHG-123.yaml
+  - client-projects/client101/evidence/CHG-123/bazarbee-brand-display-docs.md
+  - client-projects/client101/workflow/workflow-state.yaml
+
+outcome:
+  ui:
+    - 'Admin permission notice: "required BuildKart role" -> "required BazarBee role".'
+    - 'Admin + Vendor Product Studio acting-for-seller copy: "act as BuildKart" / "Act as BuildKart" -> BazarBee.'
+    - 'Vendor order workbench status: "managed by BuildKart Admin" -> "managed by BazarBee Admin".'
+  docs:
+    - 'README.md, SYNC_MANIFEST.md, apps/web/README.md and services/*/README.md brand references -> BazarBee.'
+    - 'Current docs/specs under docs/architecture and docs/implementation plus solution/architecture/admin-console-cms-approach.md brand prose -> BazarBee.'
+    - 'Runbook setup company name -> BazarBee India (matches renamed staging company party).'
+  deliberately_kept:
+    - 'Technical identifiers: BUILDKART_* env vars, buildkart_* metadata keys/cookies/DB/containers/Firebase, /admin/buildkart and /vendor/buildkart routes, buildkart.* NATS subjects, OpenAPI/AsyncAPI titles and filenames.'
+    - 'Data/seed/seller identifiers: BuildKart Direct, BuildKart B2B Studio price-list title, BuildKart Staging Storefront/Global seeds, BuildKart B2B region, BuildKart CMS display seed, buildkart.test emails.'
+    - 'BuildKart-* architecture doc filenames and external file paths (BuildKart_Staging_Access.txt, .buildkart).'
+    - 'Code comments and Dockerfile/script comments.'
+    - 'Historical records: client-projects/client101/changes, evidence, solution/decisions ADRs, derived/truth-register.yaml, contracts, dated session notes/benchmarks/QC/pending reports.'
+
+verification:
+  admin_tests: 25-pass-0-fail-4-files (65 expects)
+  admin_build: pass (mercur-admin-TYMmTQg2.js, 8,519,267 bytes)
+  admin_bundle_copy: new copy present; old "Act as BuildKart" and "required BuildKart role" absent
+  vendor_build: pass (mercur-vendor-BRp1PYH3.js, 7,673,867 bytes)
+  vendor_bundle_copy: new copy present; old "Act as BuildKart" and "managed by BuildKart" absent
+  code_grep: no user-facing BuildKart strings remain in apps/packages/services; remaining matches are identifiers, comments and seed/technical titles
+  docs_diff: 35 doc/README files updated with brand-only replacements; technical identifiers and filenames preserved
+  production_release:
+    status: not-requested-not-deployed
+    note: local copy/docs change only; production untouched

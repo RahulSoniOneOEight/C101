@@ -7,7 +7,7 @@ Status: staging deployed and verified; latest runtime `release-377e946`; product
 ## Delivered order-page UI
 
 The Admin and Seller order pages now keep the native Mercur order summary, payment and fulfilment
-sections, and add a BuildKart operations surface:
+sections, and add a BazarBee operations surface:
 
 - **Admin:** an `Order operations` status strip at the top with Payment, Refunded, Delivery and
   Return tiles, followed by the Delivery and Returns cards.

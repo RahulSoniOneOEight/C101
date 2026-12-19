@@ -119,7 +119,7 @@ export function PermissionNotice({
   return (
     <Notice tone="warning">
       Your account lacks {permissions.join(", ")} permission — the matching action buttons on
-      this screen are disabled. Ask an administrator for the required BuildKart role if you need
+      this screen are disabled. Ask an administrator for the required BazarBee role if you need
       to perform these actions.
     </Notice>
   );

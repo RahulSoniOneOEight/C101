@@ -13,7 +13,7 @@ The P0/P1/P2 admin hardening described below (CHG-120) is **live in production**
 
 **Language scope (explicit):** the custom ops-console screens — Catalog → Categories list, create,
 edit, ranking editor, delete dialog and audit history — ship **English-only copy**, consistent with
-the other BuildKart custom screens (Product Studio, Job prompts, Ops staff). The admin bundle
+the other BazarBee custom screens (Product Studio, Job prompts, Ops staff). The admin bundle
 registers only the upstream Mercur `en` translation set (`apps/admin/src/i18n/index.ts`); there is
 no Hindi resource for custom strings. Customer-facing bilingual copy stays in
 **Catalog → Category presentation** (`/categories/presentation`), which stores separate `en-IN` /

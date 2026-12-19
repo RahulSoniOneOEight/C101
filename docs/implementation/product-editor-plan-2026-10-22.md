@@ -322,7 +322,7 @@ separate decisions.
 - Native Mercur `/dashboard/products`
 - Native product create/edit via the ProductChange workflow
 - Native offers, inventory, price lists and orders
-- BuildKart Seller pricing widget added on offer detail
+- BazarBee Seller pricing widget added on offer detail
 - No unified seven-section product editor
 - No chip tag editor
 - No custom specification editor
@@ -334,7 +334,7 @@ separate decisions.
 - Native `/seller/products`
 - Product create request through ProductChange
 - Native offer create/edit and inventory
-- BuildKart Seller pricing widget added on offer detail
+- BazarBee Seller pricing widget added on offer detail
 - Same gaps as admin, with seller-scoped permissions
 
 ## Canonical ownership

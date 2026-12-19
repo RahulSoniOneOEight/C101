@@ -1,4 +1,4 @@
-# BuildKart Production Transition Decision Pack
+# BazarBee Production Transition Decision Pack
 
 **Change Contract:** `CHG-020`
 **Revision:** 5 — AMD-020-01 single-owner release plus GW-020-01 gate risk waiver

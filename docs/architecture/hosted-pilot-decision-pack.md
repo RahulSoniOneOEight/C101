@@ -1,4 +1,4 @@
-# BuildKart Hosted-Pilot Decision Pack
+# BazarBee Hosted-Pilot Decision Pack
 
 **Change Contract:** `CHG-018`
 **Revision:** 1

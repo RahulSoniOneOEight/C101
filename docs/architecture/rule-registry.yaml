@@ -1,4 +1,4 @@
-# BuildKart Configurable Rule Registry — machine-readable rule inventory.
+# BazarBee Configurable Rule Registry — machine-readable rule inventory.
 # Companion to docs/architecture/configurable-rules-framework.md.
 # Statuses: provider-supported | hardcoded-in-flutter | fixture-backed | new-capability | pending-approval
 # This registry REFERENCES owners; it never computes prices, eligibility, stock or tax.

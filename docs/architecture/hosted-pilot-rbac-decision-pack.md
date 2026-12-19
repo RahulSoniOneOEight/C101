@@ -1,4 +1,4 @@
-# BuildKart Hosted-Pilot RBAC Decision Pack
+# BazarBee Hosted-Pilot RBAC Decision Pack
 
 **Change Contract:** `CHG-019`
 **Revision:** 1

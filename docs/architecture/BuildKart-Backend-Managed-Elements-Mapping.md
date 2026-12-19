@@ -1,6 +1,6 @@
-# BuildKart — Backend-Managed Elements & Module Mapping
+# BazarBee — Backend-Managed Elements & Module Mapping
 
-**Client:** client101 · **App:** BuildKart prototype (Flutter) · **Date:** 2026-10-04
+**Client:** client101 · **App:** BazarBee prototype (Flutter) · **Date:** 2026-10-04
 **Sources of truth:** `client-projects/client101/contracts/data-contract.yaml` (DC-client101-001),
 `client-projects/client101/solution/solution-contract.yaml`, current Flutter surfaces
 (`apps/prototype_app/lib/router/app_router.dart` + screens/providers).

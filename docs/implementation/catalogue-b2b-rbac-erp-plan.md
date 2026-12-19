@@ -13,10 +13,10 @@ Status: staging implementation only; no deploy or production release
 - B2B customer group `cusgroup_01M4EN8856WQRCH8XTXTS2GB9E`
   (`B2B Trade Customers`) has four staging customers, including
   `buyer.b2b01@buildkart.test`.
-- The only seller role currently enforced in BuildKart code is
+- The only seller role currently enforced in BazarBee code is
   `role_seller_administration`.
-- Mercur native RBAC tables exist but no BuildKart role assignment is active.
-  Role templates are therefore implemented in the governed BuildKart API layer.
+- Mercur native RBAC tables exist but no BazarBee role assignment is active.
+  Role templates are therefore implemented in the governed BazarBee API layer.
 - Inventory requests live in `buildkart_experience.inventory_adjustment_request`.
   Approval already records a decision without a Tryton stock effect.
 - Tryton is accessed through the JSON-RPC client in

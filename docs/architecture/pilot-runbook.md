@@ -1,4 +1,4 @@
-# BuildKart Select-User Pilot Runbook
+# BazarBee Select-User Pilot Runbook
 
 **Scope:** ~52 products, 4 sellers. Identity/OTP, payment and delivery are simulated; commerce,
 marketplace, ERP and reconciliation are real.

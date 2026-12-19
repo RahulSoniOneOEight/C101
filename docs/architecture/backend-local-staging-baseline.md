@@ -1,4 +1,4 @@
-# BuildKart Local Staging Baseline — CHG-017 Revision 5
+# BazarBee Local Staging Baseline — CHG-017 Revision 5
 
 **Status:** Approved for functional local staging only. Not production, not provider-ready.
 

@@ -95,7 +95,7 @@ Shopify Admin product variants (Help Center: Adding variants / Editing variants 
 - per-variant images and media, no hard edit lock tied to publication; past orders keep historical
   details.
 
-BuildKart is a multi-seller marketplace where variants own seller offers, SKUs and inventory items,
+BazarBee is a multi-seller marketplace where variants own seller offers, SKUs and inventory items,
 so immutable existing SKUs/removals after publication are a deliberate governance choice. This change
 closes the Shopify-parity gaps that were pure UX dead ends (no way to add a new SKU to a live product,
 no option/combination generation, no actionable lock copy, no comparison columns/bulk actions) while

@@ -1,4 +1,4 @@
-# BuildKart Backend Production Gap Register
+# BazarBee Backend Production Gap Register
 
 **Audit date:** 04 October 2026  
 **Scope:** C101 repository at `main` / initial runtime snapshot  

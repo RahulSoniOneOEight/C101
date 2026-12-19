@@ -1,7 +1,7 @@
 # Change Delivery SOP
 
 **Status:** Active — mandatory for all engineering changes.
-**Scope:** C101 / BuildKart staging and production-bound work.
+**Scope:** C101 / BazarBee staging and production-bound work.
 **Owner:** Human requester; implemented by engineering and AI agents.
 **Last updated:** 2026-10-21.
 

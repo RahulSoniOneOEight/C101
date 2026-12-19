@@ -1,4 +1,4 @@
-# BuildKart Production Release Gates
+# BazarBee Production Release Gates
 
 **Rule:** A passing visual test, prototype journey or successful navigation is not production
 evidence. All gates are fail-closed until the named approvers accept linked evidence.

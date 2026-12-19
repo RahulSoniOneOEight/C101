@@ -1,4 +1,4 @@
-# BuildKart Staging Runbook
+# BazarBee Staging Runbook
 
 Local functional staging for the CHG-017 vertical slice. Synthetic data only.
 
@@ -132,7 +132,7 @@ Test/evidence scripts:
 - Reconciliation: `GET /v1/admin/orders/{id}/reconciliation` correlates the Medusa order group and the
   Tryton move, with `accounting_treatment=staging_test_clearing` and `bank_receipt_claimed=false`.
 - The Tryton instance was initialised with the `stock,sale,stock_supply,account,account_invoice` modules
-  and a minimal `INR` currency + `BuildKart India` company.
+  and a minimal `INR` currency + `BazarBee India` company.
 
 ## Configurable rules / durable state / collections
 

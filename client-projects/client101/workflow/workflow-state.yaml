@@ -1,4 +1,4 @@
-﻿client_id: client101
+client_id: client101
 workflow_version: 1
 current_stage: multi-surface-prototype
 completed:
@@ -1487,3 +1487,25 @@ active_changes:
   production_release:
     status: pending-human-approval
     note: Staging pickup-point seeding/rollback rehearsal and deploy approval remain; production untouched
+
+- change_id: CHG-123
+  status: implemented-local-qc-passed-awaiting-review
+  approval_required: true
+  implementation_authorized: true
+  production_release_authorized: false
+  approved_by: human-requester
+  approved_at_utc: '2026-12-19'
+  approval_source: chat-buildkart-is-now-bazarbee + scope-selection-display-docs-only
+  scope: bazarbee-brand-display-docs-rename
+  related: [CHG-122, CHG-099]
+  lane: A
+  proposal: client-projects/client101/changes/CHG-123.yaml
+  evidence: client-projects/client101/evidence/CHG-123/bazarbee-brand-display-docs.md
+  qc:
+    admin_tests: 25-pass-4-files
+    admin_build: pass (mercur-admin-TYMmTQg2.js)
+    vendor_build: pass (mercur-vendor-BRp1PYH3.js)
+    bundle_copy_verified: pass
+    code_grep_user_facing_clean: pass
+    docs_diff_reviewed: yes
+    production_modified: false

@@ -1,6 +1,6 @@
-# BuildKart C101
+# BazarBee C101
 
-Client runtime repository for the BuildKart Flutter B2C/B2B commerce prototype.
+Client runtime repository for the BazarBee Flutter B2C/B2B commerce prototype.
 
 ## Repository scope
 
@@ -9,7 +9,7 @@ Client runtime repository for the BuildKart Flutter B2C/B2B commerce prototype.
 - `client-projects/client101/` — C101 contracts, derived journey/entity/surface maps,
   experience/design mappings, change records, and workflow state.
 - `docs/architecture/` — backend ownership, CMS, catalogue, and asset-management planning.
-- `docs/implementation/` — BuildKart journey notes and implementation session records.
+- `docs/implementation/` — BazarBee journey notes and implementation session records.
 
 This is a curated client-code repository. It intentionally excludes the broader agency platform,
 other client projects, generated outputs, local caches, and secrets.

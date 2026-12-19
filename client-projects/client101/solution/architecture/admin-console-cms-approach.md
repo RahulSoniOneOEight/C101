@@ -55,18 +55,18 @@ audited break-glass recovery surface, not a second routine control panel.
 
 The bounded Phase 1 design reviewed Shopify's current official admin guidance and content model:
 
-- Shopify recommends matching the host admin rather than differentiating for its own sake. BuildKart
+- Shopify recommends matching the host admin rather than differentiating for its own sake. BazarBee
   therefore uses Medusa/Mercur primitives and tokens, not Shopify Polaris.
-- Shopify App Home patterns distinguish resource index, detail, settings and dashboard jobs. BuildKart
+- Shopify App Home patterns distinguish resource index, detail, settings and dashboard jobs. BazarBee
   adopts a resource-index content library with search, filters, clear status and one primary action.
 - Shopify admin extensions add contextual blocks/actions to native resources, while admin intents open
-  the native editor. BuildKart follows the same principle with read-only editorial context and links
+  the native editor. BazarBee follows the same principle with read-only editorial context and links
   from native products/categories rather than duplicate forms.
-- Shopify metaobjects separate governed field definitions from content entries. BuildKart keeps schema
+- Shopify metaobjects separate governed field definitions from content entries. BazarBee keeps schema
   definitions engineering-governed and exposes only approved entry fields to operators.
-- Shopify's theme editor combines a section/module outline with an immediate preview. BuildKart reserves
+- Shopify's theme editor combines a section/module outline with an immediate preview. BazarBee reserves
   this pattern for the later governed Layout Builder instead of treating raw JSON as the end state.
-- Shopify recommends backing up/reviewing theme changes. BuildKart uses explicit drafts, confirmation,
+- Shopify recommends backing up/reviewing theme changes. BazarBee uses explicit drafts, confirmation,
   immutable audit and governed fallback rather than direct live editing.
 
 Official references reviewed:

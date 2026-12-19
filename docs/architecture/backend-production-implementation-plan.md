@@ -1,4 +1,4 @@
-# BuildKart Backend Production Implementation Plan
+# BazarBee Backend Production Implementation Plan
 
 **Status:** Proposed implementation sequence; requires Change Contracts and human approval before
 material business/data/integration implementation.
@@ -49,7 +49,7 @@ schemas reviewed; threat model and test strategy accepted.
 - Create authenticated admin shell with role-aware navigation and audit visibility.
 - Provide session/device management, permission-denied, stale-version, maintenance and dependency-
   outage states.
-- Use the BuildKart indigo token system and registry components; operational actions show impact,
+- Use the BazarBee indigo token system and registry components; operational actions show impact,
   require reasons where consequential, and never rely on colour alone.
 
 **Exit:** Identity gate passes; unauthorised tenant access is impossible in automated tests; event

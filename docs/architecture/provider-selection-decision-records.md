@@ -1,4 +1,4 @@
-# BuildKart Provider-Selection Decision Records (Draft)
+# BazarBee Provider-Selection Decision Records (Draft)
 
 **Status:** DECIDED (high-level) — outcomes recorded from the G0 architecture & pilot provider approval request; formal per-decision named sign-off still required to close G0.
 **Change contract:** CHG-017 (Revision 5) · `unresolved_provider_and_environment_details`

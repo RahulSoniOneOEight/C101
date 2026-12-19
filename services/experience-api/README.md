@@ -1,4 +1,4 @@
-# BuildKart Experience API
+# BazarBee Experience API
 
 Shared backend composition layer for the CHG-017 vertical slice. Composes owner-service data and
 implements the replaceable payment adapter. Only payment is simulated.

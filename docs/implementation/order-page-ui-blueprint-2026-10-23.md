@@ -1,4 +1,4 @@
-# BuildKart order page — UI blueprint
+# BazarBee order page — UI blueprint
 
 Date: 2026-10-23
 Status: proposed target UI, based on the Shopify benchmark.
@@ -70,7 +70,7 @@ Not implemented. This is a layout and interaction blueprint, not a commitment to
 4. The refund is visibly linked to the return.
 5. The totals show the refunded amount and net paid without a contradictory outstanding total.
 6. Seller scope is explicit.
-7. Native fulfilment does not compete with the BuildKart delivery status. If it differs, show a
+7. Native fulfilment does not compete with the BazarBee delivery status. If it differs, show a
    muted secondary line, not a second primary badge.
 
 ## Conditional action rules
@@ -159,7 +159,7 @@ Rules:
 
 ## Open design decisions
 
-1. Should native Medusa fulfilment be shown as a muted secondary line, or hidden when BuildKart
+1. Should native Medusa fulfilment be shown as a muted secondary line, or hidden when BazarBee
    delivery is authoritative?
 2. Should `Create return` live in the header, the Returns card, or both?
 3. Do notes/tags belong in the right sidebar or below the timeline?

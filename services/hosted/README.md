@@ -1,6 +1,6 @@
 # Hosted staging pilot deployment
 
-This package deploys the bounded BuildKart staging pilot. It does not authorize production release.
+This package deploys the bounded BazarBee staging pilot. It does not authorize production release.
 PostgreSQL, Redis, NATS, Tryton, Medusa, worker metrics and the Experience API have no externally
 published ports; only the internal `proxy` (nginx) is reachable from the edge. Strapi binds to VPS
 loopback only so an administrator can use an SSH tunnel without exposing it publicly.
@@ -398,7 +398,7 @@ Read-only operator surfaces, both on the `/dashboard/` console and the ops hostn
 
 ## Browser web app (staging)
 
-The same Flutter customer app is published as a staging web app so testers can use BuildKart from a
+The same Flutter customer app is published as a staging web app so testers can use BazarBee from a
 browser without installing the APK. It reuses the hosted Experience API and the same allowlist-only
 simulated-OTP login, so no separate account or secret is introduced.
 

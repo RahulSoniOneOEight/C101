@@ -1,4 +1,4 @@
-# BuildKart First Backend Slice — Decision and Approval Pack
+# BazarBee First Backend Slice — Decision and Approval Pack
 
 **Change Contract:** `CHG-017`  
 **Revision:** 5 — proposed staging-payment simulation amendment  
@@ -80,8 +80,8 @@ outside the transactional staging increment and cannot block order processing.
 
 | ID | Decision | Recommended baseline | Alternatives / consequence | Required approvers | Status |
 |---|---|---|---|---|---|
-| D-017-01 | Q-005A slice ownership | Commerce is the commercial domain and owns the order aggregate/lifecycle through Medusa with governed BuildKart extensions; Medusa owns product/variant identity and cart/checkout persistence; Mercur owns seller/offer/allocation; Tryton owns ATP, reservation and warehouse movement; invoice/accounting ownership remains evidence-gated until D-017-12 and D-017-19 conditions close; providers own execution evidence while Commerce owns normalised projections | A different owner changes schemas, projections and operational UI | Product, Architecture, Marketplace, ERP Ops, Finance/Tax | Approved with open evidence conditions |
-| D-017-02 | Shared API topology | Versioned BuildKart experience API/composition layer over owner services; OpenAPI 3.1; generated Dart/TypeScript clients | Direct provider APIs make clients join data and increase drift; GraphQL requires equivalent governance | Architecture, Security | Approved |
+| D-017-01 | Q-005A slice ownership | Commerce is the commercial domain and owns the order aggregate/lifecycle through Medusa with governed BazarBee extensions; Medusa owns product/variant identity and cart/checkout persistence; Mercur owns seller/offer/allocation; Tryton owns ATP, reservation and warehouse movement; invoice/accounting ownership remains evidence-gated until D-017-12 and D-017-19 conditions close; providers own execution evidence while Commerce owns normalised projections | A different owner changes schemas, projections and operational UI | Product, Architecture, Marketplace, ERP Ops, Finance/Tax | Approved with open evidence conditions |
+| D-017-02 | Shared API topology | Versioned BazarBee experience API/composition layer over owner services; OpenAPI 3.1; generated Dart/TypeScript clients | Direct provider APIs make clients join data and increase drift; GraphQL requires equivalent governance | Architecture, Security | Approved |
 | D-017-03 | Identity | Approved IdP/Auth boundary with OTP challenge APIs, secure refresh/revocation, explicit buyer/business-account/seller/operator memberships and Commerce business-context projection | Medusa-native auth may be used only if it satisfies B2B/seller/operator RBAC and session requirements | Product, Security, Architecture | Approved with provider evidence pending |
 | D-017-04 | Cheapest seller | Lowest **eligible landed payable price** for exact variant, quantity, account and destination | Item-price-only ranking can mislead buyers when freight/tax differs | Product, Marketplace, Finance/Tax, Legal | Approved |
 | D-017-05 | Seller tie-break | Full quantity → earliest promise → preferred/contract seller → rating → cancellation rate → stable seller ID | Any different priority must be deterministic and explainable | Product, Marketplace Ops | Approved |
@@ -99,7 +99,7 @@ outside the transactional staging increment and cannot block order processing.
 ### Revision 5 controls for D-017-01 through D-017-15
 
 - **D-017-01:** Commerce owns the commercial order aggregate and lifecycle; Medusa is the selected
-  implementation foundation with governed BuildKart extensions. Medusa owns stable product/variant
+  implementation foundation with governed BazarBee extensions. Medusa owns stable product/variant
   identity and cart/checkout persistence. Tryton owns ATP, reservation, warehouse movement, invoice
   and accounting records, subject to Finance/Tax approval. Provider results remain immutable evidence
   and do not grant ownership of unrelated Commerce fields.

@@ -13,7 +13,7 @@
 - Current shared Flutter UI working-tree snapshot from `packages/agency_flutter_ui`.
 - C101 contracts, solution decisions, change records, derived maps, experience/design artifacts,
   and workflow state.
-- Selected BuildKart architecture and implementation documentation.
+- Selected BazarBee architecture and implementation documentation.
 - Client-specific CI for Flutter analysis and tests.
 
 The source working tree contained uncommitted work. This export intentionally captures the current

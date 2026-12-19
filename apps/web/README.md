@@ -1,6 +1,6 @@
-# BuildKart web storefront (bounded staging pilot)
+# BazarBee web storefront (bounded staging pilot)
 
-Minimal Next.js (App Router) web surface that consumes the shared BuildKart Experience API. It is
+Minimal Next.js (App Router) web surface that consumes the shared BazarBee Experience API. It is
 the web counterpart of the Flutter app: it renders the composed, authoritative server result and
 never re-implements commerce rules.
 

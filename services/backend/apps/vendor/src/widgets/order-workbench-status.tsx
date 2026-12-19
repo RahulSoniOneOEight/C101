@@ -34,7 +34,7 @@ const SellerOrderWorkbenchStatus = ({ data: order }: { data?: OrderContext }) =>
             Delivery and returns
           </Heading>
           <Text size="small" className="mt-1 text-ui-fg-subtle">
-            Seller-scoped operations for this order. Payment and refunds are managed by BuildKart
+            Seller-scoped operations for this order. Payment and refunds are managed by BazarBee
             Admin.
           </Text>
           <div className="mt-4 grid grid-cols-2 gap-3">

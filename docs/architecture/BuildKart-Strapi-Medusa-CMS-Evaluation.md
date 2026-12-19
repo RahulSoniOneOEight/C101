@@ -1,8 +1,8 @@
-# BuildKart — Strapi CMS with Medusa Evaluation
+# BazarBee — Strapi CMS with Medusa Evaluation
 
 **Evaluated:** 4 October 2026  
 **Reference:** <https://docs.medusajs.com/resources/integrations/guides/strapi>  
-**Project:** Client101 / BuildKart  
+**Project:** Client101 / BazarBee  
 **Status:** Architecture recommendation for review; not an approved provider change
 
 ---
@@ -11,9 +11,9 @@
 
 **Recommendation: adopt Strapi v5 as the preferred CMS/DAM candidate for a
 proof of concept, but do not implement the Medusa tutorial’s unrestricted
-two-way product synchronization as BuildKart’s production ownership model.**
+two-way product synchronization as BazarBee’s production ownership model.**
 
-Recommended BuildKart boundary:
+Recommended BazarBee boundary:
 
 - **Strapi owns editorial content:** banners, page modules, campaign copy,
   responsive media, localized product storytelling, category content, FAQ,
@@ -39,7 +39,7 @@ Recommended BuildKart boundary:
 | Localized editorial product content | 8/10 | Strong when linked by stable Medusa ID |
 | Home-page module composition | 8/10 | Strong if restricted to approved component contracts |
 | Master product catalogue | 6/10 | Possible, but ownership and conflict rules must be approved first |
-| Unmodified two-way product synchronization | 4/10 | Too much duplication/conflict risk for BuildKart |
+| Unmodified two-way product synchronization | 4/10 | Too much duplication/conflict risk for BazarBee |
 | Seller offers, MOQ, tier prices | 2/10 | Keep in Mercur, not Strapi |
 | Inventory and availability | 1/10 | Keep in Tryton, never Strapi |
 | Cart, checkout, order, payment | 1/10 | Keep in Medusa/integration providers |
@@ -71,7 +71,7 @@ data-ownership decision or a complete production synchronization design.
 
 ---
 
-## 3. Why Strapi fits BuildKart
+## 3. Why Strapi fits BazarBee
 
 ### 3.1 Good match for CMS-managed storefront elements
 
@@ -97,7 +97,7 @@ be published, be modified without changing the published version, and be
 unpublished. This is appropriate for campaign and page content.
 
 Scheduled multi-entry Releases are available on Growth and Enterprise plans.
-Multi-stage Review Workflows are an Enterprise feature. BuildKart must include
+Multi-stage Review Workflows are an Enterprise feature. BazarBee must include
 these plan dependencies when evaluating total cost.
 
 ### 3.3 Localization
@@ -142,16 +142,16 @@ Two-way synchronization without field ownership creates conflicts such as:
 - out-of-order events restore stale content; and
 - images are copied between systems and lose a clear canonical owner.
 
-BuildKart needs a **field-level ownership matrix**. Only the owning system may
+BazarBee needs a **field-level ownership matrix**. Only the owning system may
 write a field; other systems consume projections.
 
 ## 4.2 Draft content must not update live commerce content
 
 The tutorial defines product-related Strapi content types with
 `draftAndPublish: false`. That simplifies synchronization but does not meet the
-BuildKart publishing requirement.
+BazarBee publishing requirement.
 
-For BuildKart:
+For BazarBee:
 
 - enable Draft & Publish for banners, pages, modules, category editorial, FAQ,
   policies, and product editorial content;
@@ -163,7 +163,7 @@ For BuildKart:
 ## 4.3 Avoid N+1 Strapi calls on product grids
 
 The tutorial’s sample `list` method loops through product IDs and requests one
-Strapi record per ID. This can create an N+1 latency problem for BuildKart’s
+Strapi record per ID. This can create an N+1 latency problem for BazarBee’s
 long-scroll grids and merchandising carousels.
 
 Production adaptation:
@@ -199,7 +199,7 @@ The tutorial fetches Medusa image URLs and uploads copies into Strapi. At scale,
 this can create duplicate files, unclear deletion behavior, and unnecessary
 storage/network cost.
 
-Recommended BuildKart rule:
+Recommended BazarBee rule:
 
 - Strapi Media Library plus S3/Cloudinary is the preferred authority for
   editorial/banner media;
@@ -215,7 +215,7 @@ The tutorial uses a payload hash cached for 60 seconds to avoid duplicate loops.
 That is helpful for demonstration but insufficient as the only production
 guarantee.
 
-BuildKart should add:
+BazarBee should add:
 
 - persistent event IDs/idempotency keys;
 - an inbox/outbox record with processing status;
@@ -229,7 +229,7 @@ BuildKart should add:
 ## 4.7 Pin and test versions
 
 The guide identifies Medusa v2.16.0 and Strapi v5.30.1. Strapi documentation
-already describes later 5.x features. BuildKart should pin tested versions and
+already describes later 5.x features. BazarBee should pin tested versions and
 run contract/integration tests before upgrades rather than assuming every 5.x
 release behaves identically.
 
@@ -406,7 +406,7 @@ token ships in the app.
 
 ## 9. Plan and cost considerations
 
-| Capability | Documented availability | BuildKart implication |
+| Capability | Documented availability | BazarBee implication |
 |---|---|---|
 | Content types/components/dynamic zones | Core | Suitable for structured modules |
 | Draft & Publish | Free | Sufficient for basic editorial publishing |

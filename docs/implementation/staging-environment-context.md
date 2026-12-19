@@ -1,7 +1,7 @@
-# Staging environment context — BuildKart / C101
+# Staging environment context — BazarBee / C101
 
 Date: 2026-10-23
-Audience: OpenCode tabs working on the BuildKart staging release.
+Audience: OpenCode tabs working on the BazarBee staging release.
 
 ## Purpose
 
@@ -69,7 +69,7 @@ Service layout:
 |---|---|
 | `medusa-api` | Mercur/Medusa backend and bundled Admin/Seller dashboards |
 | `medusa-worker` | Medusa workers |
-| `experience-api` | BuildKart Experience API |
+| `experience-api` | BazarBee Experience API |
 | `event-workers` | NATS consumers |
 | `postgres` | `buildkart`, `buildkart_experience`, `buildkart_tryton`, `buildkart_cms` |
 | `redis` | Medusa cache/queue/locking |

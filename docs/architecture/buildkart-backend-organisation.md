@@ -1,4 +1,4 @@
-# BuildKart — Backend Organisation (Medusa, Mercur, Strapi, Tryton)
+# BazarBee — Backend Organisation (Medusa, Mercur, Strapi, Tryton)
 
 **Status:** Proposed architecture for review; not an approved topology or provider change.
 **Scope:** How the four backends are organized — ownership, runtime packaging, data, integration,

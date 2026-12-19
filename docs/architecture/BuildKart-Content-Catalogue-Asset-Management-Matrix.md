@@ -1,4 +1,4 @@
-# BuildKart — Content, Catalogue, Asset, and Data Management Matrix
+# BazarBee — Content, Catalogue, Asset, and Data Management Matrix
 
 **Prepared:** 4 October 2026  
 **Companion to:** `BuildKart-Current-Journeys-Screens-Components-Use-Cases.md`  

@@ -1,4 +1,4 @@
-# BuildKart CMS service (Strapi v5)
+# BazarBee CMS service (Strapi v5)
 
 **Status:** The service has been installed, built and booted against PostgreSQL; all six content
 types and nine components materialised successfully. It is wired into hosted staging but is not

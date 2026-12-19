@@ -1,4 +1,4 @@
-# BuildKart Workspace
+# BazarBee Workspace
 
 Phase 2 kernel for the B2B collaborative workspace.
 

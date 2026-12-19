@@ -1,11 +1,11 @@
-# BuildKart Shared Backend API Matrix
+# BazarBee Shared Backend API Matrix
 
 **Status:** Proposed contract baseline for review; not an approved API or ownership change  
 **Consumers:** Flutter B2C/B2B, web B2C/B2B, seller portal, commerce admin, ops console
 
 ## 1. API principles
 
-1. Clients consume versioned BuildKart business contracts, not ad hoc joins across Medusa, Mercur,
+1. Clients consume versioned BazarBee business contracts, not ad hoc joins across Medusa, Mercur,
    Tryton, CMS and logistics.
 2. Canonical writes stay with the owner recorded in the Data Contract.
 3. Transactional commands require authentication, authorisation, validation, an idempotency key,

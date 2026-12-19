@@ -1,4 +1,4 @@
-# BuildKart Local Staging Stack
+# BazarBee Local Staging Stack
 
 Functional local staging for the CHG-017 vertical slice. Only payment is simulated.
 
