@@ -7,6 +7,14 @@ import {
   effectiveVariantVideo,
 } from "./product-media";
 import { encodeSpecificationsCell, encodeTagsCell } from "./product-csv-cells";
+import {
+  PICKUP_CSV_COLUMNS,
+  parseProductFulfilmentMetadata,
+} from "./product-fulfilment";
+import {
+  fetchAllPickupPoints,
+  type PickupPointRecord,
+} from "./pickup-points";
 
 /**
  * "Download master" CSV: one row per live SKU (per seller offer) in the same column shape the
@@ -45,6 +53,7 @@ export const MASTER_DATA_COLUMNS = [
   "b2b_tiers",
   "stock_quantity",
   "channel",
+  ...PICKUP_CSV_COLUMNS,
   "image_file_1",
   "image_file_2",
   "image_file_3",
@@ -198,6 +207,8 @@ export interface MasterBulkData {
   b2bLists: Map<string, PriceListRow>;
   stock: StockMaps;
   readiness: Map<string, ReadinessChannels>;
+  /** Pickup register points, used to export each seller's assigned point + address. */
+  pickupPoints?: PickupPointRecord[];
 }
 
 async function graphAll(
@@ -384,6 +395,9 @@ export function buildMasterRows(data: MasterBulkData): Array<Record<string, stri
     list.push(attribute);
     attributesByProduct.set(attribute.product_id, list);
   }
+  const pointById = new Map(
+    (data.pickupPoints ?? []).map((point) => [point.id, point]),
+  );
 
   const rows: Array<Record<string, string>> = [];
   for (const product of data.products) {
@@ -391,11 +405,28 @@ export function buildMasterRows(data: MasterBulkData): Array<Record<string, stri
     const meta = (product.metadata ?? {}) as Record<string, any>;
     const channels = data.readiness.get(product.id) ?? {};
     const variants = variantsByProduct.get(product.id) ?? [];
+    const parsedFulfilment = parseProductFulfilmentMetadata(meta);
+    const fulfilmentMode = parsedFulfilment.ok ? parsedFulfilment.config.mode : "";
+    const fulfilmentPins = parsedFulfilment.ok
+      ? parsedFulfilment.config.pickup_point_by_seller
+      : {};
 
     // Blockers mirror the Product Studio readiness issues that count as blockers.
     const blockers: string[] = [];
     if (!String(product.title ?? "").trim()) blockers.push("Product title is required.");
     if (!product.categories?.[0]?.id) blockers.push("Category is required.");
+    if (!parsedFulfilment.ok) {
+      blockers.push(`Fulfilment configuration is invalid: ${parsedFulfilment.error}`);
+    } else {
+      for (const [sellerId, pointId] of Object.entries(fulfilmentPins)) {
+        const point = pointById.get(pointId);
+        if (!point || point.seller_id !== sellerId || !point.active) {
+          blockers.push(
+            `Assigned pickup point for seller ${sellerId} is missing, inactive or not owned by the seller.`,
+          );
+        }
+      }
+    }
     for (const variant of variants) {
       const label = `${variant.title || "Unnamed variant"}${variant.sku ? ` / ${variant.sku}` : ""}`;
       const vmeta = (variant.metadata ?? {}) as Record<string, any>;
@@ -437,6 +468,17 @@ export function buildMasterRows(data: MasterBulkData): Array<Record<string, stri
       channel: channelCell(
         (product.sales_channels ?? []).map((entry) => entry?.name ?? entry?.id ?? ""),
       ),
+      fulfilment_mode: fulfilmentMode,
+      pickup_address_action: "",
+      pickup_point_code: "",
+      pickup_point_name: "",
+      pickup_address_1: "",
+      pickup_address_2: "",
+      pickup_city: "",
+      pickup_state: "",
+      pickup_pincode: "",
+      pickup_phone: "",
+      pickup_hours: "",
       image_file_1: "",
       image_file_2: "",
       image_file_3: "",
@@ -542,6 +584,10 @@ export function buildMasterRows(data: MasterBulkData): Array<Record<string, stri
           sellerLocation && inventoryItemId
             ? data.stock.levelByItemLocation.get(`${inventoryItemId}:${sellerLocation}`)
             : undefined;
+        const assignedPointId = fulfilmentPins[offer.seller_id] ?? null;
+        const assignedPoint = assignedPointId
+          ? pointById.get(assignedPointId) ?? null
+          : null;
 
         rows.push({
           ...baseCells,
@@ -556,6 +602,15 @@ export function buildMasterRows(data: MasterBulkData): Array<Record<string, stri
           b2b_moq: b2bMoq,
           b2b_tiers: b2bTiers,
           stock_quantity: level === undefined ? "" : String(level),
+          pickup_point_code: assignedPoint?.code ?? "",
+          pickup_point_name: assignedPoint?.name ?? "",
+          pickup_address_1: assignedPoint?.address_1 ?? "",
+          pickup_address_2: assignedPoint?.address_2 ?? "",
+          pickup_city: assignedPoint?.city ?? "",
+          pickup_state: assignedPoint?.state ?? "",
+          pickup_pincode: assignedPoint?.pincode ?? "",
+          pickup_phone: assignedPoint?.phone ?? "",
+          pickup_hours: assignedPoint?.hours ?? "",
         });
       }
     }
@@ -620,7 +675,12 @@ export async function buildProductMasterCsv(scope: MedusaContainer): Promise<str
     ]);
 
   const productIds = products.map((product) => String(product.id)).filter(Boolean);
-  const readiness = await loadReadinessByProduct(productIds);
+  const [readiness, pickupPoints] = await Promise.all([
+    loadReadinessByProduct(productIds),
+    fetchAllPickupPoints()
+      .then((result) => result.points)
+      .catch(() => [] as PickupPointRecord[]),
+  ]);
 
   const sellerNames = new Map<string, string>();
   for (const seller of sellerRows) {
@@ -643,6 +703,7 @@ export async function buildProductMasterCsv(scope: MedusaContainer): Promise<str
     b2bLists,
     stock,
     readiness,
+    pickupPoints,
   });
   return masterRowsToCsv(rows);
 }

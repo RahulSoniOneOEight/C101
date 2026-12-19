@@ -39,6 +39,14 @@ import {
   uniqueMediaUrls,
 } from "./product-media";
 import { decodeSpecificationsCell, decodeTagsCell } from "./product-csv-cells";
+import { parseProductFulfilmentMetadata } from "./product-fulfilment";
+import {
+  fulfilmentSnapshotFromMetadata,
+  planFulfilmentRow,
+  type ExistingFulfilmentSnapshot,
+  type FulfilmentRowPlan,
+} from "./product-import-fulfilment";
+import type { PickupPointRecord } from "./pickup-points";
 
 /**
  * Bulk-update-by-SKU for the admin CSV import.
@@ -117,6 +125,11 @@ export interface ExistingProductSnapshot {
   salesChannelIds: string[];
   variants: ExistingVariantSnapshot[];
   variantOffers: ExistingOfferSnapshot[];
+  /** Current product fulfilment policy (parsed from metadata). */
+  fulfilment?: ExistingFulfilmentSnapshot;
+  /** Pickup points for the product's sellers, loaded from the pickup register. */
+  pickupPoints?: PickupPointRecord[];
+  pickupCoverageMode?: "legacy" | "pilot" | "enforced" | null;
 }
 
 export interface UpdatePlanContext {
@@ -151,6 +164,8 @@ export interface PlannedSkuUpdate {
   } | null;
   b2bPricing: B2bPricingInput | null;
   stockQuantity: number | null;
+  /** Fulfilment cell plan for conflict checks and readiness validation. */
+  fulfilmentPlan?: FulfilmentRowPlan | null;
 }
 
 const clean = (value: unknown) => String(value ?? "").trim();
@@ -527,6 +542,21 @@ export function planExistingSkuUpdate(
 
   const effectiveSellerId =
     sellerChange?.toSellerId ?? targetOffer?.sellerId ?? matchedVariant?.sellerId ?? "";
+  const fulfilmentPlan = planFulfilmentRow({
+    row,
+    sellerId: effectiveSellerId || null,
+    current:
+      snapshot.fulfilment ??
+      {
+        mode: "both",
+        pickup_point_by_seller: {},
+        configuration_error: null,
+      },
+    points: snapshot.pickupPoints ?? [],
+  });
+  for (const message of fulfilmentPlan.errors) {
+    if (!errors.includes(message)) errors.push(message);
+  }
   const builtVariants: NonNullable<StudioSaveInput["variants"]> = snapshot.variants.map(
     (variant) => ({
       id: variant.id,
@@ -576,6 +606,7 @@ export function planExistingSkuUpdate(
     sales_channel_ids: channelIds,
     seller_id: null,
     seller_provision_reason: null,
+    ...(fulfilmentPlan.saveInput ? { fulfilment: fulfilmentPlan.saveInput } : {}),
   };
 
   return {
@@ -588,6 +619,7 @@ export function planExistingSkuUpdate(
     b2cPricing,
     b2bPricing,
     stockQuantity: stock.value,
+    fulfilmentPlan,
   };
 }
 
@@ -675,6 +707,9 @@ export async function loadExistingUpdateSnapshot(
       name: option.name,
       values: option.values,
     })),
+    fulfilment: fulfilmentSnapshotFromMetadata(
+      parseProductFulfilmentMetadata(product.metadata),
+    ),
     salesChannelIds: (product.sales_channels ?? []).map((channel: { id: string }) => channel.id),
     variants: (product.variants ?? []).map(
       (row: {

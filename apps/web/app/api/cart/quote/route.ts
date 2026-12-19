@@ -64,9 +64,7 @@ export async function POST(request: Request) {
     );
   }
   const requestedChannel = body.channel === "b2b" ? "b2b" : "b2c";
-  const fulfilment = requestedChannel === "b2b" || body.fulfilment !== "pickup"
-    ? "delivery"
-    : "pickup";
+  const fulfilment = body.fulfilment === "pickup" ? "pickup" : "delivery";
   if (!lineChannels.has(requestedChannel)) {
     return NextResponse.json(
       { error: "The cart channel does not match its items." },

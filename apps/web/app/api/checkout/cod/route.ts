@@ -49,8 +49,7 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "The cart is empty." }, { status: 400 });
     }
     const channel = body.channel === "b2b" ? "b2b" : "b2c";
-    const fulfilment =
-      channel === "b2b" || body.fulfilment !== "pickup" ? "delivery" : "pickup";
+    const fulfilment = body.fulfilment === "pickup" ? "pickup" : "delivery";
     if (lines.some((line) => line.channel !== channel)) {
       return NextResponse.json(
         { error: "The cart channel does not match its items." },

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { MedusaContainer } from "@medusajs/framework";
 import {
   ContainerRegistrationKeys,
@@ -41,8 +42,45 @@ import {
   withVariantMediaMetadata,
 } from "./product-media";
 import { validateProductVideoUrl } from "./product-video-url";
+import {
+  PRODUCT_FULFILMENT_METADATA_KEY,
+  PENDING_PICKUP_POINT,
+  fulfilmentAllowsDelivery,
+  fulfilmentAllowsPickup,
+  parseProductFulfilmentMetadata,
+  serializeProductFulfilmentConfig,
+  validatePickupAddress,
+  type FulfilmentReadinessIssue,
+  type ProductFulfilmentConfig,
+  type ProductFulfilmentMode,
+} from "./product-fulfilment";
+import {
+  checkPickupFulfilment,
+  createStudioPickupPoint,
+  fetchPickupPointsForSeller,
+  type PickupCoverageMode,
+  type PickupPointRecord,
+} from "./pickup-points";
 
 export type StudioMode = "admin" | "vendor";
+
+export type StudioFulfilmentInput = {
+  mode?: ProductFulfilmentMode | null;
+  /** Set (string) or clear (null/"") a seller's pickup-point assignment. */
+  pickup_point_by_seller?: Record<string, string | null> | null;
+  /** Create a new seller-scoped pickup point and assign it to this product. */
+  pickup_address?: {
+    seller_id: string;
+    point_name: string;
+    address_1: string;
+    address_2?: string | null;
+    city: string;
+    state: string;
+    pincode: string;
+    phone?: string | null;
+    hours?: string | null;
+  } | null;
+};
 
 export type StudioOptionOrder = {
   name: string;
@@ -133,6 +171,7 @@ export type StudioSaveInput = {
   sales_channel_ids?: string[] | null;
   seller_id?: string | null;
   seller_provision_reason?: string | null;
+  fulfilment?: StudioFulfilmentInput | null;
 };
 
 type QueryLike = {
@@ -1187,6 +1226,181 @@ export async function loadStudioMeta(
   };
 }
 
+export type StudioPickupContext = {
+  available: boolean;
+  coverage_mode: PickupCoverageMode | null;
+  by_seller: Record<string, PickupPointRecord[]>;
+  viewer_seller_id: string | null;
+  error: string | null;
+};
+
+async function loadPickupContextForSellers(
+  sellerIds: string[],
+  viewerSellerId: string | null,
+): Promise<StudioPickupContext> {
+  const unique = [
+    ...new Set(sellerIds.map((id) => id.trim()).filter(Boolean)),
+  ];
+  if (unique.length === 0) {
+    return {
+      available: true,
+      coverage_mode: null,
+      by_seller: {},
+      viewer_seller_id: viewerSellerId,
+      error: null,
+    };
+  }
+  try {
+    const results = await Promise.all(
+      unique.map(async (id) => {
+        const response = await fetchPickupPointsForSeller(id);
+        return [id, response] as const;
+      }),
+    );
+    const by_seller: Record<string, PickupPointRecord[]> = {};
+    let coverageMode: PickupCoverageMode | null = null;
+    for (const [id, response] of results) {
+      by_seller[id] = response.points;
+      coverageMode = response.coverage_mode;
+    }
+    return {
+      available: true,
+      coverage_mode: coverageMode,
+      by_seller,
+      viewer_seller_id: viewerSellerId,
+      error: null,
+    };
+  } catch (error) {
+    return {
+      available: false,
+      coverage_mode: null,
+      by_seller: {},
+      viewer_seller_id: viewerSellerId,
+      error: (error as Error).message,
+    };
+  }
+}
+
+type StudioFulfilmentReadiness = {
+  ok: boolean;
+  available: boolean;
+  coverage_mode: PickupCoverageMode | null;
+  blockers: FulfilmentReadinessIssue[];
+  warnings: FulfilmentReadinessIssue[];
+};
+
+async function evaluateStudioFulfilmentReadiness(input: {
+  config: ProductFulfilmentConfig;
+  sellers: Array<{ seller_id: string; skus: string[] }>;
+  pendingSellerIds?: string[];
+  actorId?: string | null;
+}): Promise<StudioFulfilmentReadiness> {
+  const { config, sellers } = input;
+  if (config.mode === "delivery_only") {
+    return {
+      ok: true,
+      available: true,
+      coverage_mode: null,
+      blockers: [],
+      warnings: [],
+    };
+  }
+  const pins: Record<string, string> = { ...config.pickup_point_by_seller };
+  for (const sellerId of input.pendingSellerIds ?? []) {
+    if (sellerId) pins[sellerId] = PENDING_PICKUP_POINT;
+  }
+  try {
+    const result = await checkPickupFulfilment(
+      {
+        mode: config.mode,
+        pickup_point_by_seller: pins,
+        sellers,
+      },
+      input.actorId,
+    );
+    return {
+      ok: result.ok,
+      available: true,
+      coverage_mode: result.coverage_mode,
+      blockers: result.blockers,
+      warnings: result.warnings,
+    };
+  } catch (error) {
+    const message = `Unable to verify pickup coverage: ${(error as Error).message}`;
+    if (config.mode === "pickup_only") {
+      return {
+        ok: false,
+        available: false,
+        coverage_mode: null,
+        blockers: [{ code: "pickup_check_unavailable", message }],
+        warnings: [],
+      };
+    }
+    return {
+      ok: true,
+      available: false,
+      coverage_mode: null,
+      blockers: [],
+      warnings: [{ code: "pickup_check_unavailable", message }],
+    };
+  }
+}
+
+function sellerSkusFromOffers(
+  offers: Array<{ seller_id?: string | null; sku?: string | null }>,
+  variants: Array<{ seller_id?: string | null; sku?: string | null }>,
+): Array<{ seller_id: string; skus: string[] }> {
+  const map = new Map<string, Set<string>>();
+  for (const offer of offers) {
+    const sellerId = clean(offer.seller_id);
+    if (!sellerId) continue;
+    const set = map.get(sellerId) ?? new Set<string>();
+    const sku = clean(offer.sku);
+    if (sku) set.add(sku);
+    map.set(sellerId, set);
+  }
+  for (const variant of variants) {
+    const sellerId = clean(variant.seller_id);
+    if (!sellerId) continue;
+    const set = map.get(sellerId) ?? new Set<string>();
+    const sku = clean(variant.sku);
+    if (sku) set.add(sku);
+    map.set(sellerId, set);
+  }
+  return [...map.entries()].map(([sellerId, skus]) => ({
+    seller_id: sellerId,
+    skus: [...skus],
+  }));
+}
+
+function studioFulfilmentView(
+  metadata: Record<string, unknown> | null | undefined,
+): {
+  mode: ProductFulfilmentMode;
+  pickup_point_by_seller: Record<string, string>;
+  configuration_error: string | null;
+  allows_delivery: boolean;
+  allows_pickup: boolean;
+} {
+  const parsed = parseProductFulfilmentMetadata(metadata);
+  if (!parsed.ok) {
+    return {
+      mode: "both",
+      pickup_point_by_seller: {},
+      configuration_error: parsed.error,
+      allows_delivery: false,
+      allows_pickup: false,
+    };
+  }
+  return {
+    mode: parsed.config.mode,
+    pickup_point_by_seller: parsed.config.pickup_point_by_seller,
+    configuration_error: null,
+    allows_delivery: fulfilmentAllowsDelivery(parsed.config.mode),
+    allows_pickup: fulfilmentAllowsPickup(parsed.config.mode),
+  };
+}
+
 export async function loadStudioProduct(
   scope: MedusaContainer,
   mode: StudioMode,
@@ -1610,6 +1824,53 @@ export async function loadStudioProduct(
       seller_name: visibility.b2b.blocker?.seller_name ?? null,
     });
   }
+  // ---- fulfilment policy + pickup register readiness ----
+  const parsedFulfilment = parseProductFulfilmentMetadata(metadata);
+  const fulfilmentView = studioFulfilmentView(metadata);
+  const productSellerIds = [
+    ...new Set(
+      [
+        ...loadedOffers.map((offer: any) => String(offer.seller_id ?? "")),
+        ...loadedVariants.map((variant: any) => String(variant.seller_id ?? "")),
+        ...(mode === "vendor" && sellerId ? [sellerId] : []),
+      ].filter(Boolean),
+    ),
+  ];
+  const pickupContext = await loadPickupContextForSellers(
+    productSellerIds,
+    mode === "vendor" ? sellerId : null,
+  );
+  if (!parsedFulfilment.ok) {
+    issues.push({
+      id: "fulfilment-config",
+      severity: "blocker",
+      group: "fulfilment",
+      message: `Fulfilment configuration is invalid: ${parsedFulfilment.error}`,
+      view: "overview",
+      field: "product-fulfilment-mode",
+    });
+  } else if (parsedFulfilment.config.mode !== "delivery_only") {
+    const fulfilmentReadiness = await evaluateStudioFulfilmentReadiness({
+      config: parsedFulfilment.config,
+      sellers: sellerSkusFromOffers(loadedOffers, loadedVariants),
+    });
+    const readinessIssues =
+      parsedFulfilment.config.mode === "pickup_only"
+        ? fulfilmentReadiness.blockers
+        : fulfilmentReadiness.warnings;
+    for (const item of readinessIssues) {
+      issues.push({
+        id: `fulfilment-${item.code}-${item.seller_id ?? ""}-${item.sku ?? ""}`,
+        severity:
+          parsedFulfilment.config.mode === "pickup_only" ? "blocker" : "warning",
+        group: "fulfilment",
+        message: item.message,
+        view: "overview",
+        field: "product-fulfilment-mode",
+      });
+    }
+  }
+
   const blockerCount = issues.filter(
     (issue) => issue.severity === "blocker",
   ).length;
@@ -1625,6 +1886,8 @@ export async function loadStudioProduct(
       description: product.description ?? "",
       status: product.status ?? "draft",
       metadata,
+      fulfilment: fulfilmentView,
+      pickup_context: pickupContext,
       sales_channels: (product.sales_channels ?? []).map(
         (channel: { id?: string; name?: string }) => ({
           id: channel.id ?? "",
@@ -1921,6 +2184,268 @@ export async function addStudioVariant(
   return loadStudioProduct(scope, mode, sellerId, productId);
 }
 
+function toStudioError(error: unknown): StudioError {
+  if (error instanceof StudioError) return error;
+  const statusCode = Number((error as { statusCode?: number }).statusCode);
+  const message = (error as Error)?.message || "Pickup register request failed.";
+  if (Number.isInteger(statusCode) && statusCode >= 400 && statusCode < 500) {
+    return new StudioError(statusCode, message);
+  }
+  return new StudioError(502, message);
+}
+
+type ValidatedPickupAddress = NonNullable<
+  ReturnType<typeof validatePickupAddress>["value"]
+>;
+
+type PreparedStudioFulfilment = {
+  config: ProductFulfilmentConfig;
+  pending: { sellerId: string; address: ValidatedPickupAddress } | null;
+  warnings: FulfilmentReadinessIssue[];
+};
+
+function pickupAddressIdempotencyKey(
+  productId: string,
+  sellerId: string,
+  address: ValidatedPickupAddress,
+): string {
+  const canonical = JSON.stringify([
+    address.point_name,
+    address.address_1,
+    address.address_2,
+    address.city,
+    address.state,
+    address.pincode,
+    address.phone,
+    address.hours,
+  ]);
+  const digest = createHash("sha256").update(canonical).digest("hex").slice(0, 24);
+  return `studio:${productId}:${sellerId}:${digest}`;
+}
+
+function sellerSkusForPayloadOrExisting(
+  variants: NormalizedVariant[],
+  existingOffers: Array<{ seller_id?: string | null; sku?: string | null }>,
+  fallbackSellerId: string | null,
+): Array<{ seller_id: string; skus: string[] }> {
+  const map = new Map<string, Set<string>>();
+  const add = (sellerId: string | null | undefined, sku: string | null | undefined) => {
+    const cleanSeller = clean(sellerId);
+    if (!cleanSeller) return;
+    const set = map.get(cleanSeller) ?? new Set<string>();
+    const cleanSku = clean(sku);
+    if (cleanSku) set.add(cleanSku);
+    map.set(cleanSeller, set);
+  };
+  const payloadHasSellers = variants.some((variant) =>
+    Boolean(clean(variant.sellerId) || fallbackSellerId),
+  );
+  if (payloadHasSellers) {
+    for (const variant of variants) {
+      add(clean(variant.sellerId) ?? fallbackSellerId, variant.sku);
+    }
+  } else {
+    for (const offer of existingOffers) add(offer.seller_id, offer.sku);
+    for (const variant of variants) add(fallbackSellerId, variant.sku);
+  }
+  return [...map.entries()].map(([sellerId, skus]) => ({
+    seller_id: sellerId,
+    skus: [...skus],
+  }));
+}
+
+/**
+ * Resolve and validate the Product Studio fulfilment input against the pickup register.
+ *
+ * - Existing point links are validated (seller ownership + active) unless unchanged.
+ * - A replacement address becomes a pending seller-scoped point created on save.
+ * - pickup_only is gated on the server-side readiness check before anything is written.
+ * - `both` gaps are warnings only; delivery remains available.
+ */
+async function prepareStudioFulfilment(input: {
+  mode: StudioMode;
+  actorId: string;
+  viewerSellerId: string | null;
+  currentMetadata: Record<string, unknown> | null | undefined;
+  fulfilment: StudioFulfilmentInput | null | undefined;
+  allowedSellerIds: string[];
+  sellers: Array<{ seller_id: string; skus: string[] }>;
+}): Promise<PreparedStudioFulfilment | null> {
+  if (input.fulfilment === undefined || input.fulfilment === null) return null;
+  const fulfilment = input.fulfilment;
+  if (
+    fulfilment.mode !== undefined &&
+    fulfilment.mode !== null &&
+    fulfilment.mode !== "both" &&
+    fulfilment.mode !== "delivery_only" &&
+    fulfilment.mode !== "pickup_only"
+  ) {
+    throw new StudioError(422, "Fulfilment mode must be both, delivery_only or pickup_only.");
+  }
+  const parsedCurrent = parseProductFulfilmentMetadata(input.currentMetadata);
+  const currentConfig: ProductFulfilmentConfig = parsedCurrent.ok
+    ? parsedCurrent.config
+    : { version: 1, mode: "both", pickup_point_by_seller: {} };
+  const nextMode: ProductFulfilmentMode = fulfilment.mode ?? currentConfig.mode;
+  const pins: Record<string, string> = { ...currentConfig.pickup_point_by_seller };
+  const allowed = input.mode === "vendor" && input.viewerSellerId
+    ? [input.viewerSellerId]
+    : input.allowedSellerIds.filter(Boolean);
+  const allowedSet = new Set(allowed);
+
+  let pending: { sellerId: string; address: ValidatedPickupAddress } | null = null;
+  const pendingRaw = fulfilment.pickup_address ?? null;
+  const pinInput = fulfilment.pickup_point_by_seller ?? {};
+  if (pendingRaw) {
+    const pendingSellerId = clean(pendingRaw.seller_id);
+    if (!pendingSellerId) {
+      throw new StudioError(422, "Pickup address requires a seller.");
+    }
+    if (input.mode === "vendor" && pendingSellerId !== input.viewerSellerId) {
+      throw new StudioError(403, "You can only manage pickup points for your own seller account.");
+    }
+    if (!allowedSet.has(pendingSellerId)) {
+      throw new StudioError(422, "Pickup address seller is not part of this product.");
+    }
+    if (clean(pinInput[pendingSellerId])) {
+      throw new StudioError(
+        422,
+        "Choose either an existing pickup point or a new pickup address for this seller, not both.",
+      );
+    }
+    const validated = validatePickupAddress({
+      point_name: pendingRaw.point_name,
+      address_1: pendingRaw.address_1,
+      address_2: pendingRaw.address_2,
+      city: pendingRaw.city,
+      state: pendingRaw.state,
+      pincode: pendingRaw.pincode,
+      phone: pendingRaw.phone,
+      hours: pendingRaw.hours,
+    });
+    if (!validated.value) {
+      throw new StudioError(422, validated.errors.join(" "));
+    }
+    pending = { sellerId: pendingSellerId, address: validated.value };
+  }
+
+  for (const [sellerIdRaw, pointIdRaw] of Object.entries(pinInput)) {
+    const sellerKey = sellerIdRaw.trim();
+    if (!sellerKey) continue;
+    if (input.mode === "vendor" && sellerKey !== input.viewerSellerId) {
+      throw new StudioError(403, "You can only manage pickup points for your own seller account.");
+    }
+    if (!allowedSet.has(sellerKey)) {
+      throw new StudioError(422, "Pickup point seller is not part of this product.");
+    }
+    const pointId = clean(pointIdRaw);
+    if (!pointId) {
+      delete pins[sellerKey];
+      continue;
+    }
+    if (pending?.sellerId === sellerKey) continue;
+    // Unchanged existing assignment is kept without an extra register lookup; the
+    // readiness check still verifies active status when a check runs.
+    if (currentConfig.pickup_point_by_seller[sellerKey] === pointId) {
+      pins[sellerKey] = pointId;
+      continue;
+    }
+    let register;
+    try {
+      register = await fetchPickupPointsForSeller(sellerKey, input.actorId);
+    } catch (error) {
+      throw toStudioError(error);
+    }
+    const point = register.points.find((entry) => entry.id === pointId);
+    if (!point) {
+      throw new StudioError(422, `Pickup point "${pointId}" was not found for this seller.`);
+    }
+    if (!point.active) {
+      throw new StudioError(422, `Pickup point "${point.name || point.code}" is inactive.`);
+    }
+    pins[sellerKey] = point.id;
+  }
+
+  const nextConfig: ProductFulfilmentConfig = serializeProductFulfilmentConfig({
+    version: 1,
+    mode: nextMode,
+    pickup_point_by_seller: pins,
+  });
+  let warnings: FulfilmentReadinessIssue[] = [];
+  const hasPending = Boolean(pending);
+  const hasPins = Object.keys(pins).length > 0;
+  if (nextMode === "pickup_only") {
+    let readiness;
+    try {
+      readiness = await evaluateStudioFulfilmentReadiness({
+        config: nextConfig,
+        sellers: input.sellers,
+        pendingSellerIds: pending ? [pending.sellerId] : [],
+        actorId: input.actorId,
+      });
+    } catch (error) {
+      throw toStudioError(error);
+    }
+    if (!readiness.available || !readiness.ok) {
+      const messages = readiness.blockers.map((blocker) => blocker.message);
+      throw new StudioError(
+        422,
+        `Pickup-only product cannot be published: ${
+          messages.length > 0
+            ? messages.join(" ")
+            : "pickup coverage could not be verified."
+        }`,
+      );
+    }
+  } else if (nextMode === "both" && (hasPins || hasPending)) {
+    try {
+      const readiness = await evaluateStudioFulfilmentReadiness({
+        config: nextConfig,
+        sellers: input.sellers,
+        pendingSellerIds: pending ? [pending.sellerId] : [],
+        actorId: input.actorId,
+      });
+      warnings = readiness.warnings;
+    } catch {
+      warnings = [];
+    }
+  }
+
+  return { config: nextConfig, pending, warnings };
+}
+
+async function createPendingPickupPoint(input: {
+  productId: string;
+  pending: { sellerId: string; address: ValidatedPickupAddress };
+  actorId: string;
+}): Promise<PickupPointRecord> {
+  const { sellerId, address } = input.pending;
+  try {
+    const result = await createStudioPickupPoint(
+      {
+        seller_id: sellerId,
+        idempotency_key: pickupAddressIdempotencyKey(
+          input.productId,
+          sellerId,
+          address,
+        ),
+        point_name: address.point_name,
+        address_1: address.address_1,
+        address_2: address.address_2,
+        city: address.city,
+        state: address.state,
+        pincode: address.pincode,
+        phone: address.phone,
+        hours: address.hours,
+      },
+      input.actorId,
+    );
+    return result.point;
+  } catch (error) {
+    throw toStudioError(error);
+  }
+}
+
 export async function saveStudioProduct(
   scope: MedusaContainer,
   mode: StudioMode,
@@ -1981,6 +2506,50 @@ export async function saveStudioProduct(
   const coverImage = firstVariantImage(variants) ?? clean(input.thumbnail) ?? null;
 
   if (!productId) {
+    const payloadSellerIds = Array.from(
+      new Set(
+        [
+          ...variants.map((variant) => clean(variant.sellerId)),
+          requestedSellerId,
+          mode === "vendor" ? sellerId : null,
+        ].filter((value): value is string => Boolean(value)),
+      ),
+    );
+    const preparedFulfilment = await prepareStudioFulfilment({
+      mode,
+      actorId,
+      viewerSellerId: sellerId,
+      currentMetadata: null,
+      fulfilment: input.fulfilment,
+      allowedSellerIds: payloadSellerIds,
+      sellers: sellerSkusForPayloadOrExisting(
+        variants,
+        [],
+        mode === "vendor" ? sellerId : requestedSellerId,
+      ),
+    });
+    const createMetadata: Record<string, unknown> = {
+      buildkart_product_studio: true,
+      // Provenance is audit context only. Customer visibility is computed from commercial
+      // readiness and must never depend on this value.
+      catalogue_source: "product_studio",
+      brand: clean(input.brand),
+      manufacturer: clean(input.manufacturer),
+      model_number: clean(input.model_number),
+      product_type: clean(input.product_type),
+      hsn_code: clean(input.hsn_code),
+      unit_of_measure: clean(input.unit_of_measure),
+      ...(clean(input.delivery_note)
+        ? { delivery_note: clean(input.delivery_note) }
+        : {}),
+      ...(preparedFulfilment
+        ? {
+            [PRODUCT_FULFILMENT_METADATA_KEY]: serializeProductFulfilmentConfig(
+              preparedFulfilment.config,
+            ),
+          }
+        : {}),
+    };
     const requestedChannels = Array.from(
       new Set(
         (input.sales_channel_ids ?? [])
@@ -2014,21 +2583,7 @@ export async function saveStudioProduct(
             sales_channels: createChannelIds.length
               ? createChannelIds.map((id) => ({ id }))
               : undefined,
-            metadata: {
-              buildkart_product_studio: true,
-              // Provenance is audit context only. Customer visibility is computed from commercial
-              // readiness and must never depend on this value.
-              catalogue_source: "product_studio",
-              brand: clean(input.brand),
-              manufacturer: clean(input.manufacturer),
-              model_number: clean(input.model_number),
-              product_type: clean(input.product_type),
-              hsn_code: clean(input.hsn_code),
-              unit_of_measure: clean(input.unit_of_measure),
-              ...(clean(input.delivery_note)
-                ? { delivery_note: clean(input.delivery_note) }
-                : {}),
-            },
+            metadata: createMetadata,
             seller_ids: requestedSellerId ? [requestedSellerId] : undefined,
           } as any,
         ],
@@ -2041,6 +2596,31 @@ export async function saveStudioProduct(
       throw new StudioError(500, "Product draft was created without an id.");
     }
     try {
+      if (preparedFulfilment?.pending) {
+        const point = await createPendingPickupPoint({
+          productId: created.id,
+          pending: preparedFulfilment.pending,
+          actorId,
+        });
+        const savedFulfilment = serializeProductFulfilmentConfig({
+          ...preparedFulfilment.config,
+          pickup_point_by_seller: {
+            ...preparedFulfilment.config.pickup_point_by_seller,
+            [preparedFulfilment.pending.sellerId]: point.id,
+          },
+        });
+        await updateProductsWorkflow(scope).run({
+          input: {
+            selector: { id: created.id },
+            update: {
+              metadata: {
+                ...createMetadata,
+                [PRODUCT_FULFILMENT_METADATA_KEY]: savedFulfilment,
+              },
+            },
+          } as any,
+        });
+      }
       if (options.length === 0) {
         await syncVariants(scope, created.id, variants);
       } else {
@@ -2261,6 +2841,62 @@ export async function saveStudioProduct(
     }
   }
 
+  let preparedUpdateFulfilment: PreparedStudioFulfilment | null = null;
+  if (input.fulfilment !== undefined) {
+    const { data: existingOfferRows } = await q.graph({
+      entity: "offer",
+      fields: ["seller_id", "sku"],
+      filters: { product_id: productId },
+      pagination: { take: 500, skip: 0 },
+    });
+    const existingOffers = (existingOfferRows ?? []) as Array<{
+      seller_id?: string | null;
+      sku?: string | null;
+    }>;
+    const allowedSellerIds = Array.from(
+      new Set(
+        [
+          ...existingOffers.map((offer) => clean(offer.seller_id)),
+          ...variants.map((variant) => clean(variant.sellerId)),
+          requestedSellerId,
+          mode === "vendor" ? sellerId : null,
+        ].filter((value): value is string => Boolean(value)),
+      ),
+    );
+    preparedUpdateFulfilment = await prepareStudioFulfilment({
+      mode,
+      actorId,
+      viewerSellerId: sellerId,
+      currentMetadata: current.metadata,
+      fulfilment: input.fulfilment,
+      allowedSellerIds,
+      sellers: sellerSkusForPayloadOrExisting(
+        variants,
+        existingOffers,
+        mode === "vendor" ? sellerId : requestedSellerId,
+      ),
+    });
+    if (preparedUpdateFulfilment?.pending) {
+      const pending = preparedUpdateFulfilment.pending;
+      const point = await createPendingPickupPoint({
+        productId,
+        pending,
+        actorId,
+      });
+      preparedUpdateFulfilment = {
+        ...preparedUpdateFulfilment,
+        config: {
+          ...preparedUpdateFulfilment.config,
+          pickup_point_by_seller: {
+            ...preparedUpdateFulfilment.config.pickup_point_by_seller,
+            [pending.sellerId]: point.id,
+          },
+        },
+        pending: null,
+      };
+    }
+  }
+
   const metadata = {
     ...(current.metadata ?? {}),
     buildkart_product_studio: studioManaged,
@@ -2285,6 +2921,13 @@ export async function saveStudioProduct(
       input.delivery_note === undefined
         ? (current.metadata ?? {}).delivery_note ?? null
         : clean(input.delivery_note),
+    ...(preparedUpdateFulfilment
+      ? {
+          [PRODUCT_FULFILMENT_METADATA_KEY]: serializeProductFulfilmentConfig(
+            preparedUpdateFulfilment.config,
+          ),
+        }
+      : {}),
   };
 
   await updateProductsWorkflow(scope).run({

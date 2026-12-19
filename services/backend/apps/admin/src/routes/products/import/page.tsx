@@ -52,6 +52,17 @@ const TEMPLATE_COLUMNS = [
   "b2b_tiers",
   "stock_quantity",
   "channel",
+  "fulfilment_mode",
+  "pickup_address_action",
+  "pickup_point_code",
+  "pickup_point_name",
+  "pickup_address_1",
+  "pickup_address_2",
+  "pickup_city",
+  "pickup_state",
+  "pickup_pincode",
+  "pickup_phone",
+  "pickup_hours",
   "image_file_1",
   "image_file_2",
   "image_file_3",
@@ -88,6 +99,17 @@ const SAMPLE = [
   "5:950|10:900",
   "50",
   "b2c",
+  "both",
+  "",
+  "",
+  "",
+  "",
+  "",
+  "",
+  "",
+  "",
+  "",
+  "",
   "",
   "",
   "",
@@ -469,6 +491,17 @@ export default function ProductImportPage() {
               One row creates a new product or updates the existing SKU.{" "}
               <strong>Download master</strong> lists every live SKU with prices, seller,
               stock and status columns; edit it and upload it back to update.
+              <br />
+              <strong>Fulfilment:</strong> <code>fulfilment_mode</code> is{" "}
+              <code>both</code>, <code>delivery_only</code> or <code>pickup_only</code>{" "}
+              (blank keeps the current mode; new rows default to both).{" "}
+              <code>pickup_address_action</code> changes the seller's pickup point:{" "}
+              <code>link</code> selects an existing <code>pickup_point_code</code>;{" "}
+              <code>replace</code> creates a new seller-scoped point from the pickup
+              address columns; <code>clear</code> removes the assignment. Leave the
+              action blank to keep the current assignment - re-importing exported
+              pickup address cells unchanged is a no-op. Keep fulfilment cells identical
+              on every row of the same product.
             </Text>
             <div className="mt-3 flex flex-wrap gap-2">
               <Button

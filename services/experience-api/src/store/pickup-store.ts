@@ -14,8 +14,24 @@ export type PickupPoint = {
   phone: string | null;
   hours: string;
   active: boolean;
+  /** `ops` = pickup coverage register; `studio` = Product Studio replacement point. */
+  origin?: "ops" | "studio";
   created_at: string;
   updated_at: string;
+};
+
+export type StudioPickupPointInput = {
+  sellerId: string;
+  idempotencyKey: string;
+  name: string;
+  address1: string;
+  address2: string | null;
+  city: string;
+  state: string;
+  pincode: string;
+  phone: string | null;
+  hours: string;
+  createdBy?: string | null;
 };
 
 export type PickupCoverage = {
@@ -153,6 +169,7 @@ function normalizePoint(row: Record<string, unknown>): PickupPoint {
     phone: nullableText(row.phone),
     hours: text(row.hours),
     active: bool(row.active),
+    origin: row.origin === "studio" ? "studio" : "ops",
     created_at: timestamp(row.created_at),
     updated_at: timestamp(row.updated_at),
   };
@@ -231,6 +248,14 @@ export class PickupStore {
       );
       CREATE INDEX IF NOT EXISTS pickup_point_seller_idx
         ON pickup_point (seller_id, pincode);
+
+      -- Additive, idempotent columns for Product Studio replacement points.
+      ALTER TABLE pickup_point ADD COLUMN IF NOT EXISTS origin text NOT NULL DEFAULT 'ops';
+      ALTER TABLE pickup_point ADD COLUMN IF NOT EXISTS idempotency_key text;
+      ALTER TABLE pickup_point ADD COLUMN IF NOT EXISTS created_by text;
+      CREATE UNIQUE INDEX IF NOT EXISTS pickup_point_studio_idem_uidx
+        ON pickup_point (seller_id, idempotency_key)
+        WHERE idempotency_key IS NOT NULL;
 
       CREATE TABLE IF NOT EXISTS pickup_coverage (
         id                text PRIMARY KEY,
@@ -311,10 +336,146 @@ export class PickupStore {
     return result.rows.map((row) => normalizePoint(row as Record<string, unknown>));
   }
 
+  async getPointById(id: string): Promise<PickupPoint | null> {
+    await this.ensureReady();
+    const result = await this.pool.query(
+      "SELECT * FROM pickup_point WHERE id = $1",
+      [id],
+    );
+    const row = result.rows[0] as Record<string, unknown> | undefined;
+    return row ? normalizePoint(row) : null;
+  }
+
+  async listPointsForSeller(sellerId: string): Promise<PickupPoint[]> {
+    await this.ensureReady();
+    const result = await this.pool.query(
+      "SELECT * FROM pickup_point WHERE seller_id = $1 ORDER BY active DESC, code",
+      [sellerId],
+    );
+    return result.rows.map((row) => normalizePoint(row as Record<string, unknown>));
+  }
+
+  /**
+   * Create a new seller-scoped pickup point for Product Studio / CSV address edits.
+   *
+   * Idempotent per (seller_id, idempotency_key): a retry with the same key and the
+   * same address returns the existing point; the same key with a different payload
+   * is a conflict. Never edits a shared point in place.
+   */
+  async createStudioPoint(
+    input: StudioPickupPointInput,
+  ): Promise<{ point: PickupPoint; created: boolean }> {
+    await this.ensureReady();
+    const client = await this.pool.connect();
+    const contentMatches = (row: Record<string, unknown>): boolean =>
+      text(row.name) === input.name &&
+      text(row.address_1) === input.address1 &&
+      nullableText(row.address_2) === input.address2 &&
+      text(row.city) === input.city &&
+      text(row.state) === input.state &&
+      text(row.pincode) === input.pincode &&
+      nullableText(row.phone) === input.phone &&
+      text(row.hours) === input.hours &&
+      row.active === true &&
+      text(row.origin) === "studio";
+    const conflict = () =>
+      Object.assign(
+        new Error(
+          "This pickup point request was already used with different address details.",
+        ),
+        { code: "pickup-point-conflict" },
+      );
+    try {
+      await client.query("BEGIN");
+      const existing = await client.query(
+        `SELECT * FROM pickup_point
+          WHERE seller_id = $1 AND idempotency_key = $2
+          FOR UPDATE`,
+        [input.sellerId, input.idempotencyKey],
+      );
+      const existingRow = existing.rows[0] as Record<string, unknown> | undefined;
+      if (existingRow) {
+        if (!contentMatches(existingRow)) throw conflict();
+        await client.query("COMMIT");
+        return { point: normalizePoint(existingRow), created: false };
+      }
+
+      let inserted: Record<string, unknown> | undefined;
+      for (let attempt = 0; attempt < 5 && !inserted; attempt += 1) {
+        const id = minorId("pp");
+        const code = `studio-${randomUUID().replace(/-/g, "").slice(0, 10)}`;
+        // ON CONFLICT DO NOTHING covers both the idempotency key (concurrent
+        // retry after our initial SELECT missed an uncommitted row) and the
+        // vanishingly unlikely generated-code collision, without aborting the
+        // transaction.
+        const result = await client.query(
+          `INSERT INTO pickup_point
+             (id, seller_id, code, name, address_1, address_2, city, state,
+              pincode, phone, hours, active, origin, idempotency_key, created_by)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,true,'studio',$12,$13)
+           ON CONFLICT DO NOTHING
+           RETURNING *`,
+          [
+            id,
+            input.sellerId,
+            code,
+            input.name,
+            input.address1,
+            input.address2,
+            input.city,
+            input.state,
+            input.pincode,
+            input.phone,
+            input.hours,
+            input.idempotencyKey,
+            input.createdBy ?? null,
+          ],
+        );
+        inserted = result.rows[0] as Record<string, unknown> | undefined;
+        if (inserted) break;
+        // A concurrent retry may have committed the idempotency key while our
+        // insert waited; re-read it. Otherwise the generated code collided and
+        // the loop retries with a fresh code.
+        const raced = await client.query(
+          `SELECT * FROM pickup_point
+            WHERE seller_id = $1 AND idempotency_key = $2 AND idempotency_key IS NOT NULL`,
+          [input.sellerId, input.idempotencyKey],
+        );
+        const racedRow = raced.rows[0] as Record<string, unknown> | undefined;
+        if (racedRow) {
+          if (!contentMatches(racedRow)) throw conflict();
+          await client.query("COMMIT");
+          return { point: normalizePoint(racedRow), created: false };
+        }
+      }
+      if (!inserted) {
+        throw new Error("Pickup point code could not be generated.");
+      }
+      await client.query("COMMIT");
+      return { point: normalizePoint(inserted), created: true };
+    } catch (error) {
+      await client.query("ROLLBACK").catch(() => undefined);
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
   async listCoverage(): Promise<PickupCoverage[]> {
     await this.ensureReady();
     const result = await this.pool.query(
       "SELECT * FROM pickup_coverage ORDER BY seller_id, customer_pincode NULLS LAST, sku NULLS LAST",
+    );
+    return result.rows.map((row) =>
+      normalizeCoverage(row as Record<string, unknown>),
+    );
+  }
+
+  async listCoverageForSeller(sellerId: string): Promise<PickupCoverage[]> {
+    await this.ensureReady();
+    const result = await this.pool.query(
+      "SELECT * FROM pickup_coverage WHERE seller_id = $1 ORDER BY customer_pincode NULLS LAST, sku NULLS LAST",
+      [sellerId],
     );
     return result.rows.map((row) =>
       normalizeCoverage(row as Record<string, unknown>),

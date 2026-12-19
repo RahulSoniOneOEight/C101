@@ -1,7 +1,16 @@
 # Product fulfilment modes & pickup address — approved implementation plan
 
-Date: 2026-12-19 · Status: **plan approved, one update bundle, implementation not started** ·
+Date: 2026-12-19 · Status: **Phase 1 + Phase 2 implemented and QC-passed; Phase 3 (Web/Flutter UI +
+staging rehearsal) and deploy approval remain; not deployed** · CHG-122 ·
 Reviewed with ChatGPT Sol (GPT‑6.2 Sol, high reasoning) · Decisions confirmed by requester.
+
+> Implementation record (2026-12-19): see `client-projects/client101/evidence/CHG-122/product-fulfilment-modes-phase1-2.md`
+> and `client-projects/client101/changes/CHG-122.yaml`. Phase 1 & 2 delivered as planned: metadata
+> contract, idempotent pickup-point writes, admin + vendor Product Studio editor/readiness,
+> CSV/master export round-trip, Experience API evaluator + pickup resolution + B2C/B2B enforcement,
+> stale-quote revalidation, private order pickup snapshot, and real disposable API/DB QC across
+> pilot/enforced/legacy. Production was not modified. Web/Flutter mode-aware UI (Phase 3), staging
+> seeding/rollback rehearsal and deployment remain pending.
 
 Lane: **D** (Medusa ↔ Experience API write integration) with **E** production release. One release
 bundle covers all phases below (single update, staged internally with read-only shadow checks before

@@ -25,6 +25,14 @@ import {
   variantNameError,
   variantRowStatus,
 } from "./variant-model";
+import {
+  EMPTY_FULFILMENT,
+  FulfilmentEditor,
+  fulfilmentFromProduct,
+  normalizeFulfilmentDraft,
+  type FulfilmentFormValue,
+  type PickupContextView,
+} from "./fulfilment-editor";
 
 declare const __BACKEND_URL__: string;
 
@@ -183,6 +191,14 @@ type StudioProduct = {
   options: Option[];
   variants: Variant[];
   offers: Offer[];
+  fulfilment?: {
+    mode?: string;
+    pickup_point_by_seller?: Record<string, string>;
+    configuration_error?: string | null;
+    allows_delivery?: boolean;
+    allows_pickup?: boolean;
+  } | null;
+  pickup_context?: PickupContextView | null;
   sales_channels?: Array<{ id: string; name: string }>;
   available_channels?: Array<{ id: string; name: string }>;
   readiness?: ServerReadiness;
@@ -1683,6 +1699,15 @@ export function ProductStudioForm({
   const draftKey = `buildkart:product-studio:${mode}:${productId ?? "new"}`;
 
   const [form, setForm] = useState<FormState>(EMPTY_FORM);
+  const [fulfilment, setFulfilment] =
+    useState<FulfilmentFormValue>(EMPTY_FULFILMENT);
+  const [pickupContext, setPickupContext] = useState<PickupContextView | null>(
+    null,
+  );
+  const [studioSellerId, setStudioSellerId] = useState<string | null>(null);
+  const [fulfilmentConfigError, setFulfilmentConfigError] = useState<string | null>(
+    null,
+  );
   const [specs, setSpecs] = useState<Spec[]>([{ ...EMPTY_SPEC }]);
   const [tags, setTags] = useState<string[]>([]);
   const [options, setOptions] = useState<Option[]>([]);
@@ -1816,6 +1841,7 @@ export function ProductStudioForm({
           const restoredOptions = normalizeDraftOptions(saved.options);
           const restoredVariants = normalizeDraftVariants(saved.variants);
           setForm(normalizeDraftForm(saved.form));
+          setFulfilment(normalizeFulfilmentDraft(saved.fulfilment));
           setSpecs(normalizeDraftSpecs(saved.specs));
           setTags(normalizeDraftTags(saved.tags));
           setOptions(restoredOptions);
@@ -1854,6 +1880,10 @@ export function ProductStudioForm({
           unit_of_measure: product.unit_of_measure,
           thumbnail: product.thumbnail,
         });
+        setFulfilment(fulfilmentFromProduct(product));
+        setFulfilmentConfigError(product.fulfilment?.configuration_error ?? null);
+        setPickupContext(product.pickup_context ?? null);
+        setStudioSellerId(product.pickup_context?.viewer_seller_id ?? null);
         setSpecs(
           product.specifications.length > 0
             ? product.specifications
@@ -1940,12 +1970,13 @@ export function ProductStudioForm({
           tags,
           options,
           variants,
+          fulfilment,
           updated_at: Date.now(),
         }),
       );
     }, 700);
     return () => window.clearTimeout(handle);
-  }, [canEdit, draftKey, form, loaded, options, specs, tags, variants]);
+  }, [canEdit, draftKey, form, fulfilment, loaded, options, specs, tags, variants]);
 
   useEffect(() => {
     if (!loaded) return;
@@ -2952,8 +2983,51 @@ export function ProductStudioForm({
     try {
       const coverImageForSave =
         variants.flatMap((variant) => variant.images ?? []).find(Boolean) ?? "";
+      const ownSellerIdForPayload =
+        studioSellerId ??
+        offers.find((offer) => offer.seller_id)?.seller_id ??
+        variants.find((variant) => variant.seller_id)?.seller_id ??
+        "";
+      const scopedFulfilmentForPayload =
+        mode === "vendor"
+          ? {
+              mode: fulfilment.mode,
+              pickup_point_by_seller:
+                ownSellerIdForPayload &&
+                fulfilment.pickup_point_by_seller[ownSellerIdForPayload]
+                  ? {
+                      [ownSellerIdForPayload]:
+                        fulfilment.pickup_point_by_seller[ownSellerIdForPayload],
+                    }
+                  : {},
+              pickup_address:
+                fulfilment.pickup_address &&
+                fulfilment.pickup_address.seller_id === ownSellerIdForPayload
+                  ? fulfilment.pickup_address
+                  : null,
+            }
+          : fulfilment;
       const payload = {
         ...form,
+        fulfilment: {
+          mode: scopedFulfilmentForPayload.mode,
+          pickup_point_by_seller:
+            scopedFulfilmentForPayload.pickup_point_by_seller,
+          pickup_address: scopedFulfilmentForPayload.pickup_address
+            ? {
+                seller_id: scopedFulfilmentForPayload.pickup_address.seller_id,
+                point_name: scopedFulfilmentForPayload.pickup_address.point_name,
+                address_1: scopedFulfilmentForPayload.pickup_address.address_1,
+                address_2:
+                  scopedFulfilmentForPayload.pickup_address.address_2 || null,
+                city: scopedFulfilmentForPayload.pickup_address.city,
+                state: scopedFulfilmentForPayload.pickup_address.state,
+                pincode: scopedFulfilmentForPayload.pickup_address.pincode,
+                phone: scopedFulfilmentForPayload.pickup_address.phone || null,
+                hours: scopedFulfilmentForPayload.pickup_address.hours || null,
+              }
+            : null,
+        },
         thumbnail: coverImageForSave,
         ...(mode === "admin" && provisionSellerId
           ? {
@@ -3025,6 +3099,14 @@ export function ProductStudioForm({
           : [emptyVariant()],
       );
       setOffers(result.product.offers ?? []);
+      setFulfilment(fulfilmentFromProduct(result.product));
+      setFulfilmentConfigError(
+        result.product.fulfilment?.configuration_error ?? null,
+      );
+      setPickupContext(result.product.pickup_context ?? null);
+      if (result.product.pickup_context?.viewer_seller_id) {
+        setStudioSellerId(result.product.pickup_context.viewer_seller_id);
+      }
       setOptionsEditable(Boolean(result.product.options_editable));
       setStudioManaged(Boolean(result.product.studio_managed));
       setReadiness(result.product.readiness ?? null);
@@ -3610,6 +3692,82 @@ export function ProductStudioForm({
                     placeholder="e.g. piece, metre, box"
                   />
                 </Field>
+                {(() => {
+                  const ownSellerId =
+                    studioSellerId ??
+                    offers.find((offer) => offer.seller_id)?.seller_id ??
+                    variants.find((variant) => variant.seller_id)?.seller_id ??
+                    "";
+                  const ownSellerName =
+                    offers.find((offer) => offer.seller_id === ownSellerId)
+                      ?.seller_name ?? "Your seller account";
+                  const sellerOptions =
+                    mode === "vendor"
+                      ? ownSellerId
+                        ? [{ id: ownSellerId, name: ownSellerName }]
+                        : []
+                      : Array.from(
+                          new Set(
+                            [
+                              ...variants.map((variant) => variant.seller_id),
+                              ...offers.map((offer) => offer.seller_id),
+                              studioSellerId ?? "",
+                            ].filter(Boolean),
+                          ),
+                        ).map((id) => ({ id, name: id }));
+                  const scopedValue =
+                    mode === "vendor"
+                      ? {
+                          mode: fulfilment.mode,
+                          pickup_point_by_seller:
+                            ownSellerId &&
+                            fulfilment.pickup_point_by_seller[ownSellerId]
+                              ? {
+                                  [ownSellerId]:
+                                    fulfilment.pickup_point_by_seller[ownSellerId],
+                                }
+                              : {},
+                          pickup_address:
+                            fulfilment.pickup_address &&
+                            fulfilment.pickup_address.seller_id === ownSellerId
+                              ? fulfilment.pickup_address
+                              : null,
+                        }
+                      : fulfilment;
+                  return (
+                    <FulfilmentEditor
+                      mode={mode}
+                      apiBase="/vendor/buildkart/pickup-points"
+                      sellerOptions={sellerOptions}
+                      value={scopedValue}
+                      onChange={(next) => {
+                        if (mode === "vendor" && ownSellerId) {
+                          const mergedPins = {
+                            ...fulfilment.pickup_point_by_seller,
+                          };
+                          if (next.pickup_point_by_seller[ownSellerId]) {
+                            mergedPins[ownSellerId] =
+                              next.pickup_point_by_seller[ownSellerId];
+                          } else {
+                            delete mergedPins[ownSellerId];
+                          }
+                          setFulfilment({
+                            mode: next.mode,
+                            pickup_point_by_seller: mergedPins,
+                            pickup_address: next.pickup_address,
+                          });
+                        } else {
+                          setFulfilment(next);
+                        }
+                        setDirty(true);
+                        setNotice(null);
+                      }}
+                      pickupContext={pickupContext}
+                      configurationError={fulfilmentConfigError}
+                      onSellerDiscovered={setStudioSellerId}
+                    />
+                  );
+                })()}
               </div>
             </Section>
 

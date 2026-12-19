@@ -33,6 +33,14 @@ import {
   variantNameError,
   variantRowStatus,
 } from "./variant-model";
+import {
+  EMPTY_FULFILMENT,
+  FulfilmentEditor,
+  fulfilmentFromProduct,
+  normalizeFulfilmentDraft,
+  type FulfilmentFormValue,
+  type PickupContextView,
+} from "./fulfilment-editor";
 
 declare const __BACKEND_URL__: string;
 
@@ -193,6 +201,14 @@ type StudioProduct = {
   options: Option[];
   variants: Variant[];
   offers: Offer[];
+  fulfilment?: {
+    mode?: string;
+    pickup_point_by_seller?: Record<string, string>;
+    configuration_error?: string | null;
+    allows_delivery?: boolean;
+    allows_pickup?: boolean;
+  } | null;
+  pickup_context?: PickupContextView | null;
   sales_channels?: Array<{ id: string; name: string }>;
   available_channels?: Array<{ id: string; name: string }>;
   readiness?: ServerReadiness;
@@ -1700,6 +1716,15 @@ export function ProductStudioForm({
   const draftKey = `buildkart:product-studio:${mode}:${productId ?? "new"}`;
 
   const [form, setForm] = useState<FormState>(EMPTY_FORM);
+  const [fulfilment, setFulfilment] =
+    useState<FulfilmentFormValue>(EMPTY_FULFILMENT);
+  const [pickupContext, setPickupContext] = useState<PickupContextView | null>(
+    null,
+  );
+  const [studioSellerId, setStudioSellerId] = useState<string | null>(null);
+  const [fulfilmentConfigError, setFulfilmentConfigError] = useState<string | null>(
+    null,
+  );
   const [specs, setSpecs] = useState<Spec[]>([{ ...EMPTY_SPEC }]);
   const [tags, setTags] = useState<string[]>([]);
   const [options, setOptions] = useState<Option[]>([]);
@@ -1841,6 +1866,7 @@ export function ProductStudioForm({
           const restoredOptions = normalizeDraftOptions(saved.options);
           const restoredVariants = normalizeDraftVariants(saved.variants);
           setForm(normalizeDraftForm(saved.form));
+          setFulfilment(normalizeFulfilmentDraft(saved.fulfilment));
           setSpecs(normalizeDraftSpecs(saved.specs));
           setTags(normalizeDraftTags(saved.tags));
           setOptions(restoredOptions);
@@ -1880,6 +1906,10 @@ export function ProductStudioForm({
           delivery_note: draftString(product.metadata?.delivery_note),
           thumbnail: product.thumbnail,
         });
+        setFulfilment(fulfilmentFromProduct(product));
+        setFulfilmentConfigError(product.fulfilment?.configuration_error ?? null);
+        setPickupContext(product.pickup_context ?? null);
+        setStudioSellerId(product.pickup_context?.viewer_seller_id ?? null);
         setSpecs(
           product.specifications.length > 0
             ? product.specifications
@@ -1964,12 +1994,13 @@ export function ProductStudioForm({
           tags,
           options,
           variants,
+          fulfilment,
           updated_at: Date.now(),
         }),
       );
     }, 700);
     return () => window.clearTimeout(handle);
-  }, [canEdit, draftKey, form, loaded, options, specs, tags, variants]);
+  }, [canEdit, draftKey, form, fulfilment, loaded, options, specs, tags, variants]);
 
   useEffect(() => {
     if (!loaded) return;
@@ -3088,6 +3119,23 @@ export function ProductStudioForm({
           name: option.name,
           values: option.values,
         })),
+        fulfilment: {
+          mode: fulfilment.mode,
+          pickup_point_by_seller: fulfilment.pickup_point_by_seller,
+          pickup_address: fulfilment.pickup_address
+            ? {
+                seller_id: fulfilment.pickup_address.seller_id,
+                point_name: fulfilment.pickup_address.point_name,
+                address_1: fulfilment.pickup_address.address_1,
+                address_2: fulfilment.pickup_address.address_2 || null,
+                city: fulfilment.pickup_address.city,
+                state: fulfilment.pickup_address.state,
+                pincode: fulfilment.pickup_address.pincode,
+                phone: fulfilment.pickup_address.phone || null,
+                hours: fulfilment.pickup_address.hours || null,
+              }
+            : null,
+        },
         variants: variants.map((variant) => {
           const images = Array.from(new Set((variant.images ?? []).map((value) => value.trim()).filter(Boolean))).slice(0, 3);
           const videoUrl = variant.video_url.trim();
@@ -3135,6 +3183,14 @@ export function ProductStudioForm({
           : [emptyVariant()],
       );
       setOffers(result.product.offers ?? []);
+      setFulfilment(fulfilmentFromProduct(result.product));
+      setFulfilmentConfigError(
+        result.product.fulfilment?.configuration_error ?? null,
+      );
+      setPickupContext(result.product.pickup_context ?? null);
+      if (result.product.pickup_context?.viewer_seller_id) {
+        setStudioSellerId(result.product.pickup_context.viewer_seller_id);
+      }
       setOptionsEditable(Boolean(result.product.options_editable));
       setStudioManaged(Boolean(result.product.studio_managed));
       setReadiness(result.product.readiness ?? null);
@@ -3739,6 +3795,35 @@ export function ProductStudioForm({
                     data-testid="product-delivery-note"
                   />
                 </Field>
+                <FulfilmentEditor
+                  mode={mode}
+                  apiBase="/admin/buildkart/pickup-points"
+                  sellerOptions={Array.from(
+                    new Set(
+                      [
+                        ...variants.map((variant) => variant.seller_id),
+                        ...offers.map((offer) => offer.seller_id),
+                        provisionSellerId,
+                        studioSellerId ?? "",
+                      ].filter(Boolean),
+                    ),
+                  ).map((id) => ({
+                    id,
+                    name:
+                      (sellers.data?.sellers ?? []).find(
+                        (seller) => seller.id === id,
+                      )?.name ?? id,
+                  }))}
+                  value={fulfilment}
+                  onChange={(next) => {
+                    setFulfilment(next);
+                    setDirty(true);
+                    setNotice(null);
+                  }}
+                  pickupContext={pickupContext}
+                  configurationError={fulfilmentConfigError}
+                  onSellerDiscovered={setStudioSellerId}
+                />
               </div>
             </Section>
 

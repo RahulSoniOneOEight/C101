@@ -1458,8 +1458,7 @@ export async function quoteCart(
     input.channel ??
     (Array.from(lineChannels)[0] as "b2c" | "b2b" | undefined) ??
     "b2c";
-  const fulfilment =
-    channel === "b2b" ? "delivery" : input.fulfilment === "pickup" ? "pickup" : "delivery";
+  const fulfilment = input.fulfilment === "pickup" ? "pickup" : "delivery";
   const auth = authenticatedHeaders(sessionToken);
   const cart = await call<{ id: string }>("/v1/carts", {
     method: "POST",

@@ -1442,3 +1442,41 @@ active_changes:
   production_release:
     status: pending-human-approval
     note: needs rebuilt bazarbee-prod-medusa image (admin bundle + vendor bundle + API routes/lib); prod untouched
+
+- change_id: CHG-122
+  status: phase-1-2-implemented-qc-passed-awaiting-phase-3-and-deploy-approval
+  approval_required: true
+  implementation_authorized: true
+  production_release_authorized: false
+  approved_by: human-requester
+  approved_at_utc: '2026-12-19'
+  approval_source: chat-complete-phase-1-and-phase-2-and-qc
+  scope: product-fulfilment-modes-phase-1-2
+  related: [CHG-121, CHG-120]
+  lane: E
+  proposal: client-projects/client101/changes/CHG-122.yaml
+  evidence: client-projects/client101/evidence/CHG-122/product-fulfilment-modes-phase1-2.md
+  plan: docs/implementation/product-fulfilment-modes-plan.md
+  qc:
+    api_typecheck: pass
+    api_unit_tests: 155-pass-14-files
+    experience_api_typecheck: pass
+    experience_api_tests: 252-pass-40-files
+    admin_typecheck: pass
+    admin_tests: 25-pass-4-files
+    admin_build: pass (mercur-admin-DhusA3r4.js)
+    vendor_typecheck: pass
+    vendor_build: pass (mercur-vendor-JT7AJ70V.js)
+    web_typecheck: pass
+    disposable_real_api_db_qc:
+      phase_1: 101-pass-1-harness-assertion-typo (verified corrected separately)
+      vendor_studio: 16-pass-0-fail
+      phase_2_pilot: 84-pass-1-harness-request-omission (B2B delivery block re-verified 400 delivery-not-eligible)
+      enforced_mode: 18-pass-0-fail
+      legacy_mode: 14-pass-0-fail
+      product_failures_found: 0
+    rehearsal_stack_removed: true
+    production_modified_by_rehearsal: false
+  production_release:
+    status: pending-phase-3-and-human-approval
+    note: Phase 3 web/Flutter UI + staging seed/rollback rehearsal remain; production untouched

@@ -38,6 +38,19 @@ import {
 import { validateProductVideoUrl } from "../../../../lib/product-video-url";
 import { decodeSpecificationsCell, decodeTagsCell } from "../../../../lib/product-csv-cells";
 import { hasPermission } from "../../../../lib/rbac";
+import {
+  PENDING_PICKUP_POINT,
+  type ProductFulfilmentMode,
+} from "../../../../lib/product-fulfilment";
+import {
+  planFulfilmentRow,
+  type FulfilmentRowPlan,
+} from "../../../../lib/product-import-fulfilment";
+import {
+  checkPickupFulfilment,
+  fetchPickupPointsForSeller,
+  type PickupPointRecord,
+} from "../../../../lib/pickup-points";
 
 type ImportRow = {
   product_title?: string;
@@ -72,6 +85,17 @@ type ImportRow = {
   b2b_tiers?: string;
   stock_quantity?: string;
   channel?: string;
+  fulfilment_mode?: string;
+  pickup_address_action?: string;
+  pickup_point_code?: string;
+  pickup_point_name?: string;
+  pickup_address_1?: string;
+  pickup_address_2?: string;
+  pickup_city?: string;
+  pickup_state?: string;
+  pickup_pincode?: string;
+  pickup_phone?: string;
+  pickup_hours?: string;
   image_file?: string;
   variant_image_file?: string;
   image_file_1?: string;
@@ -79,6 +103,66 @@ type ImportRow = {
   image_file_3?: string;
   video_file?: string;
 };
+
+const PICKUP_ROW_KEYS = [
+  "pickup_address_action",
+  "pickup_point_code",
+  "pickup_point_name",
+  "pickup_address_1",
+  "pickup_address_2",
+  "pickup_city",
+  "pickup_state",
+  "pickup_pincode",
+  "pickup_phone",
+  "pickup_hours",
+] as const;
+
+function rowHasPickupCells(row: ImportRow): boolean {
+  return PICKUP_ROW_KEYS.some((key) => clean(row[key]));
+}
+
+function groupSellerSkus(
+  entries: Array<{ seller_id: string; sku: string }>,
+): Array<{ seller_id: string; skus: string[] }> {
+  const map = new Map<string, Set<string>>();
+  for (const entry of entries) {
+    if (!entry.seller_id) continue;
+    const set = map.get(entry.seller_id) ?? new Set<string>();
+    if (entry.sku) set.add(entry.sku);
+    map.set(entry.seller_id, set);
+  }
+  return [...map.entries()].map(([sellerId, skus]) => ({
+    seller_id: sellerId,
+    skus: [...skus],
+  }));
+}
+
+async function pickupReadinessErrors(input: {
+  mode: ProductFulfilmentMode;
+  pins: Record<string, string>;
+  sellers: Array<{ seller_id: string; skus: string[] }>;
+  actorId: string;
+}): Promise<string[]> {
+  if (input.mode !== "pickup_only") return [];
+  try {
+    const result = await checkPickupFulfilment(
+      {
+        mode: "pickup_only",
+        pickup_point_by_seller: input.pins,
+        sellers: input.sellers,
+      },
+      input.actorId,
+    );
+    if (result.ok) return [];
+    return result.blockers.map(
+      (blocker) => `Pickup-only product cannot be published: ${blocker.message}`,
+    );
+  } catch (error) {
+    return [
+      `Pickup-only product cannot be published: unable to verify pickup coverage (${(error as Error).message})`,
+    ];
+  }
+}
 
 type ImportBody = {
   mode?: "validate" | "apply";
@@ -199,6 +283,26 @@ export async function POST(
     (req.auth_context as { actor_id?: string } | undefined)?.actor_id ??
     "admin_console";
 
+  const pickupRegisterCache = new Map<
+    string,
+    { coverage_mode: "legacy" | "pilot" | "enforced"; points: PickupPointRecord[] }
+  >();
+  const pickupPointsForSeller = async (sellerId: string) => {
+    const cached = pickupRegisterCache.get(sellerId);
+    if (cached) return cached;
+    const loaded = await fetchPickupPointsForSeller(sellerId, actorId);
+    pickupRegisterCache.set(sellerId, loaded);
+    return loaded;
+  };
+  const fulfilmentModeClaims = new Map<
+    string,
+    { signature: ProductFulfilmentMode; row: number }
+  >();
+  const fulfilmentPickupClaims = new Map<
+    string,
+    { signature: string; row: number }
+  >();
+
   const results: RowResult[] = [];
   // Validate used to mark both copies of a repeated SKU "ready"; apply then
   // failed the second one, so the button promised more than the file could make.
@@ -229,6 +333,7 @@ export async function POST(
     const rowNumber = index + 2; // header is line 1
     const sku = clean(row.variant_sku);
     const errors: string[] = [];
+    let createFulfilmentPlan: FulfilmentRowPlan | null = null;
 
     if (approvedRows && !approvedRows.has(rowNumber)) {
       results.push({
@@ -356,9 +461,113 @@ export async function POST(
           errors.push((error as Error).message);
         }
       }
+      if (rowHasPickupCells(row)) {
+        const sellerRawForPickup = clean(row.seller);
+        const requestedSellerForPickup = sellerRawForPickup
+          ? sellerIdByName.get(sellerRawForPickup.toLowerCase()) ??
+            sellerIdByLowerId.get(sellerRawForPickup.toLowerCase()) ??
+            null
+          : null;
+        const sellerIdsToLoad = [
+          ...new Set(
+            [
+              ...snapshot.variantOffers.map((offer) => offer.sellerId),
+              ...snapshot.variants.map((variant) => variant.sellerId),
+              requestedSellerForPickup,
+            ].filter((value): value is string => Boolean(value)),
+          ),
+        ];
+        try {
+          const points: PickupPointRecord[] = [];
+          let coverageMode: "legacy" | "pilot" | "enforced" | null = null;
+          for (const sellerIdToLoad of sellerIdsToLoad) {
+            const register = await pickupPointsForSeller(sellerIdToLoad);
+            points.push(...register.points);
+            coverageMode = register.coverage_mode;
+          }
+          snapshot.pickupPoints = points;
+          snapshot.pickupCoverageMode = coverageMode;
+        } catch (error) {
+          errors.push(
+            `Pickup register unavailable: ${(error as Error).message}`,
+          );
+        }
+      }
       const plan = planExistingSkuUpdate(row, snapshot, context);
       for (const message of plan.errors) {
         if (!errors.includes(message)) errors.push(message);
+      }
+      const fulfilmentPlan = plan.fulfilmentPlan ?? null;
+      if (errors.length === 0 && fulfilmentPlan) {
+        if (fulfilmentPlan.modeSignature) {
+          const existingClaim = fulfilmentModeClaims.get(productId);
+          if (
+            existingClaim &&
+            existingClaim.signature !== fulfilmentPlan.modeSignature
+          ) {
+            errors.push(
+              `fulfilment_mode "${fulfilmentPlan.modeSignature}" conflicts with row ${existingClaim.row} for this product - keep fulfilment columns identical for every row of the same product`,
+            );
+          }
+        }
+        if (fulfilmentPlan.pickupSignature && fulfilmentPlan.assignmentSellerId) {
+          const key = `${productId}|${fulfilmentPlan.assignmentSellerId}`;
+          const existingClaim = fulfilmentPickupClaims.get(key);
+          if (
+            existingClaim &&
+            existingClaim.signature !== fulfilmentPlan.pickupSignature
+          ) {
+            errors.push(
+              `Pickup point/address values conflict with row ${existingClaim.row} for the same product and seller - keep one consistent pickup setting`,
+            );
+          }
+        }
+        if (
+          errors.length === 0 &&
+          fulfilmentPlan.effectiveMode === "pickup_only"
+        ) {
+          const currentFulfilment = snapshot.fulfilment ?? {
+            mode: "both" as const,
+            pickup_point_by_seller: {},
+            configuration_error: null,
+          };
+          const pins = { ...currentFulfilment.pickup_point_by_seller };
+          const assignment = fulfilmentPlan.assignment;
+          if (assignment) {
+            if (assignment.action === "link") {
+              pins[assignment.sellerId] = assignment.pointId;
+            } else if (assignment.action === "clear") {
+              delete pins[assignment.sellerId];
+            } else {
+              pins[assignment.sellerId] = PENDING_PICKUP_POINT;
+            }
+          }
+          const effectiveSellerForVariant =
+            plan.sellerChange?.toSellerId ??
+            snapshot.variantOffers.find(
+              (offer) => offer.offerId === plan.matchedOfferId,
+            )?.sellerId ??
+            snapshot.variants.find(
+              (variant) => variant.id === snapshot.variantId,
+            )?.sellerId ??
+            "";
+          const sellersForReadiness = groupSellerSkus(
+            snapshot.variants.map((variant) => ({
+              seller_id:
+                variant.id === snapshot.variantId
+                  ? effectiveSellerForVariant
+                  : variant.sellerId,
+              sku: variant.sku,
+            })),
+          );
+          const readinessErrors = await pickupReadinessErrors({
+            mode: "pickup_only",
+            pins,
+            sellers: sellersForReadiness,
+            actorId,
+          });
+          errors.push(...readinessErrors);
+        }
       }
       if (plan.sellerChange && errors.length === 0) {
         const transferProblem = await preflightSellerTransfer(req.scope, {
@@ -386,6 +595,24 @@ export async function POST(
       if (errors.length > 0) {
         results.push({ row: rowNumber, sku, status: "failed", action: "update", errors });
         continue;
+      }
+      if (fulfilmentPlan?.modeSignature && !fulfilmentModeClaims.has(productId)) {
+        fulfilmentModeClaims.set(productId, {
+          signature: fulfilmentPlan.modeSignature,
+          row: rowNumber,
+        });
+      }
+      if (
+        fulfilmentPlan?.pickupSignature &&
+        fulfilmentPlan.assignmentSellerId
+      ) {
+        const key = `${productId}|${fulfilmentPlan.assignmentSellerId}`;
+        if (!fulfilmentPickupClaims.has(key)) {
+          fulfilmentPickupClaims.set(key, {
+            signature: fulfilmentPlan.pickupSignature,
+            row: rowNumber,
+          });
+        }
       }
       if (mode === "validate") {
         results.push({ row: rowNumber, sku, status: "ready", action: "update", errors: [] });
@@ -589,6 +816,43 @@ export async function POST(
       );
     }
 
+    // Fulfilment columns for a new product (defaults to both when blank).
+    let createPickupPoints: PickupPointRecord[] = [];
+    if (rowHasPickupCells(row) && sellerId) {
+      try {
+        createPickupPoints = (await pickupPointsForSeller(sellerId)).points;
+      } catch (error) {
+        errors.push(`Pickup register unavailable: ${(error as Error).message}`);
+      }
+    }
+    createFulfilmentPlan = planFulfilmentRow({
+      row: row as unknown as Record<string, string | undefined>,
+      sellerId: sellerId ?? null,
+      current: null,
+      points: createPickupPoints,
+    });
+    for (const message of createFulfilmentPlan.errors) {
+      if (!errors.includes(message)) errors.push(message);
+    }
+    if (errors.length === 0 && createFulfilmentPlan.effectiveMode === "pickup_only") {
+      const pins: Record<string, string> = {};
+      if (createFulfilmentPlan.assignment?.action === "link" && sellerId) {
+        pins[sellerId] = createFulfilmentPlan.assignment.pointId;
+      } else if (
+        createFulfilmentPlan.assignment?.action === "replace" &&
+        sellerId
+      ) {
+        pins[sellerId] = PENDING_PICKUP_POINT;
+      }
+      const readinessErrors = await pickupReadinessErrors({
+        mode: "pickup_only",
+        pins,
+        sellers: sellerId ? [{ seller_id: sellerId, skus: sku ? [sku] : [] }] : [],
+        actorId,
+      });
+      errors.push(...readinessErrors);
+    }
+
     if (sku) {
       // Soft-deleted products keep their inventory item and offer. A new variant
       // can pass the variant check above and still fail during offer provisioning on the
@@ -662,6 +926,9 @@ export async function POST(
         // Resolved in preflight so validate and apply agree. Never empty:
         // a product with no channel is published but invisible.
         sales_channel_ids: channelPlan.ok ? channelPlan.ids : [],
+        ...(createFulfilmentPlan?.saveInput
+          ? { fulfilment: createFulfilmentPlan.saveInput }
+          : {}),
       };
 
       const saved = await saveStudioProduct(
