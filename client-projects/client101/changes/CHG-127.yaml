@@ -1,0 +1,46 @@
+change_id: CHG-127
+revision: 1
+status: production-deployed-verified
+request: >-
+  Improve the bulk product import UI: add a confirmation popup before submitting and a clear tick
+  mark indicating whether the import is done or not.
+type: bulk-import-confirm-ui
+related:
+- CHG-116
+- CHG-124
+requested_by: human-requester
+requested_at_utc: '2026-12-20'
+approval_required: true
+implementation_authorized: true
+production_release_authorized: true
+approval_source: chat-bulk-import-confirm-popup-tick-ui
+approved_at_utc: '2026-12-20'
+
+lane: A
+environment: production-admin-bundle-in-medusa-image
+
+scope_lock:
+  allowed_paths:
+  - services/backend/apps/admin/src/routes/products/import/page.tsx
+  - client-projects/client101/changes/CHG-127.yaml
+  - client-projects/client101/workflow/workflow-state.yaml
+  - docs/implementation/bulk-import-confirm-ui-2026-12-20.md
+
+outcome:
+  - 'Import / update opens a confirmation dialog showing ready row count, filename and failed rows skipped; apply request only sent after confirming.'
+  - 'Validate shows an orange "Validated — not saved yet" status/banner with ready count and next instruction; zero-ready shows red "Not valid".'
+  - 'After apply the Results header shows green "✓ Applied / ✓ Done — saved" and a banner with created/updated/skipped counts and save time; action button reads "✓ Done".'
+  - 'New CSV or media selection resets validation/applied indicators and closes the dialog.'
+
+verification:
+  admin_typecheck: pass (tsc -b)
+  admin_tests: 25 pass, 0 fail
+  admin_build: pass
+  deployed_bundle_strings: ['Confirm import / update', 'import-confirm-dialog', 'Validated', 'Not saved yet']
+  health: 'api.gobazarbee.com/health 200; medusa-api healthy'
+
+production_release:
+  status: deployed-verified
+  commit: d5a6e6a02f3c940045588cb1d792ff6ab4ac8538
+  image: bazarbee-prod-medusa:d5a6e6a0-importconfirm
+  release_record: docs/implementation/bulk-import-confirm-ui-2026-12-20.md

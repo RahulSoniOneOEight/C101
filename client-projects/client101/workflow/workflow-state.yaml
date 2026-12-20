@@ -1606,3 +1606,28 @@ active_changes:
     commit: 15c5bd7fdbc0e8aa08df59b9731015b321429078
     image: bazarbee-prod-experience-api:15c5bd7f-coddefault
     release_record: docs/implementation/cod-default-enabled-2026-12-20.md
+
+- change_id: CHG-127
+  status: production-deployed-verified
+  approval_required: true
+  implementation_authorized: true
+  production_release_authorized: true
+  approved_by: human-requester
+  approved_at_utc: '2026-12-20'
+  approval_source: chat-bulk-import-confirm-popup-tick-ui
+  scope: bulk-import-confirm-ui
+  related: [CHG-116, CHG-124]
+  lane: A
+  proposal: client-projects/client101/changes/CHG-127.yaml
+  evidence: docs/implementation/bulk-import-confirm-ui-2026-12-20.md
+  qc:
+    admin_typecheck: pass
+    admin_tests: 25-pass-0-fail
+    admin_build: pass
+    deployed_bundle_strings_verified: true
+    health: api-200
+  production_release:
+    status: deployed-verified
+    commit: d5a6e6a02f3c940045588cb1d792ff6ab4ac8538
+    image: bazarbee-prod-medusa:d5a6e6a0-importconfirm
+    release_record: docs/implementation/bulk-import-confirm-ui-2026-12-20.md
