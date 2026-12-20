@@ -4,6 +4,7 @@ import {
   buildPickupRoutingExportRows,
   compressPincodeRanges,
   parseServicePincodes,
+  pickupRoutingCsvTemplate,
   pickupRoutingRowsToCsv,
   splitPincodesForRoutingRows,
   validateRoutingRows,
@@ -383,5 +384,60 @@ describe("routing export helpers", () => {
     expect(csv.split("\n")[0]).toBe(PICKUP_ROUTING_COLUMNS.join(","));
     expect(csv).toContain("Arihant Trader,ANKUR-CEMENT-SHEET-2-0MTR,302001-302002");
     expect(csv.trimEnd().split("\n")).toHaveLength(5);
+  });
+});
+
+describe("pickupRoutingCsvTemplate", () => {
+  const parseTemplateCsv = (text: string): Array<Record<string, string>> => {
+    const parseLine = (line: string): string[] => {
+      const cells: string[] = [];
+      let field = "";
+      let quoted = false;
+      for (let index = 0; index < line.length; index += 1) {
+        const char = line[index];
+        if (quoted) {
+          if (char === '"' && line[index + 1] === '"') {
+            field += '"';
+            index += 1;
+          } else if (char === '"') {
+            quoted = false;
+          } else {
+            field += char;
+          }
+        } else if (char === '"') {
+          quoted = true;
+        } else if (char === ",") {
+          cells.push(field);
+          field = "";
+        } else {
+          field += char;
+        }
+      }
+      cells.push(field);
+      return cells;
+    };
+    const lines = text.trimEnd().split("\n").map(parseLine);
+    const [header, ...body] = lines;
+    return body.map((cells) =>
+      Object.fromEntries(header.map((column, index) => [column, cells[index] ?? ""])),
+    );
+  };
+
+  it("ships example rows that validate cleanly together", () => {
+    const rows = parseTemplateCsv(pickupRoutingCsvTemplate(true));
+    expect(rows).toHaveLength(3);
+    const result = validateRoutingRows({
+      rows,
+      sellers: [
+        { id: "sel_bm", name: "BuildMaster Supplies", handle: "buildmastersupplies" },
+      ],
+      offers: [
+        { sku: "ANKUR-CEMENT-SHEET-2-0MTR", seller_id: "sel_bm", product_id: "prod_bm" },
+      ],
+    });
+    expect(result.errors).toEqual([]);
+    expect(result.rows[0].pincodes).toHaveLength(20);
+    expect(result.rows[1].pincodes).toEqual(["327001", "327002"]);
+    expect(result.rows[2].sku).toBeNull();
   });
 });

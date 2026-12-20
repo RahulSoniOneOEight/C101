@@ -1177,8 +1177,12 @@ export class PickupStore {
       }
     }
 
-    const sellerSet = new Set<string>(input.sellers.filter(Boolean));
-    for (const entry of input.entries) sellerSet.add(entry.sellerId);
+    // Replace/merge scope comes only from the entries being written, so a stale
+    // or over-broad caller-supplied seller list can never widen a delete.
+    const sellerSet = new Set<string>();
+    for (const entry of input.entries) {
+      if (entry.sellerId) sellerSet.add(entry.sellerId);
+    }
     const sellers = [...sellerSet];
     const batchId = minorId("pcb");
     const client = await this.pool.connect();

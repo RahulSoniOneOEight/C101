@@ -66,10 +66,12 @@ function coverageModeValue(value: unknown): PickupCoverageMode {
 export async function fetchPickupPointsForSeller(
   sellerId: string,
   actorId?: string | null,
+  requesterSellerId?: string | null,
 ): Promise<PickupPointsResult> {
   const response = await experienceAdminFetch("/v1/internal/pickup/points", {
     method: "GET",
     actorId: actorId ?? undefined,
+    sellerId: requesterSellerId ?? undefined,
     query: new URLSearchParams({ seller_id: sellerId }).toString(),
   });
   if (response.status !== 200) {
@@ -243,10 +245,12 @@ export type BulkRoutingApplyResult = {
 export async function fetchPickupCoverage(
   input: { sellerId?: string | null } = {},
   actorId?: string | null,
+  requesterSellerId?: string | null,
 ): Promise<PickupCoverageResult> {
   const response = await experienceAdminFetch("/v1/internal/pickup/coverage", {
     method: "GET",
     actorId: actorId ?? undefined,
+    sellerId: requesterSellerId ?? undefined,
     query: input.sellerId
       ? new URLSearchParams({ seller_id: input.sellerId }).toString()
       : undefined,
@@ -275,6 +279,36 @@ export async function fetchAllPickupCoverage(
 ): Promise<PickupCoverageRowRecord[]> {
   const result = await fetchPickupCoverage({}, actorId);
   return result.rows;
+}
+
+/** Operator rollback of a committed routing batch (restores its coverage snapshot). */
+export async function rollbackPickupRoutingBatch(
+  batchId: string,
+  actorId?: string | null,
+): Promise<{ batch_id: string; status: string }> {
+  const response = await experienceAdminFetch(
+    "/v1/internal/pickup/coverage/rollback",
+    {
+      method: "POST",
+      actorId: actorId ?? undefined,
+      body: { batch_id: batchId },
+    },
+  );
+  if (response.status !== 200) {
+    const message =
+      typeof response.body.message === "string"
+        ? response.body.message
+        : "Pickup routing batch could not be rolled back.";
+    throw pickupServiceError(
+      response.status === 409 || response.status === 404 ? 409 : 502,
+      message,
+    );
+  }
+  const batch = (response.body.batch ?? {}) as Record<string, unknown>;
+  return {
+    batch_id: String(batch.id ?? batchId),
+    status: String(batch.status ?? "rolled_back"),
+  };
 }
 
 /** Transactional pincode-routing apply (points reuse/create + coverage upsert + batch). */

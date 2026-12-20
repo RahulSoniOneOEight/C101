@@ -154,7 +154,7 @@ export function parseRoutingActive(raw: unknown): {
     return { active: false, error: null };
   }
   return {
-    active: false,
+    active: true,
     error: "active must be yes/no, true/false, 1/0 or active/inactive.",
   };
 }
@@ -553,7 +553,7 @@ export function pickupRoutingCsvTemplate(withExample = false): string {
   if (!withExample) return `${header}\n`;
   return [
     header,
-    'BuildMaster Supplies,ANKUR-CEMENT-SHEET-2-0MTR,"302001-302020,302015",Jaipur Main,12 Industrial Area,,Jaipur,Rajasthan,302001,9876543210,10:00-19:00,yes',
+    'BuildMaster Supplies,ANKUR-CEMENT-SHEET-2-0MTR,"302001-302020",Jaipur Main,12 Industrial Area,,Jaipur,Rajasthan,302001,9876543210,10:00-19:00,yes',
     'BuildMaster Supplies,ANKUR-CEMENT-SHEET-2-0MTR,"327001,327002",Banswara Depot,Main Market,,Banswara,Rajasthan,303302,9460021729,10:00-19:00,yes',
     'BuildMaster Supplies,,"302001-302020",Jaipur Main,12 Industrial Area,,Jaipur,Rajasthan,302001,9876543210,10:00-19:00,yes',
   ].join("\n") + "\n";

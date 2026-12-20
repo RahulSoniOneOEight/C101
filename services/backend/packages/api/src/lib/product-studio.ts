@@ -1264,9 +1264,13 @@ async function loadPickupContextForSellers(
   sellerIds: string[],
   viewerSellerId: string | null,
 ): Promise<StudioPickupContext> {
-  const unique = [
+  const requestedSellers = [
     ...new Set(sellerIds.map((id) => id.trim()).filter(Boolean)),
   ];
+  // Vendor callers may only read their own seller's pickup register rows.
+  const unique = viewerSellerId
+    ? requestedSellers.filter((id) => id === viewerSellerId)
+    : requestedSellers;
   if (unique.length === 0) {
     return {
       available: true,
@@ -1281,8 +1285,8 @@ async function loadPickupContextForSellers(
     const results = await Promise.all(
       unique.map(async (id) => {
         const [response, coverage] = await Promise.all([
-          fetchPickupPointsForSeller(id),
-          fetchPickupCoverage({ sellerId: id }),
+          fetchPickupPointsForSeller(id, null, viewerSellerId),
+          fetchPickupCoverage({ sellerId: id }, null, viewerSellerId),
         ]);
         return [id, response, coverage] as const;
       }),
@@ -2361,6 +2365,8 @@ async function prepareStudioFulfilment(input: {
 
   // Sellers whose SKUs are governed by pickup pincode routing (or a seller-level
   // coverage default): their single product pin must not be kept.
+  const requesterSellerId =
+    input.mode === "vendor" ? input.viewerSellerId : null;
   const routingActiveSellers = new Set<string>();
   await Promise.all(
     input.sellers.map(async (seller) => {
@@ -2369,6 +2375,7 @@ async function prepareStudioFulfilment(input: {
         const coverage = await fetchPickupCoverage(
           { sellerId: seller.seller_id },
           input.actorId,
+          requesterSellerId,
         );
         if (sellerHasPickupRouting(coverage.rows, seller.skus)) {
           routingActiveSellers.add(seller.seller_id);
@@ -2424,7 +2431,11 @@ async function prepareStudioFulfilment(input: {
     // Reuse an existing active seller point with the same location instead of
     // creating duplicate pickup points for the same address.
     try {
-      const register = await fetchPickupPointsForSeller(pendingSellerId, input.actorId);
+      const register = await fetchPickupPointsForSeller(
+        pendingSellerId,
+        input.actorId,
+        requesterSellerId,
+      );
       const match = register.points.find(
         (point) => point.active === true && pickupPointMatchesAddress(point, validated.value!),
       );
@@ -2473,7 +2484,11 @@ async function prepareStudioFulfilment(input: {
     }
     let register;
     try {
-      register = await fetchPickupPointsForSeller(sellerKey, input.actorId);
+      register = await fetchPickupPointsForSeller(
+        sellerKey,
+        input.actorId,
+        requesterSellerId,
+      );
     } catch (error) {
       throw toStudioError(error);
     }

@@ -65,6 +65,7 @@ import {
   bulkUpsertPickupRouting,
   checkPickupFulfilment,
   fetchPickupPointsForSeller,
+  rollbackPickupRoutingBatch,
   type BulkRoutingEntryInput,
   type PickupPointRecord,
 } from "../../../../lib/pickup-points";
@@ -682,43 +683,6 @@ export async function POST(
       });
     }
 
-    if (mode === "apply" && routingEntries.length > 0) {
-      try {
-        const applied = await bulkUpsertPickupRouting(
-          {
-            mode: routingMode,
-            sellers: [
-              ...new Set([
-                ...routingPlan.sellerIds,
-                ...sellerWideRoutingSellers,
-              ]),
-            ],
-            entries: routingEntries,
-            rows_total: routingIncoming.length,
-            rows_error: 0,
-            filename: clean(body.routing_filename) || null,
-            sha256: clean(body.routing_sha256) || null,
-            source: "product_import",
-          },
-          actorId,
-        );
-        routingAppliedSummary = {
-          batch_id: applied.batch_id,
-          points_created: applied.points_created,
-          points_reused: applied.points_reused,
-          coverage_upserted: applied.coverage_upserted,
-          coverage_removed: applied.coverage_removed,
-          pins_cleared: 0,
-        };
-      } catch (error) {
-        const failure = error as Error & { statusCode?: number };
-        res.status(failure.statusCode === 422 ? 422 : 502).json({
-          message: `Pickup pincode routing could not be applied: ${failure.message}`,
-          routing: buildRoutingResponse(false),
-        } as never);
-        return;
-      }
-    }
   }
 
   const routingActiveFor = (
@@ -769,6 +733,54 @@ export async function POST(
   // fail the rows that need it before anything is written. Otherwise the error
   // surfaces only after the product has been created and published.
   const b2bConfigured = await isB2bPricingConfigured(req.scope);
+
+  // Apply the pickup routing layer only after every catalogue preflight read has
+  // succeeded and immediately before the product row loop (pickup-only readiness
+  // runs against this coverage). If the product CSV yields no applied rows at
+  // all, the batch is rolled back below so routing never lands on its own.
+  if (
+    routingProvided &&
+    mode === "apply" &&
+    routingPlan &&
+    routingPlan.errors.length === 0 &&
+    routingEntries.length > 0
+  ) {
+    try {
+      const applied = await bulkUpsertPickupRouting(
+        {
+          mode: routingMode,
+          sellers: [
+            ...new Set([
+              ...routingPlan.sellerIds,
+              ...sellerWideRoutingSellers,
+            ]),
+          ],
+          entries: routingEntries,
+          rows_total: routingIncoming.length,
+          rows_error: 0,
+          filename: clean(body.routing_filename) || null,
+          sha256: clean(body.routing_sha256) || null,
+          source: "product_import",
+        },
+        actorId,
+      );
+      routingAppliedSummary = {
+        batch_id: applied.batch_id,
+        points_created: applied.points_created,
+        points_reused: applied.points_reused,
+        coverage_upserted: applied.coverage_upserted,
+        coverage_removed: applied.coverage_removed,
+        pins_cleared: 0,
+      };
+    } catch (error) {
+      const failure = error as Error & { statusCode?: number };
+      res.status(failure.statusCode === 422 ? 422 : 502).json({
+        message: `Pickup pincode routing could not be applied: ${failure.message}`,
+        routing: buildRoutingResponse(false),
+      } as never);
+      return;
+    }
+  }
 
   for (const [index, row] of rows.entries()) {
     const rowNumber = index + 2; // header is line 1
@@ -1495,6 +1507,30 @@ export async function POST(
         errors: [`${failure.message}${rollbackNote}`],
         media_committed: true,
       });
+    }
+  }
+
+  // Safety net: when a product CSV was supplied and every product row failed,
+  // roll the routing batch back so coverage is never left applied on its own.
+  if (
+    mode === "apply" &&
+    routingAppliedSummary &&
+    rows.length > 0 &&
+    results.filter(
+      (row) => row.status === "created" || row.status === "updated",
+    ).length === 0
+  ) {
+    const batchId = routingAppliedSummary.batch_id;
+    try {
+      await rollbackPickupRoutingBatch(batchId, actorId);
+      routingWarnings.push(
+        `Pickup routing batch ${batchId} was rolled back because no product rows were applied.`,
+      );
+      routingAppliedSummary = null;
+    } catch (error) {
+      routingWarnings.push(
+        `Pickup routing batch ${batchId} could not be rolled back after all product rows failed: ${(error as Error).message}`,
+      );
     }
   }
 

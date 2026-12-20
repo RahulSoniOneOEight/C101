@@ -18671,11 +18671,11 @@ ${input.body}
         pointId,
       });
     }
-    const sellers = Array.isArray(body.sellers)
-      ? body.sellers
-          .map((value) => (typeof value === "string" ? value.trim() : ""))
-          .filter(Boolean)
-      : [];
+    // Replace/merge scope is derived from the entries themselves; never trust a
+    // caller-supplied seller list to widen a delete beyond the uploaded rows.
+    const sellers = [
+      ...new Set(entries.map((entry) => entry.sellerId).filter(Boolean)),
+    ];
     try {
       const result = await pickupStore.bulkUpsertRouting({
         mode: modeRaw,
@@ -18706,6 +18706,41 @@ ${input.body}
         return problem(422, "invalid-routing-entry", (error as Error).message);
       }
       return problem(502, "pickup-routing-apply-failed", (error as Error).message);
+    }
+  }
+
+  // POST /v1/internal/pickup/coverage/rollback - operator-only rollback of a
+  // committed pickup routing batch (used when a combined import applies no rows).
+  if (
+    url.pathname === "/v1/internal/pickup/coverage/rollback" &&
+    req.method === "POST"
+  ) {
+    const actor = internalPickupActor(req);
+    if (!actor || actor.kind !== "operator") {
+      return problem(
+        403,
+        "operator-service-required",
+        "An operator service identity is required.",
+      );
+    }
+    let body: Record<string, unknown>;
+    try {
+      body = (await req.json()) as Record<string, unknown>;
+    } catch {
+      return problem(400, "invalid-request-body", "Expected a JSON body.");
+    }
+    const batchId = typeof body.batch_id === "string" ? body.batch_id.trim() : "";
+    if (!batchId) {
+      return problem(400, "batch-id-required", "batch_id is required.");
+    }
+    try {
+      const batch = await pickupStore.rollback({
+        batchId,
+        actor: actor.actor,
+      });
+      return json({ ok: true, batch });
+    } catch (error) {
+      return problem(409, "pickup-rollback-failed", (error as Error).message);
     }
   }
 
