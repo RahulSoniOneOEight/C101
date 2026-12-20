@@ -1,0 +1,46 @@
+change_id: CHG-125
+revision: 1
+status: production-deployed-verified
+request: >-
+  Unblock pickup_only product publication through bulk product import by enabling pickup coverage
+  pilot mode and seller pickup points.
+type: pickup-coverage-pilot
+related:
+- CHG-122
+- CHG-124
+requested_by: human-requester
+requested_at_utc: '2026-12-20'
+approval_required: true
+implementation_authorized: true
+production_release_authorized: true
+approval_source: chat-fix-pickup-only-legacy-coverage
+approved_at_utc: '2026-12-20'
+
+lane: D
+environment: production-runtime-config-and-compose
+
+scope_lock:
+  allowed_paths:
+  - services/hosted/docker-compose.production.yml
+  - client-projects/client101/changes/CHG-125.yaml
+  - client-projects/client101/workflow/workflow-state.yaml
+  - docs/implementation/pickup-coverage-pilot-2026-12-20.md
+
+outcome:
+  - 'PROD_PICKUP_COVERAGE_MODE=pilot in /opt/bazarbee-production/.env; experience-api and event-workers receive PICKUP_COVERAGE_MODE.'
+  - 'pickup_only product rows with pickup_address_action=replace now pass readiness (pilot + pinned/pending point allowed when seller has no coverage rules).'
+  - 'Existing unpinned both/delivery_only products keep legacy fallback.'
+  - 'Product master sheet row 4 restored to pickup_only; row 2 B2B tiers fixed to 5:550|10:540|25:530.'
+
+verification:
+  compose_config: pass
+  containers: experience-api healthy; event-workers running; medusa-api/web untouched and healthy
+  health: 'api.gobazarbee.com/health 200; gobazarbee.com 200'
+  pickup_readiness: 'ok=true coverage_mode=pilot blockers=[] warnings=[] for ANKUR-CEMENT-SHEET-3-0MTR pickup_only replace Basanwada'
+  plan: 'errors=[] fulfilmentErrors=[] mode=pickup_only'
+
+production_release:
+  status: deployed-verified
+  image: bazarbee-prod-experience-api:f5aefb23-fulfil (unchanged)
+  config_change: PICKUP_COVERAGE_MODE=pilot
+  release_record: docs/implementation/pickup-coverage-pilot-2026-12-20.md

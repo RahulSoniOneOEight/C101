@@ -171,6 +171,7 @@ services:
       PAYMENT_ADAPTER_MODE: cod
       ALLOW_COD_ONLY_PRODUCTION: "true"
       IDENTITY_MODE: directory
+      PICKUP_COVERAGE_MODE: ${PROD_PICKUP_COVERAGE_MODE:-legacy}
       OPS_TOTP_GATE: ${PROD_OPS_TOTP_GATE:?shadow for restricted enrolment; enforce before public launch}
       PORT: "9020"
       CMS_BASE_URL: http://cms:1337
@@ -205,6 +206,7 @@ services:
       PAYMENT_ADAPTER_MODE: cod
       ALLOW_COD_ONLY_PRODUCTION: "true"
       IDENTITY_MODE: directory
+      PICKUP_COVERAGE_MODE: ${PROD_PICKUP_COVERAGE_MODE:-legacy}
       OPS_TOTP_GATE: ${PROD_OPS_TOTP_GATE:?shadow for restricted enrolment; enforce before public launch}
       WORKERS_METRICS_PORT: "9030"
     depends_on:
