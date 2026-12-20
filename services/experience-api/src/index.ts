@@ -4869,27 +4869,17 @@ async function assertCodEligible(input: {
     });
   }
   // COD availability is set per seller offer from the CSV `cod_allowed` column.
-  // A single line with cod_allowed=false blocks COD for the whole cart.
-  for (const item of input.items) {
-    const offerId =
-      typeof item.metadata?.offer_id === "string" ? item.metadata.offer_id : "";
-    const offer =
-      (offerId ? offerById.get(offerId) : undefined) ??
-      offers.find(
-        (candidate) =>
-          candidate.variant_id === item.variant_id &&
-          (!item.seller_id || candidate.seller_id === item.seller_id),
-      );
-    if (offer?.metadata?.cod_allowed === false) {
-      throw Object.assign(
-        new Error(
-          input.fulfilment === "pickup"
-            ? "Cash or UPI at pickup is not available for a product in this cart."
-            : "Cash on delivery is not available for a product in this cart.",
-        ),
-        { code: "cod-not-eligible" },
-      );
-    }
+  // A single line with cod_allowed=false (or an unresolved offer) blocks COD
+  // for the whole cart.
+  if (!cartAllowsCod({ items: input.items, offers })) {
+    throw Object.assign(
+      new Error(
+        input.fulfilment === "pickup"
+          ? "Cash or UPI at pickup is not available for a product in this cart."
+          : "Cash on delivery is not available for a product in this cart.",
+      ),
+      { code: "cod-not-eligible" },
+    );
   }
   const policies = await Promise.all(sellerIds.map((sellerId) => codStore.getPolicy(sellerId)));
   for (let index = 0; index < sellerIds.length; index += 1) {
