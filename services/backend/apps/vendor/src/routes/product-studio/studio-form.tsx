@@ -901,11 +901,10 @@ function OfferPricingEditor({
     setB2cScheduled(Boolean(b2cStart || b2cEnd));
     // The offer snapshot already carries saved B2B terms, so the editor renders them immediately
     // rather than waiting for the dedicated price-list read.
-    setB2bAmount(
-      offer.b2b_pricing?.amount
-        ? rupeesFromMinor(Number(offer.b2b_pricing.amount))
-        : "",
-    );
+    const initialB2bAmount = offer.b2b_pricing?.amount
+      ? rupeesFromMinor(Number(offer.b2b_pricing.amount))
+      : "";
+    setB2bAmount(initialB2bAmount);
     setB2bList(
       offer.b2b_pricing?.list_price_minor
         ? rupeesFromMinor(Number(offer.b2b_pricing.list_price_minor))
@@ -917,7 +916,7 @@ function OfferPricingEditor({
         base: nextBase,
         list: nextList,
         gst: offer.gst_inclusive !== false,
-        b2b: offer.b2b_pricing?.amount ?? null,
+        b2b: initialB2bAmount,
       }),
     );
     setDirty(false);
