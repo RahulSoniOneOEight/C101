@@ -33,13 +33,8 @@ export type ProductFulfilmentParse =
   | { ok: true; explicit: boolean; config: ProductFulfilmentConfig }
   | { ok: false; error: string };
 
-export const PICKUP_ACTION_VALUES = ["link", "replace", "clear"] as const;
-export type PickupAddressAction = (typeof PICKUP_ACTION_VALUES)[number];
-
 export const PICKUP_CSV_COLUMNS = [
   "fulfilment_mode",
-  "pickup_address_action",
-  "pickup_point_code",
   "pickup_point_name",
   "pickup_address_1",
   "pickup_address_2",
@@ -286,21 +281,6 @@ export function parseFulfilmentModeCell(raw: unknown): {
   return {
     value: null,
     error: `fulfilment_mode "${String(raw ?? "").trim()}" must be both, delivery_only or pickup_only`,
-  };
-}
-
-export function parsePickupAddressActionCell(raw: unknown): {
-  value: PickupAddressAction | null;
-  error: string | null;
-} {
-  const text = String(raw ?? "").trim().toLowerCase();
-  if (!text) return { value: null, error: null };
-  if ((PICKUP_ACTION_VALUES as readonly string[]).includes(text)) {
-    return { value: text as PickupAddressAction, error: null };
-  }
-  return {
-    value: null,
-    error: `pickup_address_action "${String(raw ?? "").trim()}" must be link, replace or clear`,
   };
 }
 

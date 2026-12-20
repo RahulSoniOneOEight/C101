@@ -23,6 +23,7 @@ import {
 import {
   applyPlannedSkuUpdate,
   loadExistingUpdateSnapshot,
+  parseCodAllowedFlag,
   parseGstFlag,
   planExistingSkuUpdate,
   preflightSellerTransfer,
@@ -44,6 +45,7 @@ import {
 } from "../../../../lib/product-fulfilment";
 import {
   planFulfilmentRow,
+  removedPickupColumnsInRows,
   type FulfilmentRowPlan,
 } from "../../../../lib/product-import-fulfilment";
 import {
@@ -85,9 +87,8 @@ type ImportRow = {
   b2b_tiers?: string;
   stock_quantity?: string;
   channel?: string;
+  cod_allowed?: string;
   fulfilment_mode?: string;
-  pickup_address_action?: string;
-  pickup_point_code?: string;
   pickup_point_name?: string;
   pickup_address_1?: string;
   pickup_address_2?: string;
@@ -105,8 +106,6 @@ type ImportRow = {
 };
 
 const PICKUP_ROW_KEYS = [
-  "pickup_address_action",
-  "pickup_point_code",
   "pickup_point_name",
   "pickup_address_1",
   "pickup_address_2",
@@ -220,6 +219,15 @@ export async function POST(
   const rows = incomingRows;
   if (rows.length === 0) {
     res.status(422).json({ message: "No rows supplied." } as never);
+    return;
+  }
+  const removedColumns = removedPickupColumnsInRows(rows as Array<Record<string, unknown>>);
+  if (removedColumns.length > 0) {
+    res.status(422).json({
+      message: `${removedColumns.join(" and ")} ${
+        removedColumns.length === 1 ? "is" : "are"
+      } no longer supported - remove ${removedColumns.length === 1 ? "it" : "them"} and provide the pickup address columns for fulfilment_mode both or pickup_only`,
+    } as never);
     return;
   }
 
@@ -461,7 +469,7 @@ export async function POST(
           errors.push((error as Error).message);
         }
       }
-      if (rowHasPickupCells(row)) {
+      if (clean(row.fulfilment_mode) || rowHasPickupCells(row)) {
         const sellerRawForPickup = clean(row.seller);
         const requestedSellerForPickup = sellerRawForPickup
           ? sellerIdByName.get(sellerRawForPickup.toLowerCase()) ??
@@ -532,14 +540,14 @@ export async function POST(
             configuration_error: null,
           };
           const pins = { ...currentFulfilment.pickup_point_by_seller };
-          const assignment = fulfilmentPlan.assignment;
-          if (assignment) {
-            if (assignment.action === "link") {
-              pins[assignment.sellerId] = assignment.pointId;
-            } else if (assignment.action === "clear") {
-              delete pins[assignment.sellerId];
-            } else {
-              pins[assignment.sellerId] = PENDING_PICKUP_POINT;
+          if (fulfilmentPlan.assignmentSellerId) {
+            const pinSeller = fulfilmentPlan.assignmentSellerId;
+            if (fulfilmentPlan.matchedPointId) {
+              pins[pinSeller] = fulfilmentPlan.matchedPointId;
+            } else if (fulfilmentPlan.pendingAddress) {
+              pins[pinSeller] = PENDING_PICKUP_POINT;
+            } else if (fulfilmentPlan.cleared) {
+              delete pins[pinSeller];
             }
           }
           const effectiveSellerForVariant =
@@ -805,6 +813,9 @@ export async function POST(
 
     const gstFlag = parseGstFlag(row.b2c_gst_inclusive);
     if (gstFlag.error) errors.push(gstFlag.error);
+    const codFlag = parseCodAllowedFlag(row.cod_allowed);
+    if (codFlag.error) errors.push(codFlag.error);
+    const createCodAllowed = codFlag.value ?? true;
 
     // Validate B2B columns before any write. Apply mode must fail here too, or a bad tier would
     // throw after the product and B2C price were already created.
@@ -818,7 +829,7 @@ export async function POST(
 
     // Fulfilment columns for a new product (defaults to both when blank).
     let createPickupPoints: PickupPointRecord[] = [];
-    if (rowHasPickupCells(row) && sellerId) {
+    if (sellerId && (clean(row.fulfilment_mode) || rowHasPickupCells(row))) {
       try {
         createPickupPoints = (await pickupPointsForSeller(sellerId)).points;
       } catch (error) {
@@ -836,12 +847,9 @@ export async function POST(
     }
     if (errors.length === 0 && createFulfilmentPlan.effectiveMode === "pickup_only") {
       const pins: Record<string, string> = {};
-      if (createFulfilmentPlan.assignment?.action === "link" && sellerId) {
-        pins[sellerId] = createFulfilmentPlan.assignment.pointId;
-      } else if (
-        createFulfilmentPlan.assignment?.action === "replace" &&
-        sellerId
-      ) {
+      if (sellerId && createFulfilmentPlan.matchedPointId) {
+        pins[sellerId] = createFulfilmentPlan.matchedPointId;
+      } else if (sellerId && createFulfilmentPlan.pendingAddress) {
         pins[sellerId] = PENDING_PICKUP_POINT;
       }
       const readinessErrors = await pickupReadinessErrors({
@@ -960,6 +968,7 @@ export async function POST(
       ], {
         list_price_minor: listMinor!,
         gst_inclusive: gstFlag.value ?? true,
+        cod_allowed: createCodAllowed,
         enforce_policy: true,
         starts_at: null,
         ends_at: null,

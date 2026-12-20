@@ -112,6 +112,7 @@ export function CheckoutForm({
   const [postalCode, setPostalCode] = useState("302001");
   const [city, setCity] = useState("Jaipur");
   const [quote, setQuote] = useState<QuoteState>({ status: "idle" });
+  const codAllowed = quote.status === "ready" ? quote.data.cod_allowed !== false : true;
   const [promoDraft, setPromoDraft] = useState("");
   const [appliedPromo, setAppliedPromo] = useState("");
   const [promoError, setPromoError] = useState("");
@@ -260,6 +261,11 @@ export function CheckoutForm({
     if (!cartChannel) setQuote({ status: "idle" });
   }, [cartChannel]);
 
+  // If any cart line disallows COD, keep the buyer on prepaid instead of COD.
+  useEffect(() => {
+    if (!codAllowed && paymentMethod === "cod") setPaymentMethod("razorpay");
+  }, [codAllowed, paymentMethod]);
+
   const quoted = quote.status === "ready" ? quote.data : null;
   const singleSeller =
     typeof quoted?.sellerCount === "number"
@@ -278,7 +284,11 @@ export function CheckoutForm({
       ? fulfilmentStatusMessage("pickup", pickupStatus)
       : null;
   const pickupBlockedMessage =
-    pickupBlockedServerMessage ?? unavailableModes.pickup ?? null;
+    pickupBlockedServerMessage ??
+    unavailableModes.pickup ??
+    (!codAllowed
+      ? "Cash or UPI at pickup is not available for a product in this cart."
+      : null);
   const quotedDeliveryEligible = quoted
     ? deliveryStatus
       ? deliveryStatus.eligible
@@ -294,6 +304,7 @@ export function CheckoutForm({
   const pickupPaymentAvailable = paymentMode !== "simulated";
   const pickupAvailable =
     pickupPaymentAvailable &&
+    codAllowed &&
     !unavailableModes.pickup &&
     (quoted ? quotedPickupEligible === true : singleSeller);
   const summarySubtotal = quoted?.subtotal ?? subtotalMinor;
@@ -1163,32 +1174,40 @@ export function CheckoutForm({
                   <span className="status-pill">Selected</span>
                 ) : null}
               </button>
-              <button
-                type="button"
-                role="radio"
-                aria-checked={paymentMethod === "cod"}
-                className={`payment-choice option${paymentMethod === "cod" ? " selected" : ""}`}
-                onClick={() => setPaymentMethod("cod")}
-              >
-                <span className="payment-radio" aria-hidden="true">
-                  {paymentMethod === "cod" ? "●" : "○"}
-                </span>
+              {codAllowed ? (
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={paymentMethod === "cod"}
+                  className={`payment-choice option${paymentMethod === "cod" ? " selected" : ""}`}
+                  onClick={() => setPaymentMethod("cod")}
+                >
+                  <span className="payment-radio" aria-hidden="true">
+                    {paymentMethod === "cod" ? "●" : "○"}
+                  </span>
+                  <div>
+                    <strong>Cash on delivery</strong>
+                    <p>Pay the seller in cash when the order arrives. No online payment is taken.</p>
+                  </div>
+                  {paymentMethod === "cod" ? <span className="status-pill">Selected</span> : null}
+                </button>
+              ) : null}
+            </div>
+          ) : paymentMode === "cod" ? (
+            codAllowed ? (
+              <div className="payment-choice">
+                <span className="payment-radio" aria-hidden="true">●</span>
                 <div>
                   <strong>Cash on delivery</strong>
                   <p>Pay the seller in cash when the order arrives. No online payment is taken.</p>
                 </div>
-                {paymentMethod === "cod" ? <span className="status-pill">Selected</span> : null}
-              </button>
-            </div>
-          ) : paymentMode === "cod" ? (
-            <div className="payment-choice">
-              <span className="payment-radio" aria-hidden="true">●</span>
-              <div>
-                <strong>Cash on delivery</strong>
-                <p>Pay the seller in cash when the order arrives. No online payment is taken.</p>
+                <span className="status-pill">Selected</span>
               </div>
-              <span className="status-pill">Selected</span>
-            </div>
+            ) : (
+              <p className="field-hint" role="alert" data-testid="cod-unavailable-reason">
+                Cash on delivery is not available for a product in this cart.
+              </p>
+            )
           ) : (
             <div className="payment-choice">
               <span className="payment-radio" aria-hidden="true">●</span>
@@ -1201,6 +1220,12 @@ export function CheckoutForm({
           )}
         </div>
 
+        {fulfilment === "delivery" && !codAllowed && paymentMode === "provider" ? (
+          <p className="field-hint" data-testid="cod-unavailable-reason">
+            Cash on delivery is not available for a product in this cart. Pay online with
+            Razorpay instead.
+          </p>
+        ) : null}
         {state.status === "error" ? (
           <div className="notice err" role="alert">
             Checkout failed: {state.message}{" "}
@@ -1216,6 +1241,7 @@ export function CheckoutForm({
             !cartChannel ||
             (fulfilment === "pickup" && !pickupAvailable) ||
             (fulfilment === "delivery" && !deliveryAvailable) ||
+            (fulfilment === "delivery" && !codAllowed && (paymentMode === "cod" || paymentMethod === "cod")) ||
             (!pickupAvailable && !deliveryAvailable)
           }
         >

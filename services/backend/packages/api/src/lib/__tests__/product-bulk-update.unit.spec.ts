@@ -19,6 +19,7 @@ function offer(overrides: Partial<ExistingOfferSnapshot> = {}): ExistingOfferSna
     sku: "SKU-1",
     listPriceMinor: 32500,
     gstInclusive: true,
+    codAllowed: true,
     prices: [
       {
         id: "price_1",

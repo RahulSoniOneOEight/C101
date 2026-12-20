@@ -122,6 +122,7 @@ export function composeOffers(offers: StoreOffer[], options: ComposeOptions = {}
       selling_amount_minor: selling,
       discount_minor: discountMinor,
       discount_percent: discountMinor > 0 && list ? Math.round((discountMinor / list) * 100) : 0,
+      cod_allowed: o.metadata?.cod_allowed !== false,
       price_source: b2bConfigured
         ? "b2b_price_list"
         : discountMinor > 0

@@ -1,15 +1,17 @@
 import {
   PENDING_PICKUP_POINT,
+  PICKUP_CSV_COLUMNS,
   canonicalIndianState,
   parseFulfilmentModeCell,
   parseProductFulfilmentMetadata,
-  parsePickupAddressActionCell,
+  pickupPointMatchesAddress,
   publicProductFulfilment,
   sanitizePublicProductMetadata,
   validatePickupAddress,
 } from "../product-fulfilment";
 import {
   planFulfilmentRow,
+  removedPickupColumnsInRows,
   type ExistingFulfilmentSnapshot,
 } from "../product-import-fulfilment";
 import type { PickupPointRecord } from "../pickup-points";
@@ -20,6 +22,7 @@ import {
   type MasterBulkData,
 } from "../product-master-export";
 import {
+  parseCodAllowedFlag,
   planExistingSkuUpdate,
   type ExistingOfferSnapshot,
   type ExistingProductSnapshot,
@@ -51,6 +54,14 @@ const current = (
   configuration_error: null,
   ...overrides,
 });
+
+const mainStoreAddress = {
+  pickup_point_name: "Main Store",
+  pickup_address_1: "12 Industrial Area",
+  pickup_city: "Banswara",
+  pickup_state: "Rajasthan",
+  pickup_pincode: "327001",
+};
 
 describe("product fulfilment contract (Medusa)", () => {
   it("defaults missing metadata to both and rejects malformed explicit records", () => {
@@ -95,9 +106,9 @@ describe("product fulfilment contract (Medusa)", () => {
     expect(parseFulfilmentModeCell("pickup-only").value).toBe("pickup_only");
     expect(parseFulfilmentModeCell("").value).toBeNull();
     expect(parseFulfilmentModeCell("bad").error).toBeTruthy();
-    expect(parsePickupAddressActionCell("Link").value).toBe("link");
-    expect(parsePickupAddressActionCell("nope").error).toBeTruthy();
     expect(canonicalIndianState("delhi")).toBe("Delhi");
+    expect(PICKUP_CSV_COLUMNS).not.toContain("pickup_address_action");
+    expect(PICKUP_CSV_COLUMNS).not.toContain("pickup_point_code");
     const invalid = validatePickupAddress({ point_name: "X" });
     expect(invalid.value).toBeNull();
     expect(invalid.errors.length).toBeGreaterThanOrEqual(4);
@@ -116,11 +127,20 @@ describe("product fulfilment contract (Medusa)", () => {
       hours: "10:00-19:00",
       phone: "9876543210",
     });
+    expect(
+      pickupPointMatchesAddress(point(), {
+        address_1: " 12 industrial area ",
+        address_2: null,
+        city: "BANSWARA",
+        state: "rajasthan",
+        pincode: "327001",
+      }),
+    ).toBe(true);
   });
 });
 
 describe("CSV fulfilment row planner", () => {
-  it("leaves fulfilment untouched when every cell is blank", () => {
+  it("leaves fulfilment untouched when every cell is blank on an existing product", () => {
     const plan = planFulfilmentRow({
       row: { variant_sku: "SKU-1" },
       sellerId: "sel_1",
@@ -134,66 +154,97 @@ describe("CSV fulfilment row planner", () => {
     expect(plan.effectivePinId).toBe("pp_1");
   });
 
-  it("changes mode only while keeping the existing pickup assignment", () => {
+  it("delivery_only ignores pickup cells and clears an existing pin", () => {
     const plan = planFulfilmentRow({
-      row: { fulfilment_mode: "delivery_only" },
+      row: {
+        fulfilment_mode: "delivery_only",
+        pickup_point_name: "Ignored Store",
+        pickup_address_1: "Somewhere",
+      },
       sellerId: "sel_1",
       current: current({ mode: "both", pickup_point_by_seller: { sel_1: "pp_1" } }),
       points: [point()],
     });
     expect(plan.errors).toEqual([]);
-    expect(plan.saveInput).toEqual({ mode: "delivery_only" });
-    expect(plan.effectiveMode).toBe("delivery_only");
+    expect(plan.saveInput).toEqual({
+      mode: "delivery_only",
+      pickup_point_by_seller: { sel_1: null },
+    });
+    expect(plan.cleared).toBe(true);
+    expect(plan.effectivePinId).toBeNull();
   });
 
-  it("links an existing seller point and rejects missing, inactive or foreign codes", () => {
-    const linked = planFulfilmentRow({
+  it("requires pickup address details for both and pickup_only", () => {
+    for (const mode of ["both", "pickup_only"]) {
+      const missing = planFulfilmentRow({
+        row: { fulfilment_mode: mode },
+        sellerId: "sel_1",
+        current: current(),
+        points: [point()],
+      });
+      expect(missing.errors.join(" ")).toContain("pickup_point_name is required.");
+      expect(missing.errors.join(" ")).toContain("pickup_address_1 is required.");
+      expect(missing.errors.join(" ")).toContain("pickup_city is required.");
+      expect(missing.errors.join(" ")).toContain("pickup_state must be a valid Indian state");
+      expect(missing.errors.join(" ")).toContain("pickup_pincode must be a six-digit pincode.");
+      expect(missing.saveInput).toBeNull();
+    }
+
+    // New products default to both and require the address unless delivery_only.
+    const newRow = planFulfilmentRow({
+      row: { variant_sku: "NEW-1" },
+      sellerId: "sel_1",
+      current: null,
+      points: [],
+    });
+    expect(newRow.errors.join(" ")).toContain("pickup_point_name is required.");
+  });
+
+  it("reuses an existing active seller point with the same address", () => {
+    const matched = planFulfilmentRow({
       row: {
         fulfilment_mode: "pickup_only",
-        pickup_address_action: "link",
-        pickup_point_code: "main-store",
+        ...mainStoreAddress,
+        pickup_address_2: "",
+        pickup_phone: "",
+        pickup_hours: "",
       },
       sellerId: "sel_1",
       current: current(),
       points: [point()],
     });
-    expect(linked.errors).toEqual([]);
-    expect(linked.saveInput).toEqual({
+    expect(matched.errors).toEqual([]);
+    expect(matched.matchedPointId).toBe("pp_1");
+    expect(matched.pendingAddress).toBe(false);
+    expect(matched.saveInput).toEqual({
       mode: "pickup_only",
       pickup_point_by_seller: { sel_1: "pp_1" },
     });
-    expect(linked.effectivePinId).toBe("pp_1");
 
-    const missing = planFulfilmentRow({
-      row: { pickup_address_action: "link", pickup_point_code: "nope" },
-      sellerId: "sel_1",
-      current: current(),
-      points: [point()],
-    });
-    expect(missing.errors.join(" ")).toContain("was not found");
-
+    // Same address on an inactive or foreign-seller point is not reused.
     const inactive = planFulfilmentRow({
-      row: { pickup_address_action: "link", pickup_point_code: "main-store" },
+      row: { fulfilment_mode: "both", ...mainStoreAddress },
       sellerId: "sel_1",
       current: current(),
       points: [point({ active: false })],
     });
-    expect(inactive.errors.join(" ")).toContain("inactive");
+    expect(inactive.matchedPointId).toBeNull();
+    expect(inactive.pendingAddress).toBe(true);
 
     const foreign = planFulfilmentRow({
-      row: { pickup_address_action: "link", pickup_point_code: "main-store" },
+      row: { fulfilment_mode: "both", ...mainStoreAddress },
       sellerId: "sel_1",
       current: current(),
       points: [point({ seller_id: "sel_other" })],
     });
-    expect(foreign.errors.join(" ")).toContain("was not found");
+    expect(foreign.matchedPointId).toBeNull();
+    expect(foreign.pendingAddress).toBe(true);
   });
 
-  it("replaces with a validated address block and clears an assignment", () => {
-    const replaced = planFulfilmentRow({
+  it("plans a new pickup point when no existing address matches", () => {
+    const plan = planFulfilmentRow({
       row: {
         fulfilment_mode: "pickup_only",
-        pickup_address_action: "replace",
         pickup_point_name: "New Store",
         pickup_address_1: "45 Market Road",
         pickup_city: "Jaipur",
@@ -204,9 +255,10 @@ describe("CSV fulfilment row planner", () => {
       current: current(),
       points: [point()],
     });
-    expect(replaced.errors).toEqual([]);
-    expect(replaced.pendingAddress).toBe(true);
-    expect(replaced.saveInput).toEqual({
+    expect(plan.errors).toEqual([]);
+    expect(plan.pendingAddress).toBe(true);
+    expect(plan.effectivePinId).toBeNull();
+    expect(plan.saveInput).toEqual({
       mode: "pickup_only",
       pickup_address: {
         seller_id: "sel_1",
@@ -220,36 +272,13 @@ describe("CSV fulfilment row planner", () => {
         hours: "10:00-19:00",
       },
     });
-
-    const cleared = planFulfilmentRow({
-      row: { pickup_address_action: "clear" },
-      sellerId: "sel_1",
-      current: current({ pickup_point_by_seller: { sel_1: "pp_1" } }),
-      points: [point()],
-    });
-    expect(cleared.errors).toEqual([]);
-    expect(cleared.saveInput).toEqual({ pickup_point_by_seller: { sel_1: null } });
-    expect(cleared.effectivePinId).toBeNull();
   });
 
-  it("rejects address cells without an action on create and changed cells on update", () => {
-    const created = planFulfilmentRow({
-      row: { pickup_point_name: "New Store", pickup_address_1: "45 Market Road" },
-      sellerId: "sel_1",
-      current: null,
-      points: [],
-    });
-    expect(created.errors.join(" ")).toContain("pickup_address_action is required");
-
+  it("keeps exported matching rows informational and resolves changed addresses", () => {
     const exportedMatch = planFulfilmentRow({
       row: {
         fulfilment_mode: "both",
-        pickup_point_code: "main-store",
-        pickup_point_name: "Main Store",
-        pickup_address_1: "12 Industrial Area",
-        pickup_city: "Banswara",
-        pickup_state: "Rajasthan",
-        pickup_pincode: "327001",
+        ...mainStoreAddress,
         pickup_hours: "10:00-19:00",
       },
       sellerId: "sel_1",
@@ -257,72 +286,40 @@ describe("CSV fulfilment row planner", () => {
       points: [point()],
     });
     expect(exportedMatch.errors).toEqual([]);
-    expect(exportedMatch.saveInput).toBeNull();
     expect(exportedMatch.informationalOnly).toBe(true);
+    expect(exportedMatch.saveInput).toBeNull();
 
-    const changedWithoutAction = planFulfilmentRow({
-      row: { pickup_address_1: "99 Different Street" },
+    const changed = planFulfilmentRow({
+      row: {
+        pickup_point_name: "New Store",
+        pickup_address_1: "99 Different Street",
+        pickup_city: "Banswara",
+        pickup_state: "Rajasthan",
+        pickup_pincode: "327001",
+      },
       sellerId: "sel_1",
       current: current({ pickup_point_by_seller: { sel_1: "pp_1" } }),
       points: [point()],
     });
-    expect(changedWithoutAction.errors.join(" ")).toContain("without pickup_address_action");
+    expect(changed.errors).toEqual([]);
+    expect(changed.pendingAddress).toBe(true);
+    expect(changed.saveInput).toMatchObject({
+      pickup_address: {
+        seller_id: "sel_1",
+        point_name: "New Store",
+        address_1: "99 Different Street",
+      },
+    });
   });
 
-  it("validates address fields and rejects conflicting link columns", () => {
-    const badAddress = planFulfilmentRow({
-      row: { pickup_address_action: "replace", pickup_point_name: "Only name" },
-      sellerId: "sel_1",
-      current: current(),
-      points: [],
-    });
-    expect(badAddress.errors.length).toBeGreaterThanOrEqual(3);
-    expect(badAddress.saveInput).toBeNull();
-
-    const linkWithAddress = planFulfilmentRow({
-      row: {
-        pickup_address_action: "link",
-        pickup_point_code: "main-store",
-        pickup_address_1: "12 Industrial Area",
-      },
-      sellerId: "sel_1",
-      current: current(),
-      points: [point()],
-    });
-    expect(linkWithAddress.errors.join(" ")).toContain("Address columns are not allowed");
-
-    const clearWithCode = planFulfilmentRow({
-      row: { pickup_address_action: "clear", pickup_point_code: "main-store" },
-      sellerId: "sel_1",
-      current: current(),
-      points: [point()],
-    });
-    expect(clearWithCode.errors.join(" ")).toContain("Remove pickup point/address columns");
-
-    const clearOnCreate = planFulfilmentRow({
-      row: { pickup_address_action: "clear" },
-      sellerId: "sel_1",
-      current: null,
-      points: [],
-    });
-    expect(clearOnCreate.errors.join(" ")).toContain("existing product");
-  });
-
-  it("marks pending replacement pins for readiness checks", () => {
-    const plan = planFulfilmentRow({
-      row: {
-        pickup_address_action: "replace",
-        pickup_point_name: "New Store",
-        pickup_address_1: "45 Market Road",
-        pickup_city: "Jaipur",
-        pickup_state: "Rajasthan",
-        pickup_pincode: "302001",
-      },
-      sellerId: "sel_1",
-      current: current(),
-      points: [],
-    });
-    expect(plan.pendingAddress).toBe(true);
+  it("rejects removed pickup action/code columns", () => {
+    expect(
+      removedPickupColumnsInRows([
+        { variant_sku: "SKU-1", pickup_address_action: "" },
+        { variant_sku: "SKU-2", pickup_point_code: "main-store" },
+      ]),
+    ).toEqual(["pickup_address_action", "pickup_point_code"]);
+    expect(removedPickupColumnsInRows([{ variant_sku: "SKU-1", pickup_city: "Jaipur" }])).toEqual([]);
     expect(PENDING_PICKUP_POINT).toBe("__pending_new__");
   });
 });
@@ -336,6 +333,7 @@ function offer(overrides: Partial<ExistingOfferSnapshot> = {}): ExistingOfferSna
     sku: "SKU-1",
     listPriceMinor: 10000,
     gstInclusive: true,
+    codAllowed: true,
     prices: [
       { id: "price_1", amount: 9000, currency_code: "inr", min_quantity: null, max_quantity: null },
     ],
@@ -412,13 +410,12 @@ function ctx(): UpdatePlanContext {
 }
 
 describe("existing SKU planner fulfilment integration", () => {
-  it("passes a link change into the studio save input", () => {
+  it("reuses an existing seller point by address for pickup_only", () => {
     const plan = planExistingSkuUpdate(
       {
         variant_sku: "SKU-1",
         fulfilment_mode: "pickup_only",
-        pickup_address_action: "link",
-        pickup_point_code: "main-store",
+        ...mainStoreAddress,
       },
       snapshot(),
       ctx(),
@@ -428,14 +425,14 @@ describe("existing SKU planner fulfilment integration", () => {
       mode: "pickup_only",
       pickup_point_by_seller: { sel_1: "pp_1" },
     });
-    expect(plan.fulfilmentPlan?.effectivePinId).toBe("pp_1");
+    expect(plan.fulfilmentPlan?.matchedPointId).toBe("pp_1");
   });
 
-  it("passes a replacement address into the studio save input", () => {
-    const plan = planExistingSkuUpdate(
+  it("plans a new pickup point from address cells and clears it for delivery_only", () => {
+    const created = planExistingSkuUpdate(
       {
         variant_sku: "SKU-1",
-        pickup_address_action: "replace",
+        fulfilment_mode: "both",
         pickup_point_name: "New Store",
         pickup_address_1: "45 Market Road",
         pickup_city: "Jaipur",
@@ -445,38 +442,87 @@ describe("existing SKU planner fulfilment integration", () => {
       snapshot(),
       ctx(),
     );
-    expect(plan.errors).toEqual([]);
-    expect(plan.productInput?.fulfilment).toMatchObject({
+    expect(created.errors).toEqual([]);
+    expect(created.productInput?.fulfilment).toMatchObject({
+      mode: "both",
       pickup_address: {
         seller_id: "sel_1",
         point_name: "New Store",
         pincode: "302001",
       },
     });
-    expect(plan.fulfilmentPlan?.pendingAddress).toBe(true);
-  });
+    expect(created.fulfilmentPlan?.pendingAddress).toBe(true);
 
-  it("reports fulfilment errors without dropping the rest of the plan", () => {
-    const plan = planExistingSkuUpdate(
+    const cleared = planExistingSkuUpdate(
       {
         variant_sku: "SKU-1",
-        pickup_address_action: "link",
-        pickup_point_code: "missing-code",
+        fulfilment_mode: "delivery_only",
+        pickup_city: "Ignored",
       },
+      snapshot({
+        fulfilment: current({
+          mode: "both",
+          pickup_point_by_seller: { sel_1: "pp_1" },
+        }),
+      }),
+      ctx(),
+    );
+    expect(cleared.errors).toEqual([]);
+    expect(cleared.productInput?.fulfilment).toEqual({
+      mode: "delivery_only",
+      pickup_point_by_seller: { sel_1: null },
+    });
+  });
+
+  it("reports missing pickup address errors and drops the fulfilment payload", () => {
+    const plan = planExistingSkuUpdate(
+      { variant_sku: "SKU-1", fulfilment_mode: "pickup_only" },
       snapshot(),
       ctx(),
     );
-    expect(plan.errors.join(" ")).toContain("was not found");
+    expect(plan.errors.join(" ")).toContain("pickup_point_name is required.");
     expect(plan.productInput?.fulfilment).toBeUndefined();
+  });
+
+  it("plans cod_allowed yes/no per offer and rejects invalid values", () => {
+    expect(parseCodAllowedFlag("Yes").value).toBe(true);
+    expect(parseCodAllowedFlag("no").value).toBe(false);
+    expect(parseCodAllowedFlag("").value).toBeNull();
+    expect(parseCodAllowedFlag("maybe").error).toContain("cod_allowed");
+
+    const off = planExistingSkuUpdate(
+      { variant_sku: "SKU-1", cod_allowed: "no" },
+      snapshot(),
+      ctx(),
+    );
+    expect(off.errors).toEqual([]);
+    expect(off.codAllowed).toBe(false);
+    expect(off.b2cPricing).toBeNull();
+    expect(off.b2bPricing).toBeNull();
+
+    const on = planExistingSkuUpdate(
+      { variant_sku: "SKU-1", cod_allowed: "yes", b2c_selling_price: "95" },
+      snapshot({ variantOffers: [offer({ codAllowed: false })] }),
+      ctx(),
+    );
+    expect(on.errors).toEqual([]);
+    expect(on.codAllowed).toBe(true);
+    expect(on.b2cPricing?.prices[0].amount).toBe(9500);
+
+    const invalid = planExistingSkuUpdate(
+      { variant_sku: "SKU-1", cod_allowed: "maybe" },
+      snapshot(),
+      ctx(),
+    );
+    expect(invalid.errors.join(" ")).toContain("cod_allowed");
   });
 });
 
 describe("master export fulfilment columns", () => {
-  it("includes the pickup CSV columns and exported data columns in order", () => {
+  it("includes new pickup columns and cod_allowed, and removes action/code", () => {
     for (const column of [
+      "cod_allowed",
       "fulfilment_mode",
-      "pickup_address_action",
-      "pickup_point_code",
       "pickup_point_name",
       "pickup_address_1",
       "pickup_address_2",
@@ -488,13 +534,18 @@ describe("master export fulfilment columns", () => {
     ]) {
       expect(MASTER_DATA_COLUMNS).toContain(column);
     }
+    expect(MASTER_DATA_COLUMNS).not.toContain("pickup_address_action");
+    expect(MASTER_DATA_COLUMNS).not.toContain("pickup_point_code");
     expect(new Set(MASTER_DATA_COLUMNS).size).toBe(MASTER_DATA_COLUMNS.length);
     expect(MASTER_DATA_COLUMNS.indexOf("channel") + 1).toBe(
+      MASTER_DATA_COLUMNS.indexOf("cod_allowed"),
+    );
+    expect(MASTER_DATA_COLUMNS.indexOf("cod_allowed") + 1).toBe(
       MASTER_DATA_COLUMNS.indexOf("fulfilment_mode"),
     );
   });
 
-  it("exports mode and seller-assigned point cells with a blank action for round-trip", () => {
+  it("exports mode, address cells and cod_allowed for round-trip", () => {
     const data: MasterBulkData = {
       products: [
         {
@@ -522,7 +573,7 @@ describe("master export fulfilment columns", () => {
           variant_id: "variant_1",
           seller_id: "sel_1",
           sku: "SKU-1",
-          metadata: {},
+          metadata: { cod_allowed: false },
           prices: [{ amount: 9000, currency_code: "inr", min_quantity: null }],
         },
       ],
@@ -539,9 +590,8 @@ describe("master export fulfilment columns", () => {
     const rows = buildMasterRows(data);
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({
+      cod_allowed: "no",
       fulfilment_mode: "pickup_only",
-      pickup_address_action: "",
-      pickup_point_code: "main-store",
       pickup_point_name: "Main Store",
       pickup_address_1: "12 Industrial Area",
       pickup_city: "Banswara",
@@ -549,8 +599,11 @@ describe("master export fulfilment columns", () => {
       pickup_pincode: "327001",
       pickup_hours: "10:00-19:00",
     });
+    expect(rows[0].pickup_point_code).toBeUndefined();
+    expect(rows[0].pickup_address_action).toBeUndefined();
     const csv = masterRowsToCsv(rows);
-    expect(csv.split("\n")[0]).toContain("fulfilment_mode");
-    expect(csv.split("\n")[0]).toContain("pickup_address_action");
+    expect(csv.split("\n")[0]).toContain("cod_allowed");
+    expect(csv.split("\n")[0]).not.toContain("pickup_address_action");
+    expect(csv.split("\n")[0]).not.toContain("pickup_point_code");
   });
 });

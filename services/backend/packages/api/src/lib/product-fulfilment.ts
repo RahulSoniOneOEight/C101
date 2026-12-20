@@ -48,13 +48,8 @@ export type ProductFulfilmentParse =
   | { ok: true; explicit: boolean; config: ProductFulfilmentConfig }
   | { ok: false; error: string };
 
-export const PICKUP_ACTION_VALUES = ["link", "replace", "clear"] as const;
-export type PickupAddressAction = (typeof PICKUP_ACTION_VALUES)[number];
-
 export const PICKUP_CSV_COLUMNS = [
   "fulfilment_mode",
-  "pickup_address_action",
-  "pickup_point_code",
   "pickup_point_name",
   "pickup_address_1",
   "pickup_address_2",
@@ -63,6 +58,12 @@ export const PICKUP_CSV_COLUMNS = [
   "pickup_pincode",
   "pickup_phone",
   "pickup_hours",
+] as const;
+
+/** Columns removed from the bulk CSV; files still carrying them are rejected. */
+export const REMOVED_PICKUP_CSV_COLUMNS = [
+  "pickup_address_action",
+  "pickup_point_code",
 ] as const;
 
 export const PICKUP_ADDRESS_FIELDS = [
@@ -304,21 +305,6 @@ export function parseFulfilmentModeCell(raw: unknown): {
   };
 }
 
-export function parsePickupAddressActionCell(raw: unknown): {
-  value: PickupAddressAction | null;
-  error: string | null;
-} {
-  const text = String(raw ?? "").trim().toLowerCase();
-  if (!text) return { value: null, error: null };
-  if ((PICKUP_ACTION_VALUES as readonly string[]).includes(text)) {
-    return { value: text as PickupAddressAction, error: null };
-  }
-  return {
-    value: null,
-    error: `pickup_address_action "${String(raw ?? "").trim()}" must be link, replace or clear`,
-  };
-}
-
 export type PickupAddressInput = {
   point_name: string;
   address_1: string;
@@ -341,6 +327,49 @@ export function normalizePickupPhone(raw: unknown): string | null {
   const digits = text.replace(/\D/g, "");
   if (digits.length < 10 || digits.length > 15) return null;
   return text;
+}
+
+/**
+ * Stable identity for matching a seller pickup point by location (not display name).
+ * Two rows with the same seller and address resolve to the same point.
+ */
+export function pickupAddressFingerprint(input: {
+  address_1?: unknown;
+  address_2?: unknown;
+  city?: unknown;
+  state?: unknown;
+  pincode?: unknown;
+}): string {
+  const norm = (value: unknown) =>
+    String(value ?? "").trim().toLowerCase().replace(/\s+/g, " ");
+  const state = canonicalIndianState(input.state) ?? norm(input.state);
+  const pincode = normalizeIndianPincode(input.pincode) ?? norm(input.pincode);
+  return [
+    norm(input.address_1),
+    norm(input.address_2),
+    norm(input.city),
+    state.toLowerCase(),
+    pincode,
+  ].join("|");
+}
+
+export function pickupPointMatchesAddress(
+  point: {
+    address_1?: unknown;
+    address_2?: unknown;
+    city?: unknown;
+    state?: unknown;
+    pincode?: unknown;
+  },
+  address: {
+    address_1?: unknown;
+    address_2?: unknown;
+    city?: unknown;
+    state?: unknown;
+    pincode?: unknown;
+  },
+): boolean {
+  return pickupAddressFingerprint(point) === pickupAddressFingerprint(address);
 }
 
 export function validatePickupAddress(raw: {

@@ -1394,6 +1394,8 @@ export interface CartQuote {
   fulfilmentMode?: "delivery" | "pickup";
   pickupEligible?: boolean;
   deliveryEligible?: boolean;
+  /** Whole-cart COD availability from per-offer cod_allowed flags. */
+  cod_allowed?: boolean;
   sellerCount?: number;
   /** Structured server-side fulfilment eligibility for both methods. */
   fulfilment?: {
@@ -1427,6 +1429,7 @@ interface CartView {
   fulfilment_mode?: "delivery" | "pickup";
   pickup_eligible?: boolean;
   delivery_eligible?: boolean;
+  cod_allowed?: unknown;
   pickup_coverage_mode?: "legacy" | "pilot" | "enforced";
   seller_count?: number;
   fulfilment?: {
@@ -1612,6 +1615,7 @@ export function cartQuoteFromView(view: CartView, fallbackItemCount = 0): CartQu
       pickupStatus !== null ? pickupStatus.eligible : Boolean(view.pickup_eligible),
     deliveryEligible:
       deliveryStatus !== null ? deliveryStatus.eligible : view.delivery_eligible !== false,
+    cod_allowed: view.cod_allowed !== false,
     ...(deliveryStatus && pickupStatus
       ? { fulfilment: { delivery: deliveryStatus, pickup: pickupStatus } }
       : {}),

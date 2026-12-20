@@ -49,6 +49,7 @@ import {
   fulfilmentAllowsDelivery,
   fulfilmentAllowsPickup,
   parseProductFulfilmentMetadata,
+  pickupPointMatchesAddress,
   serializeProductFulfilmentConfig,
   validatePickupAddress,
   type FulfilmentReadinessIssue,
@@ -2330,6 +2331,20 @@ async function prepareStudioFulfilment(input: {
       throw new StudioError(422, validated.errors.join(" "));
     }
     pending = { sellerId: pendingSellerId, address: validated.value };
+    // Reuse an existing active seller point with the same location instead of
+    // creating duplicate pickup points for the same address.
+    try {
+      const register = await fetchPickupPointsForSeller(pendingSellerId, input.actorId);
+      const match = register.points.find(
+        (point) => point.active === true && pickupPointMatchesAddress(point, validated.value!),
+      );
+      if (match) {
+        pins[pendingSellerId] = match.id;
+        pending = null;
+      }
+    } catch {
+      // Register lookup is best-effort here; creation below remains idempotent.
+    }
   }
 
   for (const [sellerIdRaw, pointIdRaw] of Object.entries(pinInput)) {
@@ -2424,6 +2439,12 @@ async function createPendingPickupPoint(input: {
 }): Promise<PickupPointRecord> {
   const { sellerId, address } = input.pending;
   try {
+    // Same seller + same location reuses one point across products.
+    const register = await fetchPickupPointsForSeller(sellerId, input.actorId);
+    const match = register.points.find(
+      (point) => point.active === true && pickupPointMatchesAddress(point, address),
+    );
+    if (match) return match;
     const result = await createStudioPickupPoint(
       {
         seller_id: sellerId,

@@ -52,9 +52,8 @@ const TEMPLATE_COLUMNS = [
   "b2b_tiers",
   "stock_quantity",
   "channel",
+  "cod_allowed",
   "fulfilment_mode",
-  "pickup_address_action",
-  "pickup_point_code",
   "pickup_point_name",
   "pickup_address_1",
   "pickup_address_2",
@@ -99,17 +98,16 @@ const SAMPLE = [
   "5:950|10:900",
   "50",
   "b2c",
+  "yes",
   "both",
+  "AquaTek Main Store",
+  "12 Industrial Area",
   "",
-  "",
-  "",
-  "",
-  "",
-  "",
-  "",
-  "",
-  "",
-  "",
+  "Jaipur",
+  "Rajasthan",
+  "302001",
+  "9876543210",
+  "10:00-19:00",
   "",
   "",
   "",
@@ -507,15 +505,23 @@ export default function ProductImportPage() {
               <strong>Download master</strong> lists every live SKU with prices, seller,
               stock and status columns; edit it and upload it back to update.
               <br />
+              <strong>COD:</strong> <code>cod_allowed</code> is <code>yes</code> or{" "}
+              <code>no</code> per product and seller offer (blank keeps the current value;
+              new rows default to <code>yes</code>). If any item in a cart has{" "}
+              <code>no</code>, cash on delivery and cash/UPI at pickup are blocked for the
+              whole cart.
+              <br />
               <strong>Fulfilment:</strong> <code>fulfilment_mode</code> is{" "}
               <code>both</code>, <code>delivery_only</code> or <code>pickup_only</code>{" "}
-              (blank keeps the current mode; new rows default to both).{" "}
-              <code>pickup_address_action</code> changes the seller's pickup point:{" "}
-              <code>link</code> selects an existing <code>pickup_point_code</code>;{" "}
-              <code>replace</code> creates a new seller-scoped point from the pickup
-              address columns; <code>clear</code> removes the assignment. Leave the
-              action blank to keep the current assignment - re-importing exported
-              pickup address cells unchanged is a no-op. Keep fulfilment cells identical
+              (blank keeps the current mode; new rows default to both). For{" "}
+              <code>both</code> or <code>pickup_only</code>, pickup details are required:{" "}
+              <code>pickup_point_name</code>, <code>pickup_address_1</code>,{" "}
+              <code>pickup_city</code>, <code>pickup_state</code> and{" "}
+              <code>pickup_pincode</code> (optional: <code>pickup_address_2</code>,{" "}
+              <code>pickup_phone</code>, <code>pickup_hours</code>). Existing seller
+              pickup points with the same address are reused; otherwise a new
+              seller-scoped point is created. <code>delivery_only</code> ignores pickup
+              cells and clears the product's pickup point. Keep fulfilment cells identical
               on every row of the same product.
             </Text>
             <div className="mt-3 flex flex-wrap gap-2">
@@ -591,6 +597,7 @@ export default function ProductImportPage() {
                       <Table.HeaderCell>SKU</Table.HeaderCell>
                       <Table.HeaderCell>Seller</Table.HeaderCell>
                       <Table.HeaderCell>B2C</Table.HeaderCell>
+                      <Table.HeaderCell>COD</Table.HeaderCell>
                     </Table.Row>
                   </Table.Header>
                   <Table.Body>
@@ -603,6 +610,7 @@ export default function ProductImportPage() {
                         <Table.Cell>
                           {row.b2c_selling_price ? `₹${row.b2c_selling_price}` : "—"}
                         </Table.Cell>
+                        <Table.Cell>{row.cod_allowed ? row.cod_allowed : "yes (default)"}</Table.Cell>
                       </Table.Row>
                     ))}
                   </Table.Body>

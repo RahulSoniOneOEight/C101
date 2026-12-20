@@ -14,6 +14,7 @@ import {
 } from "./b2b-pricing";
 import {
   loadOfferPricing,
+  updateOfferCodAllowed,
   updateOfferPricing,
   validateOfferPrices,
   type OfferPriceInput,
@@ -82,6 +83,7 @@ export interface ExistingOfferSnapshot {
   sku: string;
   listPriceMinor: number | null;
   gstInclusive: boolean;
+  codAllowed: boolean;
   prices: OfferPriceInput[];
   b2b: ExistingOfferB2bSnapshot;
 }
@@ -163,6 +165,8 @@ export interface PlannedSkuUpdate {
     gstInclusive: boolean;
   } | null;
   b2bPricing: B2bPricingInput | null;
+  /** Per-offer COD-allowed flag; null keeps the current value. */
+  codAllowed: boolean | null;
   stockQuantity: number | null;
   /** Fulfilment cell plan for conflict checks and readiness validation. */
   fulfilmentPlan?: FulfilmentRowPlan | null;
@@ -174,6 +178,21 @@ const moneyMinor = (value: string): number | null => {
   const amount = Number(value);
   return Number.isFinite(amount) && amount > 0 ? Math.round(amount * 100) : null;
 };
+
+/** "yes"/"no"/"true"/"false"/"1"/"0" -> boolean; blank -> null (keep current / default yes). */
+export function parseCodAllowedFlag(raw: unknown): {
+  value: boolean | null;
+  error: string | null;
+} {
+  const text = clean(raw).toLowerCase();
+  if (!text) return { value: null, error: null };
+  if (["yes", "true", "1", "y"].includes(text)) return { value: true, error: null };
+  if (["no", "false", "0", "n"].includes(text)) return { value: false, error: null };
+  return {
+    value: null,
+    error: `cod_allowed "${text}" must be yes or no`,
+  };
+}
 
 /** "yes"/"no"/"true"/"false"/"1"/"0" -> boolean; blank -> null (keep current). */
 export function parseGstFlag(raw: unknown): { value: boolean | null; error: string | null } {
@@ -256,6 +275,7 @@ export function planExistingSkuUpdate(
         clean(row.b2b_selling_price) ||
         clean(row.b2b_moq) ||
         clean(row.b2b_tiers) ||
+        clean(row.cod_allowed) ||
         clean(row.stock_quantity),
     );
     // Offerless variants still round-trip descriptive/media edits from master export;
@@ -301,6 +321,9 @@ export function planExistingSkuUpdate(
   const sellingRaw = clean(row.b2c_selling_price);
   const gstFlag = parseGstFlag(row.b2c_gst_inclusive);
   if (gstFlag.error) errors.push(gstFlag.error);
+  const codFlag = parseCodAllowedFlag(row.cod_allowed);
+  if (codFlag.error) errors.push(codFlag.error);
+  const codAllowed = targetOffer && codFlag.value !== null ? codFlag.value : null;
 
   let b2cPricing: PlannedSkuUpdate["b2cPricing"] = null;
   if (targetOffer) {
@@ -618,6 +641,7 @@ export function planExistingSkuUpdate(
     sellerChange,
     b2cPricing,
     b2bPricing,
+    codAllowed,
     stockQuantity: stock.value,
     fulfilmentPlan,
   };
@@ -650,6 +674,7 @@ export async function loadExistingUpdateSnapshot(
       sku: offer.sku,
       listPriceMinor: pricing.list_price_minor,
       gstInclusive: pricing.gst_inclusive,
+      codAllowed: pricing.cod_allowed !== false,
       prices: pricing.prices.map((price) => ({
         ...(price.id ? { id: price.id } : {}),
         amount: price.amount,
@@ -1220,9 +1245,14 @@ export async function applyPlannedSkuUpdate(
         await updateOfferPricing(scope, offerId, plan.b2cPricing.prices, {
           list_price_minor: plan.b2cPricing.listPriceMinor,
           gst_inclusive: plan.b2cPricing.gstInclusive,
+          ...(plan.codAllowed !== null ? { cod_allowed: plan.codAllowed } : {}),
           enforce_policy: true,
         });
         completedSteps.push("B2C pricing");
+      } else if (plan.codAllowed !== null) {
+        currentStep = "COD setting";
+        await updateOfferCodAllowed(scope, offerId, plan.codAllowed);
+        completedSteps.push("COD setting");
       }
       if (plan.b2bPricing) {
         currentStep = "B2B pricing";

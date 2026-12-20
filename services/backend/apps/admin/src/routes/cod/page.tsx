@@ -4,7 +4,6 @@ import {
   Container,
   Heading,
   Input,
-  StatusBadge,
   Table,
   Text,
 } from "@medusajs/ui";
@@ -395,7 +394,7 @@ export default function CodPage() {
       if (!sellerId) throw new Error("Choose a seller before saving the policy.");
       await client.admin.buildkart.cod.policies.mutate({
         seller_id: sellerId,
-        enabled: form.enabled === "true",
+        enabled: true,
         commission_bps: Math.round(Number(form.commission || "3") * 100),
         pincodes: form.pincodes.split(",").map((value) => value.replace(/\D/g, "")).filter(Boolean),
         blocked_category_ids: form.blocked.split(",").map((value) => value.trim()).filter(Boolean),
@@ -756,7 +755,10 @@ export default function CodPage() {
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-ui-border-base px-6 py-4">
               <div>
                 <Text size="small" weight="plus">Seller COD policies</Text>
-                <Text size="xsmall" className="text-ui-fg-subtle">Opt-in, caps, pincodes, fee and commission.</Text>
+                <Text size="xsmall" className="text-ui-fg-subtle">
+                  Caps, pincodes, fee and commission. COD availability is set per product and seller
+                  offer with the CSV <code>cod_allowed</code> column (yes/no).
+                </Text>
               </div>
               <Button size="small" disabled={!canConfigure} onClick={() => startEdit(null)}>New policy</Button>
             </div>
@@ -765,7 +767,6 @@ export default function CodPage() {
                 <Table.Header>
                   <Table.Row>
                     <Table.HeaderCell>Seller</Table.HeaderCell>
-                    <Table.HeaderCell>Enabled</Table.HeaderCell>
                     <Table.HeaderCell>Commission</Table.HeaderCell>
                     <Table.HeaderCell>Per order cap</Table.HeaderCell>
                     <Table.HeaderCell>Pincodes</Table.HeaderCell>
@@ -776,7 +777,6 @@ export default function CodPage() {
                   {policies.map((policy) => (
                     <Table.Row key={policy.seller_id}>
                       <Table.Cell>{sellerName(policy.seller_id)}</Table.Cell>
-                      <Table.Cell><StatusBadge color={policy.enabled ? "green" : "grey"}>{policy.enabled ? "On" : "Off"}</StatusBadge></Table.Cell>
                       <Table.Cell>{(policy.commission_bps / 100).toFixed(2)}%</Table.Cell>
                       <Table.Cell>{policy.max_order_minor ? money(policy.max_order_minor) : "Global cap"}</Table.Cell>
                       <Table.Cell>{policy.pincodes.length ? policy.pincodes.join(", ") : "All"}</Table.Cell>
@@ -798,13 +798,6 @@ export default function CodPage() {
                   ) : (
                     <Input value={form.seller} disabled={!creating} onChange={(event) => setForm({ ...form, seller: event.target.value })} placeholder="Seller id" />
                   )}
-                </label>
-                <label className="flex flex-col gap-1">
-                  <Text size="xsmall">Enabled</Text>
-                  <select className="h-8 rounded-md border border-ui-border-base bg-ui-bg-field px-2 text-sm" value={form.enabled} onChange={(event) => setForm({ ...form, enabled: event.target.value })}>
-                    <option value="true">On</option>
-                    <option value="false">Off</option>
-                  </select>
                 </label>
                 <label className="flex flex-col gap-1">
                   <Text size="xsmall">Commission %</Text>

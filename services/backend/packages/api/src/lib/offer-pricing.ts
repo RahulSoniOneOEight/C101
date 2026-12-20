@@ -63,6 +63,8 @@ export interface OfferPricing {
   metadata: Record<string, unknown>;
   list_price_minor: number | null;
   gst_inclusive: boolean;
+  /** Whether cash on delivery (including pay at pickup) is allowed for this seller offer. */
+  cod_allowed: boolean;
   /** Optional B2C schedule; absent means the price is live immediately. */
   b2c_starts_at: string | null;
   b2c_ends_at: string | null;
@@ -72,6 +74,7 @@ export interface OfferPricing {
 export interface OfferPricingPolicy {
   list_price_minor?: number | null;
   gst_inclusive?: boolean;
+  cod_allowed?: boolean;
   starts_at?: string | null;
   ends_at?: string | null;
   reason?: string | null;
@@ -223,6 +226,7 @@ export async function loadOfferPricing(
         ? listCandidate
         : null,
     gst_inclusive: metadata.gst_inclusive !== false,
+    cod_allowed: metadata.cod_allowed !== false,
     b2c_starts_at:
       typeof metadata.b2c_starts_at === "string" ? metadata.b2c_starts_at : null,
     b2c_ends_at:
@@ -307,6 +311,7 @@ export async function updateOfferPricing(
     ...(policy.gst_inclusive !== undefined
       ? { gst_inclusive: policy.gst_inclusive }
       : {}),
+    ...(policy.cod_allowed !== undefined ? { cod_allowed: policy.cod_allowed } : {}),
     ...(policy.starts_at !== undefined
       ? { b2c_starts_at: policy.starts_at }
       : {}),
@@ -314,6 +319,7 @@ export async function updateOfferPricing(
   };
   const metadataChanged =
     enforcePolicy ||
+    policy.cod_allowed !== undefined ||
     policy.starts_at !== undefined ||
     policy.ends_at !== undefined;
 
@@ -341,4 +347,28 @@ export async function updateOfferPricing(
     },
   });
   return loadOfferPricing(scope, offerId);
+}
+
+/** Update only the per-offer COD-allowed flag, preserving prices and schedule metadata. */
+export async function updateOfferCodAllowed(
+  scope: MedusaContainer,
+  offerId: string,
+  codAllowed: boolean,
+): Promise<OfferPricing> {
+  const current = await loadOfferPricing(scope, offerId);
+  return updateOfferPricing(
+    scope,
+    offerId,
+    current.prices.map((price) => ({
+      ...(price.id ? { id: price.id } : {}),
+      amount: price.amount,
+      currency_code: price.currency_code,
+      min_quantity: price.min_quantity ?? null,
+      max_quantity: price.max_quantity ?? null,
+      ...(price.rules && Object.keys(price.rules).length > 0
+        ? { rules: price.rules }
+        : {}),
+    })),
+    { cod_allowed: codAllowed },
+  );
 }
