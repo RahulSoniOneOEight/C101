@@ -129,7 +129,8 @@ export interface CodOrderDue {
 }
 
 const POLICY_DEFAULTS = {
-  enabled: false,
+  /** COD is enabled for every seller by default; an admin can still opt a seller out explicitly. */
+  enabled: true,
   pincodes: [] as string[],
   blockedCategoryIds: [] as string[],
   maxOrderMinor: null as number | null,
@@ -138,6 +139,22 @@ const POLICY_DEFAULTS = {
   codFeeMinor: 0,
   commissionBps: 300,
 };
+
+/** Effective policy for a seller without an explicit row: COD enabled with standard defaults. */
+export function defaultCodPolicy(sellerId: string): CodPolicy {
+  return {
+    seller_id: sellerId,
+    enabled: POLICY_DEFAULTS.enabled,
+    pincodes: [...POLICY_DEFAULTS.pincodes],
+    blocked_category_ids: [...POLICY_DEFAULTS.blockedCategoryIds],
+    max_order_minor: POLICY_DEFAULTS.maxOrderMinor,
+    buyer_daily_cap_minor: POLICY_DEFAULTS.buyerDailyCapMinor,
+    seller_daily_cap_minor: POLICY_DEFAULTS.sellerDailyCapMinor,
+    cod_fee_minor: POLICY_DEFAULTS.codFeeMinor,
+    commission_bps: POLICY_DEFAULTS.commissionBps,
+    updated_at: new Date().toISOString(),
+  };
+}
 
 export class CodStore {
   private pool: pg.Pool;
@@ -340,13 +357,13 @@ export class CodStore {
     };
   }
 
-  async getPolicy(sellerId: string): Promise<CodPolicy | null> {
+  async getPolicy(sellerId: string): Promise<CodPolicy> {
     await this.ready;
     const result = await this.pool.query("SELECT * FROM cod_seller_policy WHERE seller_id = $1", [
       sellerId,
     ]);
     const row = result.rows[0] as Record<string, unknown> | undefined;
-    return row ? this.normalizePolicy(row) : null;
+    return row ? this.normalizePolicy(row) : defaultCodPolicy(sellerId);
   }
 
   async listPolicies(): Promise<CodPolicy[]> {
