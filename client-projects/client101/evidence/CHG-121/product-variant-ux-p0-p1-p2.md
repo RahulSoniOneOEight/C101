@@ -1,8 +1,8 @@
 # CHG-121 — Product Studio variants UX P0/P1/P2 + QC (admin + vendor)
 
-Date: 2026-12-18 · Lane: E (production-bound, not deployed) · Status: implemented, admin+vendor
-production builds verified, disposable real API/DB rehearsal green; awaiting deploy approval.
-**Production was not modified.**
+Date: 2026-12-18 · Lane: E (production-bound) · Status: implemented, QC passed, **deployed to
+production and verified on 2026-12-20** in `bazarbee-prod-medusa:f5aefb23-fulfil` (commit
+`f5aefb23`). Deployment record: `docs/implementation/production-release-f5aefb23-2026-12-20.md`.
 
 Implementation commits on `feat/product-media-upload`: `00d31e96` (initial admin UX + API),
 `be9042d6` (vendor panel parity, zero-stock live add, inline table editing/row-click, compact status
@@ -149,5 +149,7 @@ Key assertions:
   exercised the admin route; vendor route covered by typecheck/build + vendor UI harness.
 - Rehearsal ran with RBAC off (admin actor bridge `super_admin`); routes use existing
   `listing.update` / `acting-for-seller` checks.
-- Not deployed. Deploy requires rebuilding `bazarbee-prod-medusa` (admin + vendor bundles + API) and
-  explicit human approval.
+- Deployed to production on 2026-12-20 (human-authorized "can update and make live") as part of
+  the combined `f5aefb23` bundle: `bazarbee-prod-medusa:f5aefb23-fulfil` with admin + vendor bundles
+  and API routes; pin guard OK, containers healthy. See
+  `docs/implementation/production-release-f5aefb23-2026-12-20.md`.

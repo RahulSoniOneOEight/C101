@@ -1,6 +1,6 @@
 # CHG-123 — BazarBee brand display and docs rename
 
-Date: 2026-12-19 · Lane A (UI copy + docs only) · Status: implemented locally, QC passed, not deployed. Production untouched.
+Date: 2026-12-19 · Lane A (UI copy + docs only) · Status: implemented locally, QC passed, deployed to production and verified on 2026-12-20 in `bazarbee-prod-medusa:f5aefb23-fulfil` (admin/vendor UI copy live; docs repo-only). Deployment record: `docs/implementation/production-release-f5aefb23-2026-12-20.md`.
 
 ## Scope
 
@@ -64,5 +64,11 @@ staging Tryton party rename from the 20 Nov brand pass.
 | Docs diff review | 39 files changed, 78 insertions / 78 deletions; brand-only substitutions; identifiers and filenames preserved |
 
 Visual browser QC was not repeated for these two copy strings; verification used the production
-admin/vendor bundles containing the new copy and excluding the old copy. No API, schema, runtime
-identifier or deployment change was made.
+admin/vendor bundles containing the new copy and excluding the old copy. No API, schema or runtime
+identifier change was made.
+
+Production deployment (2026-12-20, human-authorized "can update and make live"): the admin and
+vendor bundles shipped inside `bazarbee-prod-medusa:f5aefb23-fulfil`; the running container serves
+`index-T8fsu6vr.js` (admin: `Act as BazarBee`, `required BazarBee role`, `ops.gobazarbee.com`) and
+`index-CRn2wFdJ.js` (vendor: `Act as BazarBee`, `managed by BazarBee`, `seller.gobazarbee.com`),
+with no old BuildKart UI copy. See `docs/implementation/production-release-f5aefb23-2026-12-20.md`.

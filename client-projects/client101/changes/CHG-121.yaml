@@ -1,6 +1,6 @@
 change_id: CHG-121
 revision: 2
-status: preview-verified-awaiting-deploy-approval
+status: production-deployed-verified
 request: >-
   Implement the P0, P1 and P2 product-catalogue variant UX improvements (governed Add variant on
   live products, create-flow lock warning, actionable lock copy, option axes generator, upgraded
@@ -15,8 +15,9 @@ requested_by: human-requester
 requested_at_utc: '2026-12-18'
 approval_required: true
 implementation_authorized: true
-production_release_authorized: false
-approval_source: chat-can-implement-p0-p1-p2-and-qc-flows
+production_release_authorized: true
+approval_source: chat-can-implement-p0-p1-p2-and-qc-flows + chat-can-update-and-make-live
+approved_at_utc: '2026-12-20'
 
 lane: E
 environment: local-production-build + disposable-real-api-db-rehearsal
@@ -82,8 +83,13 @@ preview_result:
   rehearsal_stack_removed: true
   production_modified_by_rehearsal: false
 production_release:
-  status: pending-human-approval
+  status: deployed-verified
+  deployed_at_utc: '2026-12-20T07:54:00Z'
+  commit: f5aefb238ee54959d036b2fe6d0785d60f61ae8c
+  image: bazarbee-prod-medusa:f5aefb23-fulfil
+  previous_image: bazarbee-prod-medusa:a7b982f3-openbal
+  release_record: docs/implementation/production-release-f5aefb23-2026-12-20.md
   note: >-
-    Needs a rebuilt bazarbee-prod-medusa image (admin bundle + vendor bundle + API routes/lib) and
-    explicit human approval. Production was not modified by this change.
+    Deployed in the one bundle with CHG-122/CHG-123; medusa-api + medusa-worker recreated healthy,
+    admin/vendor bundles and variant routes live.
 evidence: client-projects/client101/evidence/CHG-121/product-variant-ux-p0-p1-p2.md

@@ -1,8 +1,9 @@
 # Product fulfilment modes & pickup address — approved implementation plan
 
-Date: 2026-12-19 · Status: **Phase 1 + Phase 2 + Phase 3 implemented and QC-passed; staging
-seeding/rollback rehearsal and deploy approval remain; not deployed** · CHG-122 ·
-Reviewed with ChatGPT Sol (GPT‑6.2 Sol, high reasoning) · Decisions confirmed by requester.
+Date: 2026-12-19 · Status: **Phase 1 + Phase 2 + Phase 3 deployed to production and verified on
+2026-12-20** (commit `f5aefb23`; `PICKUP_COVERAGE_MODE` remains default `legacy` with an empty
+register) · CHG-122 · Reviewed with ChatGPT Sol (GPT‑6.2 Sol, high reasoning) · Decisions
+confirmed by requester.
 
 > Implementation record (2026-12-19): see `client-projects/client101/evidence/CHG-122/product-fulfilment-modes-phase1-3.md`
 > and `client-projects/client101/changes/CHG-122.yaml`. Phase 1-3 delivered: metadata contract,
@@ -10,8 +11,11 @@ Reviewed with ChatGPT Sol (GPT‑6.2 Sol, high reasoning) · Decisions confirmed
 > round-trip, Experience API evaluator + pickup resolution + B2C/B2B enforcement, stale-quote
 > revalidation, private order pickup snapshot, mode-aware Web/Flutter PDP + checkout + Trade PDP
 > context, and real disposable API/DB + browser/Flutter flow QC across pilot/enforced/legacy.
-> Production was not modified. Staging seeding/rollback rehearsal and production deployment
-> remain pending human approval.
+> Production deployment record (2026-12-20):
+> `docs/implementation/production-release-f5aefb23-2026-12-20.md` (Medusa, Experience API, Web and
+> Flutter web live; backups and rollback pins recorded). Seeding the live seller's pickup
+> points/coverage and raising the coverage mode remain pending business-input work; `pickup_only`
+> publication stays disabled in legacy mode.
 
 Lane: **D** (Medusa ↔ Experience API write integration) with **E** production release. One release
 bundle covers all phases below (single update, staged internally with read-only shadow checks before

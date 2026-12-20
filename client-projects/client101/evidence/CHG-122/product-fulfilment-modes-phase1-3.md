@@ -1,8 +1,9 @@
 # CHG-122 — Product fulfilment modes & pickup address: Phase 1 + Phase 2 + Phase 3 + QC
 
-Date: 2026-12-19 · Lane: E (production-bound, **not deployed**) · Status: **Phase 1, Phase 2 and
-Phase 3 implemented, flow QC passed; staging seeding/rollback rehearsal and deploy approval remain.**
-**Production was not modified.**
+Date: 2026-12-19 · Lane: E (production-bound) · Status: **Phase 1, Phase 2 and Phase 3
+implemented, flow QC passed, deployed to production and verified on 2026-12-20** (commit
+`f5aefb23`; `PICKUP_COVERAGE_MODE` remains the default `legacy` with an empty register).
+Deployment record: `docs/implementation/production-release-f5aefb23-2026-12-20.md`.
 
 Plan reviewed with ChatGPT Sol: `docs/implementation/product-fulfilment-modes-plan.md`.
 Approved decisions: pickup address stays in the pickup-point register; pickup is available on both
@@ -167,12 +168,36 @@ removed afterwards.
 Total real HTTP/DB checks executed: **235** (233 passed; 2 QC-script defects re-verified separately;
 no product defect found). Stack and temp files removed after QC.
 
-## Remaining before release (not authorized by this change)
+## Production deployment (2026-12-20)
 
-- Staging pickup-point seeding (production-like points/coverage per active seller), deployed-host
-  rollback rehearsal (freeze edits/make restrictive products unavailable before reverting to a
-  server that would treat them as legacy `both`), and production deployment approval. Production
-  remains untouched.
+- Authorized by the human requester ("can update and make live"); deployed as the one combined
+  bundle with CHG-121 and CHG-123 at commit `f5aefb23`.
+- Images: Medusa + worker `bazarbee-prod-medusa:f5aefb23-fulfil`, Experience API + workers
+  `bazarbee-prod-experience-api:f5aefb23-fulfil`, Web `bazarbee-prod-web:f5aefb23-fulfil`, Flutter
+  web artifact `flutter-f5aefb23-20261220T074547Z`.
+- DB backups `buildkart-before-fulfil-20261220T075231Z.dump` and
+  `buildkart_experience-before-fulfil-20261220T075231Z.dump`; `.env` backup
+  `.env.bak-fulfil-20261220T075231Z`; pin guard OK for all image tags.
+- Experience API startup applied the additive `pickup_point` columns `origin`, `idempotency_key`,
+  `created_by` and index `pickup_point_studio_idem_uidx`. `pickup_point` / `pickup_coverage` remain
+  empty; default `legacy` coverage mode keeps restrictive `pickup_only` publication disabled.
+- Live checks: `/v1/products` and `/v1/products/<id>` return
+  `fulfilment: {mode: "both", allows_delivery: true, allows_pickup: true, configuration_error: null}`
+  with no internal `buildkart_fulfilment` metadata; web PDP renders the fulfilment tabs
+  (`data-testid="product-fulfilment"`); new admin/vendor pickup-points routes respond 401
+  unauthenticated; Flutter `version.json` and served `main.dart.js` match the new build.
+- Full record: `docs/implementation/production-release-f5aefb23-2026-12-20.md`.
+
+## Remaining after production deployment
+
+- Seeding the live seller's pickup point(s)/coverage and deliberately raising
+  `PICKUP_COVERAGE_MODE` to `pilot`/`enforced` remain business-input work; publishing `pickup_only`
+  or pinned pickup products stays blocked while the mode is `legacy`.
+- Rollback uses `.env.bak-fulfil-20261220T075231Z` and the previous image tags; freeze any future
+  restrictive products before reverting to a server that would treat them as legacy `both`.
+- Flutter Android APK was not rebuilt or redistributed in this pass (Flutter web was updated).
+- Browser click-through behind Cloudflare Access (ops/seller login) was not automated; bundles,
+  routes, host routing and public storefront/API/Flutter hosts were verified live.
 - Admin/vendor Product Studio Fulfilment editor had typecheck + production builds green; its visual
   browser/Playwright review was not repeated in this pass (the Phase 3 web browser QC covered the
   customer/trade storefront flows).

@@ -1,6 +1,6 @@
 change_id: CHG-123
 revision: 1
-status: implemented-local-qc-passed-awaiting-review
+status: production-deployed-verified
 request: >-
   Rename remaining user-facing BuildKart brand copy and current documentation to BazarBee
   (display/docs only); keep technical identifiers unchanged.
@@ -12,8 +12,9 @@ requested_by: human-requester
 requested_at_utc: '2026-12-19'
 approval_required: true
 implementation_authorized: true
-production_release_authorized: false
-approval_source: chat-buildkart-is-now-bazarbee + scope-selection-display-docs-only
+production_release_authorized: true
+approval_source: chat-buildkart-is-now-bazarbee + scope-selection-display-docs-only + chat-can-update-and-make-live
+approved_at_utc: '2026-12-20'
 
 lane: A
 environment: local-ui-builds-and-docs
@@ -88,5 +89,12 @@ verification:
   code_grep: no user-facing BuildKart strings remain in apps/packages/services; remaining matches are identifiers, comments and seed/technical titles
   docs_diff: 35 doc/README files updated with brand-only replacements; technical identifiers and filenames preserved
   production_release:
-    status: not-requested-not-deployed
-    note: local copy/docs change only; production untouched
+    status: deployed-verified
+    deployed_at_utc: '2026-12-20T07:54:00Z'
+    commit: f5aefb238ee54959d036b2fe6d0785d60f61ae8c
+    images:
+      medusa: bazarbee-prod-medusa:f5aefb23-fulfil
+    release_record: docs/implementation/production-release-f5aefb23-2026-12-20.md
+    note: >-
+      Admin/vendor UI copy shipped inside the Medusa bundle; docs/README/CHG edits are repo-only.
+      Live bundles show BazarBee copy and no old BuildKart UI strings.
