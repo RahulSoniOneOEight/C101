@@ -1,6 +1,11 @@
 import { randomUUID } from "node:crypto";
 import pg from "pg";
 import { samePickupLocation } from "./pickup-location.js";
+import {
+  buildPickupCoverageIndex,
+  pickPickupCoverageRow,
+  type PickupCoverageSource,
+} from "../pickup/coverage-precedence.js";
 
 export type PickupPoint = {
   id: string;
@@ -114,11 +119,58 @@ export type PickupImportBatch = {
   metadata: Record<string, unknown> | null;
 };
 
+export type PickupCoverageRecord = PickupCoverage & {
+  point: PickupPoint | null;
+};
+
+export type BulkRoutingAddress = {
+  point_name: string;
+  address_1: string;
+  address_2: string | null;
+  city: string;
+  state: string;
+  pincode: string;
+  phone: string | null;
+  hours: string;
+};
+
+export type BulkRoutingEntry = {
+  sellerId: string;
+  sku: string | null;
+  /** Empty = default row (customer_pincode NULL); otherwise one row per pincode. */
+  pincodes: string[];
+  active: boolean;
+  address?: BulkRoutingAddress | null;
+  /** Existing seller-owned pickup point for a default row (e.g. converted product pin). */
+  pointId?: string | null;
+};
+
+export type BulkRoutingInput = {
+  mode: "merge" | "replace";
+  sellers: string[];
+  entries: BulkRoutingEntry[];
+  rowsTotal: number;
+  rowsError: number;
+  filename?: string | null;
+  sha256?: string | null;
+  uploadedBy?: string | null;
+  source?: string;
+};
+
+export type BulkRoutingResult = {
+  batch_id: string;
+  points_created: number;
+  points_reused: number;
+  coverage_upserted: number;
+  coverage_removed: number;
+  sellers: string[];
+};
+
 export type PickupResolution =
   | {
       eligible: true;
       point: PickupPoint;
-      source: "exact" | "pincode_default" | "seller_default";
+      source: PickupCoverageSource;
       /** Upload batch that created the winning coverage row, when it has one. */
       batch_id: string | null;
     }
@@ -919,41 +971,22 @@ export class PickupStore {
       [input.sellerId, input.customerPincode],
     );
 
-    const exact = new Map<string, Record<string, unknown>>();
-    const pincodeDefault = new Map<string, Record<string, unknown>>();
-    let sellerDefault: Record<string, unknown> | null = null;
-    for (const raw of result.rows as Array<Record<string, unknown>>) {
-      const sku = nullableText(raw.sku);
-      const customerPincode = nullableText(raw.customer_pincode);
-      if (sku && customerPincode) {
-        exact.set(`${sku.toUpperCase()}|${customerPincode}`, raw);
-      } else if (!sku && customerPincode) {
-        pincodeDefault.set(customerPincode, raw);
-      } else if (!sku && !customerPincode) {
-        sellerDefault = raw;
-      }
-    }
+    const coverageIndex = buildPickupCoverageIndex(
+      result.rows as Array<Record<string, unknown>>,
+    );
 
     const resolved: Array<{
       point: PickupPoint;
-      source: "exact" | "pincode_default" | "seller_default";
+      source: PickupCoverageSource;
       batchId: string | null;
     }> = [];
     for (const line of input.lines) {
-      const sku = line.sku?.trim().toUpperCase() ?? "";
-      const exactRow = sku
-        ? exact.get(`${sku}|${input.customerPincode}`)
-        : undefined;
-      let row: Record<string, unknown> | undefined = exactRow;
-      let source: "exact" | "pincode_default" | "seller_default" = "exact";
-      if (!row) {
-        row = pincodeDefault.get(input.customerPincode);
-        source = "pincode_default";
-      }
-      if (!row) {
-        row = sellerDefault ?? undefined;
-        source = "seller_default";
-      }
+      const picked = pickPickupCoverageRow(coverageIndex, {
+        sku: line.sku,
+        customerPincode: input.customerPincode,
+      });
+      const row = picked?.row;
+      const source = picked?.source ?? "exact";
       if (!row) {
         return {
           eligible: false,
@@ -1024,5 +1057,397 @@ export class PickupStore {
       customerPincode: input.customerPincode,
       lines: [{ sku: input.sku }],
     });
+  }
+
+  /**
+   * SKUs (upper-case) that have SKU-specific pickup routing rows for this seller.
+   * Product pickup pins are ignored for these SKUs; coverage routing takes over.
+   */
+  async routedSkusForSeller(
+    sellerId: string,
+    skus: Array<string | null | undefined>,
+  ): Promise<Set<string>> {
+    await this.ensureReady();
+    const normalized = [
+      ...new Set(
+        skus
+          .map((sku) => String(sku ?? "").trim().toUpperCase())
+          .filter(Boolean),
+      ),
+    ];
+    if (!sellerId || normalized.length === 0) return new Set();
+    const result = await this.pool.query(
+      `SELECT DISTINCT upper(sku) AS sku
+         FROM pickup_coverage
+        WHERE seller_id = $1
+          AND sku IS NOT NULL
+          AND upper(sku) = ANY($2::text[])`,
+      [sellerId, normalized],
+    );
+    return new Set(
+      (result.rows as Array<Record<string, unknown>>).map((row) =>
+        text(row.sku).toUpperCase(),
+      ),
+    );
+  }
+
+  /** Coverage rows joined with their pickup point, for Studio/export/internal lookups. */
+  async listCoverageWithPoints(sellerId?: string): Promise<PickupCoverageRecord[]> {
+    await this.ensureReady();
+    const params: unknown[] = [];
+    const where = sellerId ? "WHERE c.seller_id = $1" : "";
+    if (sellerId) params.push(sellerId);
+    const result = await this.pool.query(
+      `SELECT c.id, c.seller_id, c.sku, c.customer_pincode, c.pickup_point_id,
+              c.active, c.batch_id, c.created_at, c.updated_at,
+              p.id AS p_id, p.seller_id AS p_seller_id, p.code AS p_code,
+              p.name AS p_name, p.address_1 AS p_address_1, p.address_2 AS p_address_2,
+              p.city AS p_city, p.state AS p_state, p.pincode AS p_pincode,
+              p.phone AS p_phone, p.hours AS p_hours, p.active AS p_active,
+              p.origin AS p_origin, p.created_at AS p_created_at,
+              p.updated_at AS p_updated_at
+         FROM pickup_coverage c
+         LEFT JOIN pickup_point p ON p.id = c.pickup_point_id
+         ${where}
+        ORDER BY c.seller_id, c.sku NULLS LAST, c.customer_pincode NULLS LAST`,
+      params,
+    );
+    return (result.rows as Array<Record<string, unknown>>).map((row) => {
+      const coverage = normalizeCoverage(row);
+      const point = row.p_id
+        ? normalizePoint({
+            id: row.p_id,
+            seller_id: row.p_seller_id,
+            code: row.p_code,
+            name: row.p_name,
+            address_1: row.p_address_1,
+            address_2: row.p_address_2,
+            city: row.p_city,
+            state: row.p_state,
+            pincode: row.p_pincode,
+            phone: row.p_phone,
+            hours: row.p_hours,
+            active: row.p_active,
+            origin: row.p_origin,
+            created_at: row.p_created_at,
+            updated_at: row.p_updated_at,
+          })
+        : null;
+      return { ...coverage, point };
+    });
+  }
+
+  /**
+   * Transactional pincode-routing apply from the bulk import (and Studio pin
+   * conversion). Reuses active seller-scoped points by normalised location, creates
+   * new ones otherwise (inactive points are never reused or reactivated), snapshots
+   * existing coverage for rollback, upserts per-pincode/default coverage rows and
+   * records a pickup_upload_batch + pickup_coverage_history entry.
+   */
+  async bulkUpsertRouting(input: BulkRoutingInput): Promise<BulkRoutingResult> {
+    await this.ensureReady();
+    if (input.entries.length === 0) {
+      throw Object.assign(new Error("At least one routing row is required."), {
+        code: "invalid-routing-entry",
+      });
+    }
+    const invalid = (message: string) =>
+      Object.assign(new Error(message), { code: "invalid-routing-entry" });
+    for (const entry of input.entries) {
+      if (!entry.sellerId) throw invalid("seller_id is required on every routing row.");
+      if (!entry.address && !entry.pointId) {
+        throw invalid("A pickup address or point_id is required on every routing row.");
+      }
+      if (entry.address) {
+        if (
+          !entry.address.point_name ||
+          !entry.address.address_1 ||
+          !entry.address.city ||
+          !entry.address.state ||
+          !entry.address.hours ||
+          !/^\d{6}$/.test(entry.address.pincode)
+        ) {
+          throw invalid("Pickup address fields are incomplete or invalid.");
+        }
+      }
+      for (const pincode of entry.pincodes) {
+        if (!/^\d{6}$/.test(pincode)) {
+          throw invalid(`Pickup service pincode "${pincode}" must be six digits.`);
+        }
+      }
+    }
+
+    const sellerSet = new Set<string>(input.sellers.filter(Boolean));
+    for (const entry of input.entries) sellerSet.add(entry.sellerId);
+    const sellers = [...sellerSet];
+    const batchId = minorId("pcb");
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query(
+        `INSERT INTO pickup_upload_batch
+           (id, filename, sha256, mode, status, sellers, rows_total, rows_valid,
+            rows_error, points_upserted, coverage_upserted, coverage_removed,
+            uploaded_by, metadata)
+         VALUES ($1,$2,$3,$4,'committed',$5,$6,$7,$8,0,0,0,$9,$10)`,
+        [
+          batchId,
+          input.filename ?? null,
+          input.sha256 ?? null,
+          input.mode,
+          sellers,
+          input.rowsTotal,
+          Math.max(0, input.rowsTotal - input.rowsError),
+          input.rowsError,
+          input.uploadedBy ?? null,
+          JSON.stringify({
+            kind: "pickup_routing",
+            source: input.source ?? "routing_csv",
+          }),
+        ],
+      );
+
+      const pointRows = await client.query(
+        "SELECT * FROM pickup_point WHERE seller_id = ANY($1::text[]) ORDER BY created_at",
+        [sellers],
+      );
+      const pointsBySeller = new Map<string, Array<Record<string, unknown>>>();
+      for (const row of pointRows.rows as Array<Record<string, unknown>>) {
+        const sellerId = text(row.seller_id);
+        const list = pointsBySeller.get(sellerId) ?? [];
+        list.push(row);
+        pointsBySeller.set(sellerId, list);
+      }
+      const activePointsBySeller = new Map<string, PickupPoint[]>();
+      for (const [sellerId, rows] of pointsBySeller) {
+        activePointsBySeller.set(
+          sellerId,
+          rows
+            .filter((row) => row.active === true)
+            .map((row) => normalizePoint(row)),
+        );
+      }
+
+      const locationKey = (address: BulkRoutingAddress): string =>
+        JSON.stringify([
+          address.address_1,
+          address.address_2 ?? "",
+          address.city,
+          address.state,
+          address.pincode,
+        ])
+          .trim()
+          .replace(/\s+/g, " ")
+          .toLowerCase();
+
+      const resolvedPointIds = new Map<string, string>();
+      const createdPointIds = new Set<string>();
+      const reusedPointIds = new Set<string>();
+      const pointBySellerId = new Map<string, PickupPoint>();
+      for (const rows of activePointsBySeller.values()) {
+        for (const point of rows) pointBySellerId.set(point.id, point);
+      }
+
+      const resolvePointForAddress = async (
+        sellerId: string,
+        address: BulkRoutingAddress,
+      ): Promise<string> => {
+        const key = `${sellerId}|${locationKey(address)}`;
+        const cached = resolvedPointIds.get(key);
+        if (cached) return cached;
+        const activePoints = activePointsBySeller.get(sellerId) ?? [];
+        const match = activePoints.find((point) =>
+          samePickupLocation(
+            {
+              address_1: point.address_1,
+              address_2: point.address_2,
+              city: point.city,
+              state: point.state,
+              pincode: point.pincode,
+            },
+            {
+              address_1: address.address_1,
+              address_2: address.address_2,
+              city: address.city,
+              state: address.state,
+              pincode: address.pincode,
+            },
+          ),
+        );
+        if (match) {
+          resolvedPointIds.set(key, match.id);
+          if (!createdPointIds.has(match.id)) reusedPointIds.add(match.id);
+          return match.id;
+        }
+        let inserted: Record<string, unknown> | undefined;
+        for (let attempt = 0; attempt < 5 && !inserted; attempt += 1) {
+          const id = minorId("pp");
+          const code = `studio-${randomUUID().replace(/-/g, "").slice(0, 10)}`;
+          const result = await client.query(
+            `INSERT INTO pickup_point
+               (id, seller_id, code, name, address_1, address_2, city, state,
+                pincode, phone, hours, active, origin, created_by)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,true,'studio',$12)
+             ON CONFLICT DO NOTHING
+             RETURNING *`,
+            [
+              id,
+              sellerId,
+              code,
+              address.point_name,
+              address.address_1,
+              address.address_2,
+              address.city,
+              address.state,
+              address.pincode,
+              address.phone,
+              address.hours,
+              input.uploadedBy ?? null,
+            ],
+          );
+          inserted = result.rows[0] as Record<string, unknown> | undefined;
+        }
+        if (!inserted) throw new Error("Pickup point code could not be generated.");
+        const point = normalizePoint(inserted);
+        activePoints.push(point);
+        pointBySellerId.set(point.id, point);
+        resolvedPointIds.set(key, point.id);
+        createdPointIds.add(point.id);
+        return point.id;
+      };
+
+      const expanded: Array<{
+        sellerId: string;
+        sku: string | null;
+        customerPincode: string | null;
+        pointId: string;
+        active: boolean;
+      }> = [];
+      for (const entry of input.entries) {
+        const sku = entry.sku?.trim().toUpperCase() || null;
+        const pointId = entry.pointId
+          ? (() => {
+              const point = pointBySellerId.get(entry.pointId as string);
+              if (!point || point.seller_id !== entry.sellerId || point.active !== true) {
+                throw invalid(
+                  `Pickup point "${entry.pointId}" is missing, inactive or does not belong to seller ${entry.sellerId}.`,
+                );
+              }
+              return point.id;
+            })()
+          : await resolvePointForAddress(entry.sellerId, entry.address as BulkRoutingAddress);
+        const pincodes = entry.pincodes.length > 0 ? entry.pincodes : [null];
+        for (const pincode of pincodes) {
+          expanded.push({
+            sellerId: entry.sellerId,
+            sku,
+            customerPincode: pincode,
+            pointId,
+            active: entry.active,
+          });
+        }
+      }
+
+      // Dedupe expanded keys; the same key with two different points is a conflict.
+      const keyed = new Map<string, (typeof expanded)[number]>();
+      for (const row of expanded) {
+        const key = `${row.sellerId}|${row.sku ?? "*"}|${row.customerPincode ?? "*"}`;
+        const previous = keyed.get(key);
+        if (previous && previous.pointId !== row.pointId) {
+          throw invalid(
+            `Pickup coverage for ${row.sellerId}${row.sku ? ` / ${row.sku}` : ""} pincode ${row.customerPincode ?? "default"} maps to two different pickup points.`,
+          );
+        }
+        keyed.set(key, row);
+      }
+      const coverageRows = [...keyed.values()];
+
+      await client.query(
+        `INSERT INTO pickup_coverage_history
+           (id, batch_id, operation, seller_id, sku, customer_pincode,
+            pickup_point_id, active)
+         SELECT 'pch_' || replace(gen_random_uuid()::text, '-', ''),
+                $1, $2, seller_id, sku, customer_pincode, pickup_point_id, active
+           FROM pickup_coverage
+          WHERE seller_id = ANY($3::text[])`,
+        [batchId, SNAPSHOT_OPERATION, sellers],
+      );
+
+      let coverageRemoved = 0;
+      if (input.mode === "replace") {
+        const removed = await client.query(
+          "DELETE FROM pickup_coverage WHERE seller_id = ANY($1::text[])",
+          [sellers],
+        );
+        coverageRemoved = removed.rowCount ?? 0;
+      } else {
+        await client.query(
+          `DELETE FROM pickup_coverage c
+            USING (SELECT unnest($1::text[]) AS seller_id,
+                          unnest($2::text[]) AS sku,
+                          unnest($3::text[]) AS customer_pincode) k
+            WHERE c.seller_id = k.seller_id
+              AND c.sku IS NOT DISTINCT FROM k.sku
+              AND c.customer_pincode IS NOT DISTINCT FROM k.customer_pincode`,
+          [
+            coverageRows.map((row) => row.sellerId),
+            coverageRows.map((row) => row.sku),
+            coverageRows.map((row) => row.customerPincode),
+          ],
+        );
+      }
+
+      for (let index = 0; index < coverageRows.length; index += 500) {
+        const chunk = coverageRows.slice(index, index + 500);
+        const values: string[] = [];
+        const params: unknown[] = [];
+        for (const row of chunk) {
+          const offset = params.length;
+          values.push(
+            `($${offset + 1},$${offset + 2},$${offset + 3},$${offset + 4},$${offset + 5},$${offset + 6},$${offset + 7})`,
+          );
+          params.push(
+            minorId("pc"),
+            row.sellerId,
+            row.sku,
+            row.customerPincode,
+            row.pointId,
+            row.active,
+            batchId,
+          );
+        }
+        await client.query(
+          `INSERT INTO pickup_coverage
+             (id, seller_id, sku, customer_pincode, pickup_point_id, active, batch_id)
+           VALUES ${values.join(",")}`,
+          params,
+        );
+      }
+
+      await client.query(
+        `UPDATE pickup_upload_batch
+            SET status = 'committed',
+                committed_at = now(),
+                points_upserted = $2,
+                coverage_upserted = $3,
+                coverage_removed = $4
+          WHERE id = $1`,
+        [batchId, createdPointIds.size, coverageRows.length, coverageRemoved],
+      );
+      await client.query("COMMIT");
+      return {
+        batch_id: batchId,
+        points_created: createdPointIds.size,
+        points_reused: reusedPointIds.size,
+        coverage_upserted: coverageRows.length,
+        coverage_removed: coverageRemoved,
+        sellers,
+      };
+    } catch (error) {
+      await client.query("ROLLBACK").catch(() => undefined);
+      throw error;
+    } finally {
+      client.release();
+    }
   }
 }

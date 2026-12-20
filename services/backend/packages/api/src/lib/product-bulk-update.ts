@@ -144,6 +144,10 @@ export interface UpdatePlanContext {
   b2bConfigured: boolean;
   /** Seller ids that already have a live offer with this SKU (across the whole catalogue). */
   offerSellerIdsForSku: Set<string>;
+  /** True when this row's SKU × seller is governed by pickup pincode routing. */
+  routingActive?: boolean;
+  /** Seller whose single pickup pin must be cleared when routing is active. */
+  routingSellerId?: string | null;
 }
 
 export interface PlannedSkuUpdate {
@@ -576,6 +580,8 @@ export function planExistingSkuUpdate(
         configuration_error: null,
       },
     points: snapshot.pickupPoints ?? [],
+    routingActive: ctx.routingActive === true,
+    routingSellerId: ctx.routingSellerId ?? (effectiveSellerId || null),
   });
   for (const message of fulfilmentPlan.errors) {
     if (!errors.includes(message)) errors.push(message);

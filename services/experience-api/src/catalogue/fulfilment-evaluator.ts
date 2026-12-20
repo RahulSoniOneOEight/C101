@@ -58,6 +58,11 @@ export interface PickupResolverLike {
     lines: Array<{ sku: string | null }>;
   }): Promise<PickupResolution>;
   getPointById(id: string): Promise<PickupPoint | null>;
+  /** SKUs (upper-case) with SKU-specific pincode routing rows; their pins are ignored. */
+  routedSkusForSeller?(
+    sellerId: string,
+    skus: Array<string | null | undefined>,
+  ): Promise<Set<string>>;
 }
 
 export type CartFulfilmentDeps = {
@@ -291,10 +296,33 @@ export async function evaluateCartFulfilment(
     ),
   ];
   const linesMissingSeller = lines.filter((line) => !line.seller_id);
-  const hasPin = lines.some((line) => Boolean(line.pin_id));
+  // Product pins only apply to SKUs without SKU-specific pincode routing rows.
+  // When routing exists for a SKU, coverage precedence (explicit route, seller
+  // pincode default, SKU default, seller default) decides the pickup point.
+  let routedSkus = new Set<string>();
+  if (
+    sellerIds.length === 1 &&
+    lines.some((line) => Boolean(line.pin_id)) &&
+    deps.pickupStore.routedSkusForSeller
+  ) {
+    try {
+      routedSkus = await deps.pickupStore.routedSkusForSeller(
+        sellerIds[0],
+        lines.map((line) => line.sku),
+      );
+    } catch {
+      routedSkus = new Set<string>();
+    }
+  }
+  const pinnedLines = lines.filter(
+    (line) =>
+      Boolean(line.pin_id) &&
+      !routedSkus.has((line.sku ?? "").trim().toUpperCase()),
+  );
+  const hasPin = pinnedLines.length > 0;
   const distinctPins = [
     ...new Set(
-      lines
+      pinnedLines
         .map((line) => line.pin_id)
         .filter((id): id is string => typeof id === "string" && id.length > 0),
     ),
@@ -316,9 +344,7 @@ export async function evaluateCartFulfilment(
       );
     } else if (distinctPins.length > 1) {
       pickupReasons.push("pickup_mixed_points");
-      pickupAffected.push(
-        ...lines.filter((line) => Boolean(line.pin_id)).map((line) => line.line_id),
-      );
+      pickupAffected.push(...pinnedLines.map((line) => line.line_id));
     }
   }
 

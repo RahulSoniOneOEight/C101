@@ -18,10 +18,24 @@ export async function GET(
     res.status(401).json({ message: "Seller authentication required." } as never);
     return;
   }
-  const result = await experienceAdminFetch("/v1/internal/pickup/points", {
-    method: "GET",
-    actorId: req.auth_context?.actor_id ?? null,
-    sellerId,
-  });
-  res.status(result.status).json(result.body as never);
+  const actorId = req.auth_context?.actor_id ?? null;
+  const [result, coverage] = await Promise.all([
+    experienceAdminFetch("/v1/internal/pickup/points", {
+      method: "GET",
+      actorId,
+      sellerId,
+    }),
+    experienceAdminFetch("/v1/internal/pickup/coverage", {
+      method: "GET",
+      actorId,
+      sellerId,
+    }).catch(() => null),
+  ]);
+  const routing =
+    coverage &&
+    coverage.status === 200 &&
+    Array.isArray(coverage.body.rows)
+      ? (coverage.body.rows as unknown[])
+      : [];
+  res.status(result.status).json({ ...result.body, routing } as never);
 }

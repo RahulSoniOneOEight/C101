@@ -59,8 +59,10 @@ import {
 import {
   checkPickupFulfilment,
   createStudioPickupPoint,
+  fetchPickupCoverage,
   fetchPickupPointsForSeller,
   type PickupCoverageMode,
+  type PickupCoverageRowRecord,
   type PickupPointRecord,
 } from "./pickup-points";
 
@@ -1232,9 +1234,31 @@ export type StudioPickupContext = {
   available: boolean;
   coverage_mode: PickupCoverageMode | null;
   by_seller: Record<string, PickupPointRecord[]>;
+  /** Pickup pincode routing rows per seller (from pickup_coverage). */
+  routing_by_seller: Record<string, PickupCoverageRowRecord[]>;
   viewer_seller_id: string | null;
   error: string | null;
 };
+
+/**
+ * True when pickup pincode routing (or a seller-level coverage default) applies
+ * to any of these SKUs, so a single product pickup pin must not be used.
+ */
+export function sellerHasPickupRouting(
+  rows: PickupCoverageRowRecord[] | undefined,
+  skus: Array<string | null | undefined>,
+): boolean {
+  if (!rows || rows.length === 0) return false;
+  const wanted = new Set(
+    skus
+      .map((sku) => String(sku ?? "").trim().toUpperCase())
+      .filter(Boolean),
+  );
+  return rows.some((row) => {
+    if (!row.sku) return true; // seller-level route/default applies to every SKU
+    return wanted.has(row.sku.trim().toUpperCase());
+  });
+}
 
 async function loadPickupContextForSellers(
   sellerIds: string[],
@@ -1248,6 +1272,7 @@ async function loadPickupContextForSellers(
       available: true,
       coverage_mode: null,
       by_seller: {},
+      routing_by_seller: {},
       viewer_seller_id: viewerSellerId,
       error: null,
     };
@@ -1255,20 +1280,26 @@ async function loadPickupContextForSellers(
   try {
     const results = await Promise.all(
       unique.map(async (id) => {
-        const response = await fetchPickupPointsForSeller(id);
-        return [id, response] as const;
+        const [response, coverage] = await Promise.all([
+          fetchPickupPointsForSeller(id),
+          fetchPickupCoverage({ sellerId: id }),
+        ]);
+        return [id, response, coverage] as const;
       }),
     );
     const by_seller: Record<string, PickupPointRecord[]> = {};
+    const routing_by_seller: Record<string, PickupCoverageRowRecord[]> = {};
     let coverageMode: PickupCoverageMode | null = null;
-    for (const [id, response] of results) {
+    for (const [id, response, coverage] of results) {
       by_seller[id] = response.points;
+      routing_by_seller[id] = coverage.rows;
       coverageMode = response.coverage_mode;
     }
     return {
       available: true,
       coverage_mode: coverageMode,
       by_seller,
+      routing_by_seller,
       viewer_seller_id: viewerSellerId,
       error: null,
     };
@@ -1277,6 +1308,7 @@ async function loadPickupContextForSellers(
       available: false,
       coverage_mode: null,
       by_seller: {},
+      routing_by_seller: {},
       viewer_seller_id: viewerSellerId,
       error: (error as Error).message,
     };
@@ -1854,14 +1886,43 @@ export async function loadStudioProduct(
       field: "product-fulfilment-mode",
     });
   } else if (parsedFulfilment.config.mode !== "delivery_only") {
+    const sellerSkus = sellerSkusFromOffers(loadedOffers, loadedVariants);
+    const routedSellerIds = new Set(
+      sellerSkus
+        .filter((entry) =>
+          sellerHasPickupRouting(
+            pickupContext.routing_by_seller?.[entry.seller_id],
+            entry.skus,
+          ),
+        )
+        .map((entry) => entry.seller_id),
+    );
+    const strippedPins = Object.fromEntries(
+      Object.entries(parsedFulfilment.config.pickup_point_by_seller).filter(
+        ([sellerId]) => !routedSellerIds.has(sellerId),
+      ),
+    );
     const fulfilmentReadiness = await evaluateStudioFulfilmentReadiness({
-      config: parsedFulfilment.config,
-      sellers: sellerSkusFromOffers(loadedOffers, loadedVariants),
+      config: {
+        ...parsedFulfilment.config,
+        pickup_point_by_seller: strippedPins,
+      },
+      sellers: sellerSkus,
     });
-    const readinessIssues =
+    const readinessIssues: FulfilmentReadinessIssue[] =
       parsedFulfilment.config.mode === "pickup_only"
-        ? fulfilmentReadiness.blockers
-        : fulfilmentReadiness.warnings;
+        ? [...fulfilmentReadiness.blockers]
+        : [...fulfilmentReadiness.warnings];
+    for (const sellerId of routedSellerIds) {
+      if (parsedFulfilment.config.pickup_point_by_seller[sellerId]) {
+        readinessIssues.push({
+          code: "pickup_routing_controls_pickup",
+          seller_id: sellerId,
+          message:
+            "Pickup pincode routing is configured for this seller/SKU; the single product pickup pin is ignored and will be cleared on save.",
+        });
+      }
+    }
     for (const item of readinessIssues) {
       issues.push({
         id: `fulfilment-${item.code}-${item.seller_id ?? ""}-${item.sku ?? ""}`,
@@ -2298,6 +2359,28 @@ async function prepareStudioFulfilment(input: {
     : input.allowedSellerIds.filter(Boolean);
   const allowedSet = new Set(allowed);
 
+  // Sellers whose SKUs are governed by pickup pincode routing (or a seller-level
+  // coverage default): their single product pin must not be kept.
+  const routingActiveSellers = new Set<string>();
+  await Promise.all(
+    input.sellers.map(async (seller) => {
+      if (!seller?.seller_id) return;
+      try {
+        const coverage = await fetchPickupCoverage(
+          { sellerId: seller.seller_id },
+          input.actorId,
+        );
+        if (sellerHasPickupRouting(coverage.rows, seller.skus)) {
+          routingActiveSellers.add(seller.seller_id);
+        }
+      } catch {
+        // Register lookup is best-effort; legacy pin behaviour stays if unavailable.
+      }
+    }),
+  );
+  const warnings: FulfilmentReadinessIssue[] = [];
+  const routingClearWarnings = new Set<string>();
+
   let pending: { sellerId: string; address: ValidatedPickupAddress } | null = null;
   const pendingRaw = fulfilment.pickup_address ?? null;
   const pinInput = fulfilment.pickup_point_by_seller ?? {};
@@ -2305,6 +2388,12 @@ async function prepareStudioFulfilment(input: {
     const pendingSellerId = clean(pendingRaw.seller_id);
     if (!pendingSellerId) {
       throw new StudioError(422, "Pickup address requires a seller.");
+    }
+    if (routingActiveSellers.has(pendingSellerId)) {
+      throw new StudioError(
+        422,
+        "Pickup pincode routing is configured for this seller. Update pickup routing through the bulk import Pickup pincode routing CSV instead of a single pickup address.",
+      );
     }
     if (input.mode === "vendor" && pendingSellerId !== input.viewerSellerId) {
       throw new StudioError(403, "You can only manage pickup points for your own seller account.");
@@ -2361,6 +2450,17 @@ async function prepareStudioFulfilment(input: {
       delete pins[sellerKey];
       continue;
     }
+    if (routingActiveSellers.has(sellerKey)) {
+      const previousPin = currentConfig.pickup_point_by_seller[sellerKey];
+      if (pointId !== previousPin) {
+        throw new StudioError(
+          422,
+          "Pickup pincode routing is configured for this seller. Update pickup routing through the bulk import Pickup pincode routing CSV instead of assigning a single pickup point.",
+        );
+      }
+      delete pins[sellerKey];
+      continue;
+    }
     if (!allowedSet.has(sellerKey)) {
       throw new StudioError(422, "Pickup point seller is not part of this product.");
     }
@@ -2387,12 +2487,26 @@ async function prepareStudioFulfilment(input: {
     pins[sellerKey] = point.id;
   }
 
+  for (const sellerId of routingActiveSellers) {
+    if (pins[sellerId]) {
+      delete pins[sellerId];
+      routingClearWarnings.add(sellerId);
+    }
+  }
+  for (const sellerId of routingClearWarnings) {
+    warnings.push({
+      code: "pickup_routing_controls_pickup",
+      seller_id: sellerId,
+      message:
+        "Pickup pincode routing is configured for this seller/SKU; the single pickup point pin was removed. Buyer pincodes resolve through the routing table (unmapped pincodes fall back to the SKU default, then seller default).",
+    });
+  }
+
   const nextConfig: ProductFulfilmentConfig = serializeProductFulfilmentConfig({
     version: 1,
     mode: nextMode,
     pickup_point_by_seller: pins,
   });
-  let warnings: FulfilmentReadinessIssue[] = [];
   const hasPending = Boolean(pending);
   const hasPins = Object.keys(pins).length > 0;
   if (nextMode === "pickup_only") {
@@ -2418,7 +2532,10 @@ async function prepareStudioFulfilment(input: {
         }`,
       );
     }
-  } else if (nextMode === "both" && (hasPins || hasPending)) {
+  } else if (
+    nextMode === "both" &&
+    (hasPins || hasPending || routingActiveSellers.size > 0)
+  ) {
     try {
       const readiness = await evaluateStudioFulfilmentReadiness({
         config: nextConfig,
@@ -2426,9 +2543,9 @@ async function prepareStudioFulfilment(input: {
         pendingSellerIds: pending ? [pending.sellerId] : [],
         actorId: input.actorId,
       });
-      warnings = readiness.warnings;
+      warnings.push(...readiness.warnings);
     } catch {
-      warnings = [];
+      // Keep the routing-clear warnings even if readiness could not be verified.
     }
   }
 

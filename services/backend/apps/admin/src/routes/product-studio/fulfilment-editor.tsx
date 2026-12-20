@@ -38,13 +38,135 @@ export type PickupPointOption = {
   active: boolean;
 };
 
+export type PickupRoutingRowOption = {
+  id: string;
+  seller_id: string;
+  sku: string | null;
+  customer_pincode: string | null;
+  pickup_point_id: string;
+  active: boolean;
+  point?: PickupPointOption | null;
+};
+
 export type PickupContextView = {
   available?: boolean;
   coverage_mode?: "legacy" | "pilot" | "enforced" | null;
   by_seller?: Record<string, PickupPointOption[]>;
+  routing_by_seller?: Record<string, PickupRoutingRowOption[]>;
   viewer_seller_id?: string | null;
   error?: string | null;
 };
+
+export function compressRoutingPincodes(pincodes: string[]): string {
+  const unique = [...new Set(pincodes.filter((p) => /^\d{6}$/.test(p)))].sort();
+  if (unique.length === 0) return "";
+  const parts: string[] = [];
+  let start = unique[0];
+  let previous = unique[0];
+  const flush = () => {
+    parts.push(start === previous ? start : `${start}-${previous}`);
+  };
+  for (let index = 1; index < unique.length; index += 1) {
+    const current = unique[index];
+    if (Number(current) === Number(previous) + 1) {
+      previous = current;
+      continue;
+    }
+    flush();
+    start = current;
+    previous = current;
+  }
+  flush();
+  return parts.join(",");
+}
+
+export function filterRoutingRowsForProduct(
+  rows: PickupRoutingRowOption[],
+  productSkus: string[],
+): PickupRoutingRowOption[] {
+  const wanted = new Set(
+    productSkus.map((sku) => sku.trim().toUpperCase()).filter(Boolean),
+  );
+  return rows.filter(
+    (row) => !row.sku || wanted.has(row.sku.trim().toUpperCase()),
+  );
+}
+
+export type PickupRoutingGroup = {
+  sku: string;
+  pointId: string;
+  pointName: string;
+  city: string;
+  pincode: string;
+  active: boolean;
+  hasDefault: boolean;
+  servicePincodes: string;
+};
+
+export function groupPickupRoutingRows(
+  rows: PickupRoutingRowOption[],
+): PickupRoutingGroup[] {
+  const groups = new Map<
+    string,
+    {
+      sku: string;
+      pointId: string;
+      pointName: string;
+      city: string;
+      pincode: string;
+      active: boolean;
+      pincodes: Set<string>;
+      hasDefault: boolean;
+    }
+  >();
+  for (const row of rows) {
+    const sku = row.sku ? row.sku.trim().toUpperCase() : "";
+    const key = `${sku}|${row.pickup_point_id}|${row.active ? "1" : "0"}`;
+    const group =
+      groups.get(key) ??
+      {
+        sku,
+        pointId: row.pickup_point_id,
+        pointName: row.point?.name ?? row.pickup_point_id,
+        city: row.point?.city ?? "",
+        pincode: row.point?.pincode ?? "",
+        active: row.active === true,
+        pincodes: new Set<string>(),
+        hasDefault: false,
+      };
+    if (row.customer_pincode) {
+      if (/^\d{6}$/.test(row.customer_pincode)) {
+        group.pincodes.add(row.customer_pincode);
+      }
+    } else {
+      group.hasDefault = true;
+    }
+    groups.set(key, group);
+  }
+  return [...groups.values()]
+    .sort((left, right) => {
+      const skuCompare = left.sku.localeCompare(right.sku);
+      if (skuCompare !== 0) return skuCompare;
+      return left.pointName.localeCompare(right.pointName);
+    })
+    .map((group) => {
+      const pincodeText = compressRoutingPincodes([...group.pincodes]);
+      const servicePincodes =
+        pincodeText && group.hasDefault
+          ? `${pincodeText} + default fallback`
+          : pincodeText || "Default fallback (unmapped pincodes)";
+      return {
+        sku: group.sku,
+        pointId: group.pointId,
+        pointName: group.pointName,
+        city: group.city,
+        pincode: group.pincode,
+        active: group.active,
+        hasDefault: group.hasDefault,
+        servicePincodes,
+      };
+    });
+}
 
 export const EMPTY_FULFILMENT: FulfilmentFormValue = {
   mode: "both",
@@ -184,6 +306,7 @@ export function FulfilmentEditor({
   mode,
   apiBase,
   sellerOptions,
+  productSkus = [],
   value,
   onChange,
   pickupContext,
@@ -193,6 +316,8 @@ export function FulfilmentEditor({
   mode: "admin" | "vendor";
   apiBase: string;
   sellerOptions: Array<{ id: string; name: string }>;
+  /** Current product SKUs, used to show only routing rows that apply to this product. */
+  productSkus?: string[];
   value: FulfilmentFormValue;
   onChange: (next: FulfilmentFormValue) => void;
   pickupContext?: PickupContextView | null;
@@ -202,6 +327,9 @@ export function FulfilmentEditor({
   const [pointsBySeller, setPointsBySeller] = useState<
     Record<string, PickupPointOption[]>
   >(pickupContext?.by_seller ?? {});
+  const [routingBySeller, setRoutingBySeller] = useState<
+    Record<string, PickupRoutingRowOption[]>
+  >(pickupContext?.routing_by_seller ?? {});
   const [coverageMode, setCoverageMode] = useState<string | null>(
     pickupContext?.coverage_mode ?? null,
   );
@@ -236,6 +364,10 @@ export function FulfilmentEditor({
       ...current,
       ...(pickupContext?.by_seller ?? {}),
     }));
+    setRoutingBySeller((current) => ({
+      ...current,
+      ...(pickupContext?.routing_by_seller ?? {}),
+    }));
     if (pickupContext?.coverage_mode) {
       setCoverageMode(pickupContext.coverage_mode);
     }
@@ -255,6 +387,7 @@ export function FulfilmentEditor({
             coverage_mode?: string;
             seller_id?: string;
             points?: PickupPointOption[];
+            routing?: PickupRoutingRowOption[];
           }>(apiBase);
           if (cancelled) return;
           if (result.coverage_mode) setCoverageMode(result.coverage_mode);
@@ -265,6 +398,10 @@ export function FulfilmentEditor({
             setPointsBySeller((current) => ({
               ...current,
               [sellerId]: result.points ?? [],
+            }));
+            setRoutingBySeller((current) => ({
+              ...current,
+              [sellerId]: result.routing ?? [],
             }));
           }
         } catch (error) {
@@ -286,6 +423,7 @@ export function FulfilmentEditor({
             const result = await apiRequest<{
               coverage_mode?: string;
               points?: PickupPointOption[];
+              routing?: PickupRoutingRowOption[];
             }>(`${apiBase}?seller_id=${encodeURIComponent(sellerId)}`);
             return [sellerId, result] as const;
           }),
@@ -296,6 +434,10 @@ export function FulfilmentEditor({
           setPointsBySeller((current) => ({
             ...current,
             [sellerId]: result.points ?? [],
+          }));
+          setRoutingBySeller((current) => ({
+            ...current,
+            [sellerId]: result.routing ?? [],
           }));
         }
       } catch (error) {
@@ -473,6 +615,14 @@ export function FulfilmentEditor({
           value.pickup_address?.seller_id === sellerId ? value.pickup_address : null;
         const otherPending =
           Boolean(value.pickup_address) && value.pickup_address?.seller_id !== sellerId;
+        const routingRows = filterRoutingRowsForProduct(
+          routingBySeller[sellerId] ?? [],
+          productSkus,
+        );
+        const routedSeller = routingRows.length > 0;
+        const routingGroups = routedSeller
+          ? groupPickupRoutingRows(routingRows)
+          : [];
         return (
           <div
             key={sellerId}
@@ -482,6 +632,56 @@ export function FulfilmentEditor({
             <Text size="small" weight="plus" className="text-ui-fg-base">
               Pickup for {sellerName(sellerId)}
             </Text>
+            {routedSeller ? (
+              <>
+                <div
+                  className="rounded-md border border-ui-border-base bg-ui-bg-subtle px-3 py-2 text-xs text-ui-fg-base"
+                  data-testid={`pickup-routing-note-${sellerId}`}
+                >
+                  Pickup pincode routing is configured for this seller. Buyer pincodes
+                  resolve through the routing table below; a single pickup point pin is
+                  not used and will be cleared on save. Edit routing from the bulk import
+                  page (Pickup pincode routing CSV).
+                </div>
+                <div
+                  className="overflow-x-auto rounded-md border border-ui-border-base"
+                  data-testid={`pickup-routing-table-${sellerId}`}
+                >
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-ui-bg-subtle text-ui-fg-subtle">
+                      <tr>
+                        <th className="px-2 py-1.5 font-medium">SKU</th>
+                        <th className="px-2 py-1.5 font-medium">Service pincodes</th>
+                        <th className="px-2 py-1.5 font-medium">Pickup point</th>
+                        <th className="px-2 py-1.5 font-medium">Status</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {routingGroups.map((group, index) => (
+                        <tr
+                          key={`${group.sku}-${group.pointId}-${group.active}-${index}`}
+                          className="border-t border-ui-border-base"
+                        >
+                          <td className="px-2 py-1.5">
+                            {group.sku || "All SKUs (seller-level)"}
+                          </td>
+                          <td className="px-2 py-1.5">{group.servicePincodes}</td>
+                          <td className="px-2 py-1.5">
+                            {group.pointName}
+                            {group.city ? ` — ${group.city} ${group.pincode}` : ""}
+                          </td>
+                          <td className="px-2 py-1.5">
+                            {group.active ? "Active" : "Inactive"}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </>
+            ) : null}
+            {!routedSeller ? (
+              <>
             <label className="flex flex-col gap-1 text-sm text-ui-fg-base">
               <span>Pickup point</span>
               <select
@@ -704,6 +904,8 @@ export function FulfilmentEditor({
                   </Button>
                 </div>
               </div>
+            ) : null}
+              </>
             ) : null}
           </div>
         );

@@ -161,6 +161,54 @@ describe("CSV fulfilment row planner", () => {
     expect(plan.effectivePinId).toBe("pp_1");
   });
 
+  it("routing-active rows clear the single pin and never create a product pin", () => {
+    const plan = planFulfilmentRow({
+      row: {
+        fulfilment_mode: "both",
+        pickup_point_name: "Arihant Jaipur",
+        pickup_address_1: "12 Industrial Area",
+        pickup_city: "Jaipur",
+        pickup_state: "Rajasthan",
+        pickup_pincode: "302001",
+      },
+      sellerId: "sel_1",
+      current: current({
+        mode: "both",
+        pickup_point_by_seller: { sel_1: "pp_1" },
+      }),
+      points: [point()],
+      routingActive: true,
+      routingSellerId: "sel_1",
+    });
+    expect(plan.errors).toEqual([]);
+    expect(plan.routingActive).toBe(true);
+    expect(plan.matchedPointId).toBeNull();
+    expect(plan.pendingAddress).toBe(false);
+    expect(plan.effectivePinId).toBeNull();
+    expect(plan.cleared).toBe(true);
+    expect(plan.saveInput).toEqual({
+      mode: "both",
+      pickup_point_by_seller: { sel_1: null },
+    });
+  });
+
+  it("routing-active rows still reject invalid pickup address cells when provided", () => {
+    const plan = planFulfilmentRow({
+      row: {
+        fulfilment_mode: "both",
+        pickup_point_name: "Broken",
+        pickup_pincode: "123",
+      },
+      sellerId: "sel_1",
+      current: current({ mode: "both", pickup_point_by_seller: {} }),
+      points: [],
+      routingActive: true,
+      routingSellerId: "sel_1",
+    });
+    expect(plan.errors.length).toBeGreaterThan(0);
+    expect(plan.errors.join(" ")).toContain("pickup_address_1 is required");
+  });
+
   it("delivery_only ignores pickup cells and clears an existing pin", () => {
     const plan = planFulfilmentRow({
       row: {

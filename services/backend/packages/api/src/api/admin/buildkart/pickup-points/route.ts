@@ -29,10 +29,25 @@ export async function GET(
     res.status(400).json({ message: "seller_id is required." } as never);
     return;
   }
-  const result = await experienceAdminFetch("/v1/internal/pickup/points", {
-    method: "GET",
-    actorId: req.auth_context?.actor_id ?? null,
-    query: new URLSearchParams({ seller_id: sellerId }).toString(),
-  });
-  res.status(result.status).json(result.body as never);
+  const actorId = req.auth_context?.actor_id ?? null;
+  const query = new URLSearchParams({ seller_id: sellerId }).toString();
+  const [result, coverage] = await Promise.all([
+    experienceAdminFetch("/v1/internal/pickup/points", {
+      method: "GET",
+      actorId,
+      query,
+    }),
+    experienceAdminFetch("/v1/internal/pickup/coverage", {
+      method: "GET",
+      actorId,
+      query,
+    }).catch(() => null),
+  ]);
+  const routing =
+    coverage &&
+    coverage.status === 200 &&
+    Array.isArray(coverage.body.rows)
+      ? (coverage.body.rows as unknown[])
+      : [];
+  res.status(result.status).json({ ...result.body, routing } as never);
 }

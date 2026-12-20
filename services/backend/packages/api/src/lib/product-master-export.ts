@@ -12,9 +12,14 @@ import {
   parseProductFulfilmentMetadata,
 } from "./product-fulfilment";
 import {
+  fetchAllPickupCoverage,
   fetchAllPickupPoints,
   type PickupPointRecord,
 } from "./pickup-points";
+import {
+  buildPickupRoutingExportRows,
+  pickupRoutingRowsToCsv,
+} from "./product-import-routing";
 
 /**
  * "Download master" CSV: one row per live SKU (per seller offer) in the same column shape the
@@ -716,4 +721,27 @@ export async function buildProductMasterCsv(scope: MedusaContainer): Promise<str
     pickupPoints,
   });
   return masterRowsToCsv(rows);
+}
+
+/**
+ * Companion "Pickup pincode routing master" CSV: grouped from pickup_coverage with
+ * the same routing columns the routing CSV upload accepts. Product master rows are
+ * never duplicated per pincode; SKU defaults export with blank service pincodes.
+ */
+export async function buildPickupRoutingMasterCsv(
+  scope: MedusaContainer,
+): Promise<string> {
+  const q = scope.resolve(ContainerRegistrationKeys.QUERY) as unknown as GraphReader;
+  const [sellerRows, coverage] = await Promise.all([
+    graphAll(q, "seller", ["id", "name"]),
+    fetchAllPickupCoverage(),
+  ]);
+  const sellerLabels = new Map<string, string>();
+  for (const seller of sellerRows) {
+    if (seller?.id) {
+      sellerLabels.set(String(seller.id), String(seller.name ?? seller.id));
+    }
+  }
+  const rows = buildPickupRoutingExportRows({ coverage, sellerLabels });
+  return pickupRoutingRowsToCsv(rows);
 }

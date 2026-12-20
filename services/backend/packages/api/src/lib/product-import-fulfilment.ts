@@ -37,6 +37,8 @@ export type FulfilmentRowPlan = {
   pickupSignature: string | null;
   /** Seller whose pickup assignment changes (for multi-row conflict checks). */
   assignmentSellerId: string | null;
+  /** Pincode routing controls pickup for this row: serial must not pin a single point. */
+  routingActive: boolean;
 };
 
 const clean = (value: unknown) => String(value ?? "").trim();
@@ -103,6 +105,10 @@ export function planFulfilmentRow(input: {
   sellerId: string | null;
   current: ExistingFulfilmentSnapshot | null;
   points: PickupPointRecord[];
+  /** True when pickup pincode routing rows cover this SKU/seller. */
+  routingActive?: boolean;
+  /** Seller whose pin must be cleared when routing is active. */
+  routingSellerId?: string | null;
 }): FulfilmentRowPlan {
   const { row, sellerId, current, points } = input;
   const errors: string[] = [];
@@ -128,6 +134,7 @@ export function planFulfilmentRow(input: {
     modeSignature: modeCell.value,
     pickupSignature: null,
     assignmentSellerId: null,
+    routingActive: input.routingActive === true,
   };
   if (errors.length > 0) return base;
   // Existing rows with no fulfilment cells keep the current mode/pickup untouched.
@@ -168,6 +175,40 @@ export function planFulfilmentRow(input: {
         base.assignmentSellerId = sellerId ?? sortedSellers[0] ?? null;
       }
     }
+    base.saveInput = Object.keys(saveInput).length > 0 ? saveInput : null;
+    base.informationalOnly = base.saveInput === null;
+    return base;
+  }
+
+  if (input.routingActive === true) {
+    // Pincode routing controls pickup for this SKU/seller. The product row's
+    // pickup address (if any) is converted to the SKU default coverage row by the
+    // routing import planner; never keep or create a single product pin.
+    // Pickup cells that are present must still be valid (same rules as product CSV).
+    if (pickupCellsPresent(row)) {
+      const validated = validatePickupAddress(rawAddress(row));
+      if (!validated.value) {
+        for (const message of validated.errors) {
+          if (!errors.includes(message)) errors.push(message);
+        }
+        return base;
+      }
+    }
+    const routingSellerId = clean(input.routingSellerId) || sellerId;
+    if (routingSellerId) {
+      const pinsToClear = new Set<string>();
+      if (currentPin && sellerId) pinsToClear.add(sellerId);
+      pinsToClear.add(routingSellerId);
+      saveInput.pickup_point_by_seller = Object.fromEntries(
+        [...pinsToClear].map((pinSeller) => [pinSeller, null]),
+      );
+      base.cleared = Boolean(currentPin);
+      base.assignmentSellerId = routingSellerId;
+    }
+    base.matchedPointId = null;
+    base.pendingAddress = false;
+    base.effectivePinId = null;
+    base.pickupSignature = null;
     base.saveInput = Object.keys(saveInput).length > 0 ? saveInput : null;
     base.informationalOnly = base.saveInput === null;
     return base;

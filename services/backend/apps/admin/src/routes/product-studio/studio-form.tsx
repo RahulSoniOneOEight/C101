@@ -3813,6 +3813,9 @@ export function ProductStudioForm({
                         (seller) => seller.id === id,
                       )?.name ?? id,
                   }))}
+                  productSkus={variants
+                    .map((variant) => variant.sku || "")
+                    .filter(Boolean)}
                   value={fulfilment}
                   onChange={(next) => {
                     setFulfilment(next);

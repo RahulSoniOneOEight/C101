@@ -74,9 +74,11 @@ function deps(input: {
   coverageMode?: PickupCoverageMode;
   resolution?: PickupResolution;
   points?: PickupPoint[];
+  routedSkus?: string[];
 }): CartFulfilmentDeps {
   const productMap = new Map(input.products.map((p) => [p.id, p]));
   const points = new Map((input.points ?? []).map((p) => [p.id, p]));
+  const routed = new Set((input.routedSkus ?? []).map((sku) => sku.toUpperCase()));
   return {
     loadProduct: async (id) => productMap.get(id) ?? null,
     listOffers: async () => input.offers,
@@ -89,6 +91,12 @@ function deps(input: {
           message: "Pickup is not available for this pincode.",
         },
       getPointById: async (id) => points.get(id) ?? null,
+      routedSkusForSeller: async (_sellerId, skus) =>
+        new Set(
+          skus
+            .map((sku) => (sku ?? "").trim().toUpperCase())
+            .filter((sku) => routed.has(sku)),
+        ),
     },
   };
 }
@@ -241,6 +249,36 @@ describe("cart fulfilment evaluator", () => {
     );
     expect(noOption.pickup.eligible).toBe(false);
     expect(noOption.pickup.reasons).toContain("pickup_option_unavailable");
+  });
+
+  test("SKU pincode routing ignores a stale product pin and uses the routed point", async () => {
+    const result = await evaluateCartFulfilment(
+      deps({
+        products: [product("p1", explicit("both", { sel_1: "pp_1" }))],
+        offers: [offer("off_1", "p1", "sel_1", "SKU-1")],
+        coverageMode: "enforced",
+        points: [point("pp_1"), point("pp_2")],
+        routedSkus: ["SKU-1"],
+        resolution: {
+          eligible: true,
+          point: point("pp_2"),
+          source: "exact",
+          batch_id: "b1",
+        },
+      }),
+      {
+        cart: cart([{ id: "li_1", productId: "p1", offerId: "off_1" }]),
+        channel: "b2c",
+        pincode: "327001",
+        pickupOptionAvailable: true,
+      },
+    );
+    expect(result.pickup.eligible).toBe(true);
+    expect(result.pickupDecision).toMatchObject({
+      action: "point",
+      point: { id: "pp_2" },
+      source: "exact",
+    });
   });
 
   test("malformed product configuration fails closed for both modes", async () => {

@@ -3739,6 +3739,9 @@ export function ProductStudioForm({
                       mode={mode}
                       apiBase="/vendor/buildkart/pickup-points"
                       sellerOptions={sellerOptions}
+                      productSkus={variants
+                        .map((variant) => variant.sku || "")
+                        .filter(Boolean)}
                       value={scopedValue}
                       onChange={(next) => {
                         if (mode === "vendor" && ownSellerId) {

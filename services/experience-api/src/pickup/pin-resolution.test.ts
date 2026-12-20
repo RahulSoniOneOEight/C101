@@ -21,7 +21,7 @@ const point = (overrides: Partial<PickupPoint> = {}): PickupPoint => ({
   ...overrides,
 });
 
-const eligible = (p: PickupPoint = point(), source: "exact" | "pincode_default" | "seller_default" = "pincode_default"): PickupResolution => ({
+const eligible = (p: PickupPoint = point(), source: "exact" | "sku_default" | "pincode_default" | "seller_default" = "pincode_default"): PickupResolution => ({
   eligible: true,
   point: p,
   source,

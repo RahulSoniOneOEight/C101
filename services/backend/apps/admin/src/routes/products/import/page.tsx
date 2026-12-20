@@ -114,6 +114,27 @@ const SAMPLE = [
   "",
 ];
 
+const ROUTING_COLUMNS = [
+  "seller",
+  "variant_sku",
+  "pickup_service_pincodes",
+  "pickup_point_name",
+  "pickup_address_1",
+  "pickup_address_2",
+  "pickup_city",
+  "pickup_state",
+  "pickup_pincode",
+  "pickup_phone",
+  "pickup_hours",
+  "active",
+];
+
+const ROUTING_EXAMPLE_ROWS = [
+  'BuildMaster Supplies,ANKUR-CEMENT-SHEET-2-0MTR,"302001-302020,327001",Jaipur Main,12 Industrial Area,,Jaipur,Rajasthan,302001,9876543210,10:00-19:00,yes',
+  'BuildMaster Supplies,ANKUR-CEMENT-SHEET-2-0MTR,"327001,327002",Banswara Depot,Main Market,,Banswara,Rajasthan,303302,9460021729,10:00-19:00,yes',
+  'BuildMaster Supplies,,"302001-302020",Jaipur Main,12 Industrial Area,,Jaipur,Rajasthan,302001,9876543210,10:00-19:00,yes',
+];
+
 type RowResult = {
   row: number;
   sku: string;
@@ -124,10 +145,49 @@ type RowResult = {
   media_committed?: boolean;
 };
 
+type RoutingRowResult = {
+  row: number;
+  seller: string;
+  seller_id: string | null;
+  sku: string;
+  service_pincodes: string;
+  pincodes: number;
+  default_route: boolean;
+  active: boolean;
+  pickup_point: string;
+  status: "ready" | "applied" | "failed";
+  errors: string[];
+};
+
+type RoutingResponse = {
+  provided: boolean;
+  mode: "merge" | "replace";
+  totals: {
+    rows: number;
+    valid: number;
+    invalid: number;
+    route_rows: number;
+    default_rows: number;
+    pincodes: number;
+  };
+  results: RoutingRowResult[];
+  errors: Array<{ row: number; column: string; message: string }>;
+  warnings: string[];
+  applied: {
+    batch_id: string;
+    points_created: number;
+    points_reused: number;
+    coverage_upserted: number;
+    coverage_removed: number;
+    pins_cleared: number;
+  } | null;
+};
+
 type ImportResponse = {
   mode: "validate" | "apply";
   totals: { rows: number; created: number; updated: number; ready: number; failed: number };
   results: RowResult[];
+  routing?: RoutingResponse;
 };
 
 /** Minimal RFC4180-ish CSV parser: quotes, escaped quotes, embedded commas. */
@@ -136,7 +196,10 @@ function parseCsv(text: string): Array<Record<string, string>> {
   let row: string[] = [];
   let field = "";
   let quoted = false;
-  const normalized = text.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+  const normalized = text
+    .replace(/^\uFEFF/, "")
+    .replace(/\r\n/g, "\n")
+    .replace(/\r/g, "\n");
   for (let index = 0; index < normalized.length; index += 1) {
     const char = normalized[index];
     if (quoted) {
@@ -193,12 +256,16 @@ type LocalImageIndex = Map<string, File>;
 export default function ProductImportPage() {
   const [rows, setRows] = useState<Array<Record<string, string>>>([]);
   const [fileName, setFileName] = useState("");
+  const [routingRows, setRoutingRows] = useState<Array<Record<string, string>>>([]);
+  const [routingFileName, setRoutingFileName] = useState("");
+  const [routingMode, setRoutingMode] = useState<"merge" | "replace">("merge");
   const [imageFiles, setImageFiles] = useState<LocalImageIndex>(new Map());
   const [videoFiles, setVideoFiles] = useState<LocalImageIndex>(new Map());
   const [result, setResult] = useState<ImportResponse | null>(null);
   const [busy, setBusy] = useState<"validate" | "apply" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [masterBusy, setMasterBusy] = useState(false);
+  const [routingMasterBusy, setRoutingMasterBusy] = useState(false);
   const [confirmApply, setConfirmApply] = useState(false);
   const [validatedAt, setValidatedAt] = useState<string | null>(null);
   const [appliedAt, setAppliedAt] = useState<string | null>(null);
@@ -226,9 +293,33 @@ export default function ProductImportPage() {
     }
   }
 
+  async function downloadRoutingMaster() {
+    setRoutingMasterBusy(true);
+    setError(null);
+    try {
+      const response = await fetch(
+        `${backend}/admin/buildkart/pickup-routing-export`,
+        { method: "GET", credentials: "include" },
+      );
+      if (!response.ok) {
+        const body = (await response.json().catch(() => ({}))) as { message?: string };
+        throw new Error(body.message ?? `Request failed (${response.status}).`);
+      }
+      const csv = await response.text();
+      download(
+        `pickup-routing-master-${new Date().toISOString().slice(0, 10)}.csv`,
+        csv,
+      );
+    } catch (caught) {
+      setError((caught as Error).message);
+    } finally {
+      setRoutingMasterBusy(false);
+    }
+  }
+
   async function run(mode: "validate" | "apply") {
-    if (rows.length === 0) {
-      setError("Choose a CSV file first.");
+    if (rows.length === 0 && routingRows.length === 0) {
+      setError("Choose a product CSV or a pickup pincode routing CSV first.");
       return;
     }
     setBusy(mode);
@@ -252,7 +343,28 @@ export default function ProductImportPage() {
                 .map((row) => row.row),
             )
           : null;
-      if (mode === "apply" && (!approvedRowNumbers || approvedRowNumbers.size === 0)) {
+      const routingValidForApply =
+        routingRows.length > 0 &&
+        result?.mode === "validate" &&
+        result.routing?.provided === true &&
+        result.routing.totals.invalid === 0 &&
+        result.routing.totals.valid > 0;
+      if (
+        mode === "apply" &&
+        routingRows.length > 0 &&
+        result?.mode === "validate" &&
+        result.routing?.provided === true &&
+        result.routing.totals.invalid > 0
+      ) {
+        throw new Error(
+          "Fix the pickup pincode routing errors before importing.",
+        );
+      }
+      if (
+        mode === "apply" &&
+        (!approvedRowNumbers || approvedRowNumbers.size === 0) &&
+        !routingValidForApply
+      ) {
         throw new Error("Run Validate and fix failed rows before importing.");
       }
       const payload = rows.map((row) => ({ ...row }));
@@ -365,6 +477,13 @@ export default function ProductImportPage() {
           ...(mode === "apply" && approvedRowNumbers
             ? { approved_rows: Array.from(approvedRowNumbers) }
             : {}),
+          ...(routingRows.length > 0
+            ? {
+                routing_rows: routingRows,
+                routing_mode: routingMode,
+                routing_filename: routingFileName,
+              }
+            : {}),
         }),
       });
       const body = (await response.json().catch(() => ({}))) as
@@ -469,8 +588,39 @@ export default function ProductImportPage() {
   };
 
   const failures = result?.results.filter((row) => row.status === "failed") ?? [];
-  // Failed rows are skipped; valid rows can still be imported.
-  const canImport = result?.mode === "validate" && result.totals.ready > 0;
+  const routingProvided = routingRows.length > 0;
+  const routingValidated =
+    routingProvided &&
+    result?.mode === "validate" &&
+    result.routing?.provided === true;
+  const routingReady =
+    routingValidated &&
+    result.routing!.totals.invalid === 0 &&
+    result.routing!.totals.valid > 0;
+  // Failed rows are skipped; valid rows can still be imported. When a routing CSV
+  // is attached it must validate cleanly before Apply is allowed.
+  const canImport =
+    result?.mode === "validate" &&
+    (result.totals.ready > 0 || routingReady) &&
+    (!routingProvided ||
+      (result.routing?.provided === true && result.routing.totals.invalid === 0));
+  const routingApplyCount = result?.routing?.provided ? result.routing.totals.rows : 0;
+  const applyLabel = appliedAt
+    ? "Done"
+    : result?.mode === "validate"
+      ? `Import / update ${
+          [
+            result.totals.ready > 0
+              ? `${result.totals.ready} row${result.totals.ready === 1 ? "" : "s"}`
+              : null,
+            routingApplyCount > 0
+              ? `${routingApplyCount} routing row${routingApplyCount === 1 ? "" : "s"}`
+              : null,
+          ]
+            .filter(Boolean)
+            .join(" + ") || "0 rows"
+        }`
+      : "Import / update";
 
   return (
     <div className="flex flex-col gap-y-3 pb-24">
@@ -523,6 +673,21 @@ export default function ProductImportPage() {
               seller-scoped point is created. <code>delivery_only</code> ignores pickup
               cells and clears the product's pickup point. Keep fulfilment cells identical
               on every row of the same product.
+              <br />
+              <strong>Pickup pincode routing (optional companion CSV):</strong> map buyer
+              pincodes to pickup addresses per seller/SKU. Columns:{" "}
+              <code>seller</code>, <code>variant_sku</code> (blank = seller-wide),{" "}
+              <code>pickup_service_pincodes</code> (comma/pipe separated, ranges like{" "}
+              <code>302001-302020</code>, blank = default fallback route),{" "}
+              <code>pickup_point_name</code>, <code>pickup_address_1</code>,{" "}
+              <code>pickup_address_2</code>, <code>pickup_city</code>,{" "}
+              <code>pickup_state</code>, <code>pickup_pincode</code> (the pickup
+              location&apos;s own PIN, separate from service pincodes),{" "}
+              <code>pickup_phone</code>, <code>pickup_hours</code>, <code>active</code>.
+              When a seller/SKU has pincode routing, the product row&apos;s pickup address
+              becomes its SKU default and the single product pin is cleared. Precedence:
+              SKU+buyer pincode, seller+buyer pincode, SKU default, seller default, then
+              product pin only for SKUs without routing.
             </Text>
             <div className="mt-3 flex flex-wrap gap-2">
               <Button
@@ -556,6 +721,41 @@ export default function ProductImportPage() {
                 }
               >
                 Download with example row
+              </Button>
+              <Button
+                size="small"
+                variant="secondary"
+                isLoading={routingMasterBusy}
+                onClick={() => void downloadRoutingMaster()}
+                data-testid="download-routing-master"
+              >
+                Download pickup routing master
+              </Button>
+              <Button
+                size="small"
+                variant="secondary"
+                data-testid="download-routing-template"
+                onClick={() =>
+                  download(
+                    "pickup-routing-template.csv",
+                    ROUTING_COLUMNS.join(",") + "\n",
+                  )
+                }
+              >
+                Download pickup routing template
+              </Button>
+              <Button
+                size="small"
+                variant="secondary"
+                data-testid="download-routing-example"
+                onClick={() =>
+                  download(
+                    "pickup-routing-example.csv",
+                    `${ROUTING_COLUMNS.join(",")}\n${ROUTING_EXAMPLE_ROWS.join("\n")}\n`,
+                  )
+                }
+              >
+                Pickup routing with example rows
               </Button>
             </div>
           </div>
@@ -619,6 +819,101 @@ export default function ProductImportPage() {
                 </Table>
               </div>
             ) : null}
+
+            <div
+              className="mt-4 border-t border-ui-border-base pt-4"
+              data-testid="routing-upload-section"
+            >
+              <Text size="small" weight="plus" className="text-ui-fg-base">
+                Pickup pincode routing CSV (optional)
+              </Text>
+              <Text size="xsmall" className="mt-1 block max-w-3xl text-ui-fg-subtle">
+                Map buyer/delivery pincodes to pickup addresses. Leave{" "}
+                <code>pickup_service_pincodes</code> blank for a default fallback route,
+                or leave <code>variant_sku</code> blank for a seller-wide route. Multiple
+                pincodes/ranges are comma or pipe separated (max 500 pincodes per row).{" "}
+                <code>pickup_pincode</code> is the pickup location&apos;s own PIN, not the
+                buyer pincodes.
+              </Text>
+              <div className="mt-3 flex flex-wrap items-center gap-3">
+                <input
+                  type="file"
+                  accept=".csv,text/csv"
+                  data-testid="routing-file-input"
+                  onChange={async (event) => {
+                    const file = event.target.files?.[0];
+                    if (!file) return;
+                    setResult(null);
+                    setValidatedAt(null);
+                    setAppliedAt(null);
+                    setConfirmApply(false);
+                    setError(null);
+                    const text = await file.text();
+                    setRoutingRows(parseCsv(text));
+                    setRoutingFileName(file.name);
+                  }}
+                  className="text-sm text-ui-fg-base"
+                />
+                {routingFileName ? (
+                  <Text size="small" className="text-ui-fg-subtle">
+                    {routingFileName} — {routingRows.length} row
+                    {routingRows.length === 1 ? "" : "s"}
+                  </Text>
+                ) : null}
+                <label className="flex items-center gap-2 text-sm text-ui-fg-base">
+                  <span>Upload mode</span>
+                  <select
+                    value={routingMode}
+                    data-testid="routing-mode"
+                    onChange={(event) => {
+                      setRoutingMode(event.target.value === "replace" ? "replace" : "merge");
+                      setResult(null);
+                      setValidatedAt(null);
+                      setAppliedAt(null);
+                      setConfirmApply(false);
+                    }}
+                    className="h-8 rounded-md border border-ui-border-base bg-ui-bg-field px-2 text-sm text-ui-fg-base"
+                  >
+                    <option value="merge">Merge (upsert listed routes)</option>
+                    <option value="replace">Replace (replace seller coverage)</option>
+                  </select>
+                </label>
+              </div>
+              {routingRows.length > 0 ? (
+                <div className="mt-3 overflow-x-auto rounded-lg border border-ui-border-base">
+                  <Table>
+                    <Table.Header>
+                      <Table.Row>
+                        <Table.HeaderCell>Row</Table.HeaderCell>
+                        <Table.HeaderCell>Seller</Table.HeaderCell>
+                        <Table.HeaderCell>SKU</Table.HeaderCell>
+                        <Table.HeaderCell>Service pincodes</Table.HeaderCell>
+                        <Table.HeaderCell>Pickup point</Table.HeaderCell>
+                        <Table.HeaderCell>City / PIN</Table.HeaderCell>
+                        <Table.HeaderCell>Active</Table.HeaderCell>
+                      </Table.Row>
+                    </Table.Header>
+                    <Table.Body>
+                      {routingRows.slice(0, 10).map((row, index) => (
+                        <Table.Row key={index}>
+                          <Table.Cell>{index + 2}</Table.Cell>
+                          <Table.Cell>{row.seller || "—"}</Table.Cell>
+                          <Table.Cell>{row.variant_sku || "All SKUs"}</Table.Cell>
+                          <Table.Cell>
+                            {row.pickup_service_pincodes || "(default route)"}
+                          </Table.Cell>
+                          <Table.Cell>{row.pickup_point_name || "—"}</Table.Cell>
+                          <Table.Cell>
+                            {[row.pickup_city, row.pickup_pincode].filter(Boolean).join(" ") || "—"}
+                          </Table.Cell>
+                          <Table.Cell>{row.active || "yes"}</Table.Cell>
+                        </Table.Row>
+                      ))}
+                    </Table.Body>
+                  </Table>
+                </div>
+              ) : null}
+            </div>
           </div>
 
           <div className="border-t border-ui-border-base pt-4">
@@ -702,8 +997,9 @@ export default function ProductImportPage() {
                 size="small"
                 variant="secondary"
                 isLoading={busy === "validate"}
-                disabled={rows.length === 0 || busy !== null}
+                disabled={(rows.length === 0 && routingRows.length === 0) || busy !== null}
                 onClick={() => void run("validate")}
+                data-testid="import-validate"
               >
                 Validate
               </Button>
@@ -714,11 +1010,7 @@ export default function ProductImportPage() {
                 onClick={() => setConfirmApply(true)}
                 data-testid="import-apply"
               >
-                {appliedAt
-                  ? "✓ Done"
-                  : result?.mode === "validate"
-                    ? `Import / update ${result.totals.ready} row${result.totals.ready === 1 ? "" : "s"}`
-                    : "Import / update"}
+                {applyLabel}
               </Button>
             </div>
             {error ? (
@@ -739,7 +1031,9 @@ export default function ProductImportPage() {
                 </Text>
               </div>
             ) : null}
-            {result?.mode === "validate" && result.totals.ready === 0 ? (
+            {result?.mode === "validate" &&
+            result.totals.ready === 0 &&
+            !routingReady ? (
               <div
                 role="status"
                 data-testid="import-validate-status"
@@ -748,6 +1042,35 @@ export default function ProductImportPage() {
                 <StatusBadge color="red">✗ Not valid</StatusBadge>
                 <Text size="small" className="text-ui-fg-subtle">
                   No rows are ready to import. Fix the failed rows below, upload the CSV and Validate again.
+                </Text>
+              </div>
+            ) : null}
+            {result?.mode === "validate" && result.routing?.provided ? (
+              <div
+                role="status"
+                data-testid="routing-validate-status"
+                className="mt-3 flex flex-wrap items-center gap-2 rounded-md border border-ui-border-base bg-ui-bg-subtle px-3 py-2"
+              >
+                <StatusBadge
+                  color={result.routing.totals.invalid > 0 ? "red" : "orange"}
+                >
+                  {result.routing.totals.invalid > 0
+                    ? "Pickup routing not valid"
+                    : "Pickup routing validated — not saved yet"}
+                </StatusBadge>
+                <Text size="small" className="text-ui-fg-subtle">
+                  {result.routing.totals.valid} of {result.routing.totals.rows} routing row
+                  {result.routing.totals.rows === 1 ? "" : "s"} ready (
+                  {result.routing.totals.route_rows} pincode route row
+                  {result.routing.totals.route_rows === 1 ? "" : "s"},{" "}
+                  {result.routing.totals.default_rows} default row
+                  {result.routing.totals.default_rows === 1 ? "" : "s"},{" "}
+                  {result.routing.totals.pincodes} buyer pincode
+                  {result.routing.totals.pincodes === 1 ? "" : "s"}
+                  {result.routing.totals.invalid > 0
+                    ? `, ${result.routing.totals.invalid} with errors`
+                    : ""}
+                  ) · mode {result.routing.mode}.
                 </Text>
               </div>
             ) : null}
@@ -763,6 +1086,9 @@ export default function ProductImportPage() {
                 <Text size="small" className="text-ui-fg-subtle">
                   {result.totals.created} created · {result.totals.updated} updated
                   {result.totals.failed > 0 ? ` · ${result.totals.failed} skipped` : ""}
+                  {result.routing?.applied
+                    ? ` · ${result.routing.applied.coverage_upserted} pickup coverage row(s) written`
+                    : ""}
                   {appliedAt ? ` · saved at ${appliedAt}` : ""}. The changes are live.
                 </Text>
               </div>
@@ -781,7 +1107,7 @@ export default function ProductImportPage() {
                   <StatusBadge color={result.totals.failed > 0 ? "orange" : "green"}>
                     {result.totals.failed > 0 ? "✓ Applied (some skipped)" : "✓ Applied"}
                   </StatusBadge>
-                ) : result.totals.ready > 0 ? (
+                ) : result.totals.ready > 0 || routingReady ? (
                   <StatusBadge color="orange">Not saved yet</StatusBadge>
                 ) : null}
                 {failures.length > 0 ? (
@@ -861,6 +1187,108 @@ export default function ProductImportPage() {
                   </Table.Body>
                 </Table>
               </div>
+
+              {result.routing?.provided ? (
+                <div
+                  className="mt-4 border-t border-ui-border-base pt-4"
+                  data-testid="routing-results"
+                >
+                  <div className="flex flex-wrap items-center gap-3">
+                    <Heading level="h2">Pickup pincode routing</Heading>
+                    <StatusBadge
+                      color={result.routing.totals.invalid > 0 ? "red" : "grey"}
+                    >
+                      {result.routing.totals.valid} ready · {result.routing.totals.invalid} failed
+                    </StatusBadge>
+                    {result.mode === "apply" && result.routing.applied ? (
+                      <StatusBadge color="green">✓ Applied</StatusBadge>
+                    ) : result.mode === "validate" &&
+                      result.routing.totals.invalid === 0 &&
+                      result.routing.totals.valid > 0 ? (
+                      <StatusBadge color="orange">Not saved yet</StatusBadge>
+                    ) : null}
+                  </div>
+                  {result.routing.applied ? (
+                    <Text
+                      size="small"
+                      className="mt-2 block text-ui-fg-subtle"
+                      data-testid="routing-applied-summary"
+                    >
+                      Batch {result.routing.applied.batch_id}:{" "}
+                      {result.routing.applied.coverage_upserted} coverage row
+                      {result.routing.applied.coverage_upserted === 1 ? "" : "s"} written,{" "}
+                      {result.routing.applied.points_created} point
+                      {result.routing.applied.points_created === 1 ? "" : "s"} created,{" "}
+                      {result.routing.applied.points_reused} reused,{" "}
+                      {result.routing.applied.coverage_removed} removed,{" "}
+                      {result.routing.applied.pins_cleared} product pin
+                      {result.routing.applied.pins_cleared === 1 ? "" : "s"} cleared · mode{" "}
+                      {result.routing.mode}.
+                    </Text>
+                  ) : null}
+                  {result.routing.warnings.length > 0 ? (
+                    <ul className="mt-2 list-disc pl-5 text-xs text-ui-fg-subtle">
+                      {result.routing.warnings.map((warning, index) => (
+                        <li key={index}>{warning}</li>
+                      ))}
+                    </ul>
+                  ) : null}
+                  <div className="mt-3 overflow-x-auto rounded-lg border border-ui-border-base">
+                    <Table>
+                      <Table.Header>
+                        <Table.Row>
+                          <Table.HeaderCell>Row</Table.HeaderCell>
+                          <Table.HeaderCell>Seller</Table.HeaderCell>
+                          <Table.HeaderCell>SKU</Table.HeaderCell>
+                          <Table.HeaderCell>Service pincodes</Table.HeaderCell>
+                          <Table.HeaderCell>Pickup point</Table.HeaderCell>
+                          <Table.HeaderCell>Status</Table.HeaderCell>
+                          <Table.HeaderCell>Detail</Table.HeaderCell>
+                        </Table.Row>
+                      </Table.Header>
+                      <Table.Body>
+                        {result.routing.results.map((row) => (
+                          <Table.Row key={`routing-${row.row}`}>
+                            <Table.Cell>{row.row}</Table.Cell>
+                            <Table.Cell>{row.seller || "—"}</Table.Cell>
+                            <Table.Cell>{row.sku || "All SKUs"}</Table.Cell>
+                            <Table.Cell>
+                              {row.default_route
+                                ? "(default route)"
+                                : `${row.service_pincodes} (${row.pincodes})`}
+                            </Table.Cell>
+                            <Table.Cell>{row.pickup_point || "—"}</Table.Cell>
+                            <Table.Cell>
+                              <StatusBadge
+                                color={
+                                  row.status === "failed"
+                                    ? "red"
+                                    : row.status === "applied"
+                                      ? "green"
+                                      : "blue"
+                                }
+                              >
+                                {row.status}
+                              </StatusBadge>
+                            </Table.Cell>
+                            <Table.Cell>
+                              {row.errors.length > 0 ? (
+                                <span className="text-xs text-ui-fg-error">
+                                  {row.errors.join("; ")}
+                                </span>
+                              ) : (
+                                <span className="text-xs text-ui-fg-subtle">
+                                  {row.active ? "Active" : "Inactive"}
+                                </span>
+                              )}
+                            </Table.Cell>
+                          </Table.Row>
+                        ))}
+                      </Table.Body>
+                    </Table>
+                  </div>
+                </div>
+              ) : null}
             </div>
           ) : null}
         </div>
@@ -889,9 +1317,16 @@ export default function ProductImportPage() {
             </h2>
             <Text size="small" className="mt-2 block text-ui-fg-subtle">
               You are about to apply{" "}
-              <strong>{result.totals.ready} ready row{result.totals.ready === 1 ? "" : "s"}</strong>
-              {fileName ? ` from “${fileName}”` : ""} to the live catalogue. Prices, stock,
-              fulfilment and product fields will be saved immediately.
+              <strong>{result.totals.ready} ready product row{result.totals.ready === 1 ? "" : "s"}</strong>
+              {result.routing?.provided && result.routing.totals.valid > 0 ? (
+                <>
+                  {" "}and{" "}
+                  <strong>{result.routing.totals.valid} pickup routing row{result.routing.totals.valid === 1 ? "" : "s"}</strong>
+                </>
+              ) : null}
+              {fileName ? ` from “${fileName}”` : ""}
+              {routingFileName ? ` and “${routingFileName}”` : ""} to the live catalogue.
+              Prices, stock, fulfilment and product fields will be saved immediately.
               {result.totals.failed > 0
                 ? ` ${result.totals.failed} failed row${result.totals.failed === 1 ? "" : "s"} will be skipped.`
                 : ""}
@@ -921,8 +1356,11 @@ export default function ProductImportPage() {
                   void run("apply");
                 }}
               >
-                ✓ Yes, import / update {result.totals.ready} row
+                ✓ Yes, import / update {result.totals.ready} product row
                 {result.totals.ready === 1 ? "" : "s"}
+                {result.routing?.provided && result.routing.totals.valid > 0
+                  ? ` + ${result.routing.totals.valid} routing row${result.routing.totals.valid === 1 ? "" : "s"}`
+                  : ""}
               </Button>
             </div>
           </div>

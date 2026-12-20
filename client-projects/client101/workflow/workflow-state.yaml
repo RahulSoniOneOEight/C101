@@ -1671,3 +1671,33 @@ active_changes:
     env_backup: .env.bak-csvcod-final-20261220T163303Z
     db_backup: artifacts/buildkart-before-csvcod-final-20261220T163303Z.dump
     release_record: docs/implementation/bulk-csv-cod-simplification-2026-12-20.md
+
+- change_id: CHG-124
+  status: implemented-qc-passed-awaiting-production-deploy-approval
+  approval_required: true
+  implementation_authorized: true
+  production_release_authorized: false
+  approved_by: human-requester
+  approved_at_utc: '2026-12-20'
+  approval_source: chat-pickup-pincode-routing-bulk-import-requirement
+  scope: pickup-pincode-routing-import
+  related: [CHG-122, CHG-121]
+  lane: D
+  proposal: client-projects/client101/changes/CHG-124.yaml
+  evidence: client-projects/client101/evidence/CHG-124/pickup-pincode-routing.md
+  doc: docs/implementation/pickup-pincode-routing-2026-12-20.md
+  qc:
+    api_typecheck: pass
+    api_unit_tests: 186-pass-16-files
+    experience_api_typecheck: pass
+    experience_api_tests: 265-pass-44-files
+    admin_tests: 25-pass-4-files
+    admin_typecheck: pass
+    admin_build: pass (mercur-admin-DWqm0prL.js)
+    vendor_typecheck: pass
+    vendor_build: pass (mercur-vendor-B-w5IpVj.js)
+    real_postgres_store_qc: 27-pass-0-fail (disposable qc_pickup DB; temp container + tunnel removed)
+    production_modified: false
+  production_release:
+    status: pending-human-approval
+    note: requires new experience-api + medusa images (admin/vendor bundles); production remains on f5aefb23-fulfil

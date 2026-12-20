@@ -184,4 +184,137 @@ export async function checkPickupFulfilment(
   };
 }
 
+export type PickupCoverageRowRecord = {
+  id: string;
+  seller_id: string;
+  sku: string | null;
+  customer_pincode: string | null;
+  pickup_point_id: string;
+  active: boolean;
+  batch_id: string | null;
+  point: PickupPointRecord | null;
+};
+
+export type PickupCoverageResult = {
+  coverage_mode: PickupCoverageMode;
+  rows: PickupCoverageRowRecord[];
+};
+
+export type BulkRoutingEntryInput = {
+  seller_id: string;
+  sku: string | null;
+  pincodes: string[];
+  active: boolean;
+  address?: {
+    point_name: string;
+    address_1: string;
+    address_2?: string | null;
+    city: string;
+    state: string;
+    pincode: string;
+    phone?: string | null;
+    hours?: string | null;
+  } | null;
+  point_id?: string | null;
+};
+
+export type BulkRoutingApplyInput = {
+  mode: "merge" | "replace";
+  sellers?: string[];
+  entries: BulkRoutingEntryInput[];
+  rows_total?: number;
+  rows_error?: number;
+  filename?: string | null;
+  sha256?: string | null;
+  source?: string;
+};
+
+export type BulkRoutingApplyResult = {
+  batch_id: string;
+  points_created: number;
+  points_reused: number;
+  coverage_upserted: number;
+  coverage_removed: number;
+  sellers: string[];
+  coverage_mode: PickupCoverageMode;
+};
+
+/** Pickup coverage/routing rows (optionally seller-scoped) from the pickup register. */
+export async function fetchPickupCoverage(
+  input: { sellerId?: string | null } = {},
+  actorId?: string | null,
+): Promise<PickupCoverageResult> {
+  const response = await experienceAdminFetch("/v1/internal/pickup/coverage", {
+    method: "GET",
+    actorId: actorId ?? undefined,
+    query: input.sellerId
+      ? new URLSearchParams({ seller_id: input.sellerId }).toString()
+      : undefined,
+  });
+  if (response.status !== 200) {
+    throw pickupServiceError(
+      502,
+      typeof response.body.message === "string"
+        ? response.body.message
+        : "The pickup routing register is unavailable.",
+    );
+  }
+  const rows = Array.isArray(response.body.rows)
+    ? (response.body.rows as PickupCoverageRowRecord[]).filter(
+        (row) => row && typeof row.id === "string",
+      )
+    : [];
+  return {
+    coverage_mode: coverageModeValue(response.body.coverage_mode),
+    rows,
+  };
+}
+
+export async function fetchAllPickupCoverage(
+  actorId?: string | null,
+): Promise<PickupCoverageRowRecord[]> {
+  const result = await fetchPickupCoverage({}, actorId);
+  return result.rows;
+}
+
+/** Transactional pincode-routing apply (points reuse/create + coverage upsert + batch). */
+export async function bulkUpsertPickupRouting(
+  input: BulkRoutingApplyInput,
+  actorId?: string | null,
+): Promise<BulkRoutingApplyResult> {
+  const response = await experienceAdminFetch(
+    "/v1/internal/pickup/coverage/bulk",
+    {
+      method: "POST",
+      actorId: actorId ?? undefined,
+      body: input,
+    },
+  );
+  if (response.status !== 200 && response.status !== 201) {
+    const message =
+      typeof response.body.message === "string"
+        ? response.body.message
+        : "Pickup routing could not be applied.";
+    if (
+      response.status === 400 ||
+      response.status === 409 ||
+      response.status === 422
+    ) {
+      throw pickupServiceError(422, message);
+    }
+    throw pickupServiceError(502, message);
+  }
+  return {
+    batch_id: String(response.body.batch_id ?? ""),
+    points_created: Number(response.body.points_created ?? 0),
+    points_reused: Number(response.body.points_reused ?? 0),
+    coverage_upserted: Number(response.body.coverage_upserted ?? 0),
+    coverage_removed: Number(response.body.coverage_removed ?? 0),
+    sellers: Array.isArray(response.body.sellers)
+      ? (response.body.sellers as string[])
+      : [],
+    coverage_mode: coverageModeValue(response.body.coverage_mode),
+  };
+}
+
 export { PENDING_PICKUP_POINT };

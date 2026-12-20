@@ -61,6 +61,7 @@ import { GuestCheckoutStore } from "./store/guest-checkout-store.js";
 import { CodStore, currentPeriod, type CodOrderDue } from "./store/cod-store.js";
 import {
   PickupStore,
+  type BulkRoutingEntry,
   type PickupPoint,
   type PickupResolution,
 } from "./store/pickup-store.js";
@@ -2514,6 +2515,7 @@ export type FulfilmentMode = "delivery" | "pickup";
 export type PickupSource =
   | "product"
   | "exact"
+  | "sku_default"
   | "pincode_default"
   | "seller_default"
   | "legacy";
@@ -17652,6 +17654,16 @@ ${input.body}
         customerPincode: pincode,
         lines: [{ sku: sku || null }],
       });
+      if (pinId && sku) {
+        try {
+          const routed = await pickupStore.routedSkusForSeller(sellerId, [sku]);
+          if (routed.has(sku.toUpperCase())) {
+            pinId = null;
+          }
+        } catch {
+          // Keep the existing pin behaviour if routing lookup is unavailable.
+        }
+      }
       const pinPoint = pinId ? await pickupStore.getPointById(pinId) : null;
       const decision = decidePinnedPickup({
         coverageMode: config.pickupCoverageMode,
@@ -18499,6 +18511,201 @@ ${input.body}
       });
     } catch (error) {
       return problem(502, "pickup-check-unavailable", (error as Error).message);
+    }
+  }
+
+  // GET /v1/internal/pickup/coverage - pickup coverage/routing rows joined with points.
+  if (url.pathname === "/v1/internal/pickup/coverage" && req.method === "GET") {
+    const actor = internalPickupActor(req);
+    if (!actor) {
+      return problem(
+        403,
+        "service-auth-required",
+        "Internal service authentication is required.",
+      );
+    }
+    const querySeller = (url.searchParams.get("seller_id") ?? "").trim();
+    if (actor.kind === "seller" && querySeller && querySeller !== actor.sellerId) {
+      return problem(
+        403,
+        "seller-scope",
+        "A seller-scoped request can only read its own pickup routing.",
+      );
+    }
+    const sellerId =
+      actor.kind === "seller" ? actor.sellerId : querySeller || undefined;
+    try {
+      return json({
+        coverage_mode: config.pickupCoverageMode,
+        ...(sellerId ? { seller_id: sellerId } : {}),
+        rows: await pickupStore.listCoverageWithPoints(sellerId),
+      });
+    } catch (error) {
+      return problem(502, "pickup-register-unavailable", (error as Error).message);
+    }
+  }
+
+  // POST /v1/internal/pickup/coverage/bulk - transactional pincode routing apply.
+  // Reuses/creates seller-scoped points by normalised location, upserts per-pincode
+  // and default coverage rows, and records a pickup upload batch + history snapshot.
+  if (url.pathname === "/v1/internal/pickup/coverage/bulk" && req.method === "POST") {
+    const actor = internalPickupActor(req);
+    if (!actor || actor.kind !== "operator") {
+      return problem(
+        403,
+        "operator-service-required",
+        "An operator service identity is required.",
+      );
+    }
+    let body: Record<string, unknown>;
+    try {
+      body = (await req.json()) as Record<string, unknown>;
+    } catch {
+      return problem(400, "invalid-request-body", "Expected a JSON body.");
+    }
+    const modeRaw =
+      typeof body.mode === "string" ? body.mode.trim().toLowerCase() : "merge";
+    if (modeRaw !== "merge" && modeRaw !== "replace") {
+      return problem(400, "invalid-routing-mode", "mode must be merge or replace.");
+    }
+    const rawEntries = Array.isArray(body.entries) ? body.entries : [];
+    if (rawEntries.length === 0) {
+      return problem(
+        400,
+        "routing-entries-required",
+        "entries must contain at least one routing row.",
+      );
+    }
+    if (rawEntries.length > 2000) {
+      return problem(
+        422,
+        "routing-entries-too-many",
+        "At most 2000 routing entries can be applied at once.",
+      );
+    }
+    const entries: BulkRoutingEntry[] = [];
+    for (const raw of rawEntries) {
+      if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+        return problem(422, "invalid-routing-entry", "Each routing entry must be an object.");
+      }
+      const item = raw as Record<string, unknown>;
+      const sellerId = typeof item.seller_id === "string" ? item.seller_id.trim() : "";
+      if (!sellerId) {
+        return problem(422, "invalid-routing-entry", "seller_id is required on every routing entry.");
+      }
+      const sku =
+        typeof item.sku === "string" && item.sku.trim()
+          ? item.sku.trim().toUpperCase()
+          : null;
+      const rawPincodes = Array.isArray(item.pincodes) ? item.pincodes : [];
+      if (rawPincodes.length > 500) {
+        return problem(
+          422,
+          "invalid-routing-entry",
+          "At most 500 pincodes can be routed per entry.",
+        );
+      }
+      const pincodes: string[] = [];
+      for (const pincode of rawPincodes) {
+        const value = typeof pincode === "string" ? pincode.trim() : "";
+        if (!/^\d{6}$/.test(value)) {
+          return problem(
+            422,
+            "invalid-routing-entry",
+            `pickup_service_pincodes "${String(pincode)}" must be six digits.`,
+          );
+        }
+        pincodes.push(value);
+      }
+      const pointId =
+        typeof item.point_id === "string" && item.point_id.trim()
+          ? item.point_id.trim()
+          : null;
+      let address: BulkRoutingEntry["address"] = null;
+      if (item.address && typeof item.address === "object" && !Array.isArray(item.address)) {
+        const rawAddress = item.address as Record<string, unknown>;
+        const validated = validatePickupAddress({
+          point_name: rawAddress.point_name ?? rawAddress.name,
+          address_1: rawAddress.address_1 ?? rawAddress.address1,
+          address_2: rawAddress.address_2 ?? rawAddress.address2,
+          city: rawAddress.city,
+          state: rawAddress.state,
+          pincode: rawAddress.pincode,
+          phone: rawAddress.phone,
+          hours: rawAddress.hours,
+        });
+        if (!validated.value) {
+          return problem(
+            422,
+            "invalid-pickup-address",
+            validated.errors.join(" "),
+            { errors: validated.errors },
+          );
+        }
+        address = {
+          point_name: validated.value.point_name,
+          address_1: validated.value.address_1,
+          address_2: validated.value.address_2,
+          city: validated.value.city,
+          state: validated.value.state,
+          pincode: validated.value.pincode,
+          phone: validated.value.phone,
+          hours: validated.value.hours,
+        };
+      }
+      if (!pointId && !address) {
+        return problem(
+          422,
+          "invalid-routing-entry",
+          "Each routing entry needs a pickup address or an existing point_id.",
+        );
+      }
+      const pointPincode =
+        typeof item.customer_pincode === "string" ? item.customer_pincode.trim() : "";
+      entries.push({
+        sellerId,
+        sku,
+        pincodes: pincodes.length > 0 ? pincodes : pointPincode ? [pointPincode] : [],
+        active: item.active !== false,
+        address,
+        pointId,
+      });
+    }
+    const sellers = Array.isArray(body.sellers)
+      ? body.sellers
+          .map((value) => (typeof value === "string" ? value.trim() : ""))
+          .filter(Boolean)
+      : [];
+    try {
+      const result = await pickupStore.bulkUpsertRouting({
+        mode: modeRaw,
+        sellers,
+        entries,
+        rowsTotal:
+          typeof body.rows_total === "number" && Number.isFinite(body.rows_total)
+            ? Math.max(0, Math.trunc(body.rows_total))
+            : entries.length,
+        rowsError:
+          typeof body.rows_error === "number" && Number.isFinite(body.rows_error)
+            ? Math.max(0, Math.trunc(body.rows_error))
+            : 0,
+        filename: typeof body.filename === "string" ? body.filename : null,
+        sha256: typeof body.sha256 === "string" ? body.sha256 : null,
+        uploadedBy: actor.actor,
+        source: typeof body.source === "string" ? body.source : "routing_csv",
+      });
+      return json(
+        {
+          ...result,
+          coverage_mode: config.pickupCoverageMode,
+        },
+        201,
+      );
+    } catch (error) {
+      if ((error as { code?: string }).code === "invalid-routing-entry") {
+        return problem(422, "invalid-routing-entry", (error as Error).message);
+      }
+      return problem(502, "pickup-routing-apply-failed", (error as Error).message);
     }
   }
 

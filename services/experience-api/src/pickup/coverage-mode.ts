@@ -1,4 +1,5 @@
 import type { PickupPoint, PickupResolution } from "../store/pickup-store.js";
+import type { PickupCoverageSource } from "./coverage-precedence.js";
 
 /**
  * Phase B rollout switch for pickup coverage.
@@ -30,7 +31,7 @@ export type PickupDecision =
   | {
       action: "point";
       point: PickupPoint;
-      source: "exact" | "pincode_default" | "seller_default";
+      source: PickupCoverageSource;
       batchId: string | null;
     }
   | { action: "legacy" }

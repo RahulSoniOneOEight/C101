@@ -3,7 +3,7 @@ import type {
   MedusaResponse,
 } from "@medusajs/framework/http";
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils";
-import { deleteProductsWorkflow } from "@medusajs/core-flows";
+import { deleteProductsWorkflow, updateProductsWorkflow } from "@medusajs/core-flows";
 import {
   StudioError,
   saveStudioProduct,
@@ -41,7 +41,12 @@ import { decodeSpecificationsCell, decodeTagsCell } from "../../../../lib/produc
 import { hasPermission } from "../../../../lib/rbac";
 import {
   PENDING_PICKUP_POINT,
+  PRODUCT_FULFILMENT_METADATA_KEY,
   parseFulfilmentModeCell,
+  parseProductFulfilmentMetadata,
+  serializeProductFulfilmentConfig,
+  validatePickupAddress,
+  type PickupAddressInput,
   type ProductFulfilmentMode,
 } from "../../../../lib/product-fulfilment";
 import {
@@ -50,8 +55,17 @@ import {
   type FulfilmentRowPlan,
 } from "../../../../lib/product-import-fulfilment";
 import {
+  compressPincodeRanges,
+  routingScopeKey,
+  validateRoutingRows,
+  type RoutingImportRow,
+  type RoutingPlanResult,
+} from "../../../../lib/product-import-routing";
+import {
+  bulkUpsertPickupRouting,
   checkPickupFulfilment,
   fetchPickupPointsForSeller,
+  type BulkRoutingEntryInput,
   type PickupPointRecord,
 } from "../../../../lib/pickup-points";
 
@@ -184,6 +198,49 @@ type ImportBody = {
   rows?: ImportRow[];
   /** CSV row numbers (header = line 1) that passed Validate and may be applied. */
   approved_rows?: number[];
+  /** Optional pickup pincode routing CSV rows (companion routing import). */
+  routing_rows?: RoutingImportRow[];
+  routing_mode?: "merge" | "replace";
+  routing_filename?: string;
+  routing_sha256?: string;
+};
+
+type RoutingRowResponse = {
+  row: number;
+  seller: string;
+  seller_id: string | null;
+  sku: string;
+  service_pincodes: string;
+  pincodes: number;
+  default_route: boolean;
+  active: boolean;
+  pickup_point: string;
+  status: "ready" | "applied" | "failed";
+  errors: string[];
+};
+
+type RoutingResponse = {
+  provided: boolean;
+  mode: "merge" | "replace";
+  totals: {
+    rows: number;
+    valid: number;
+    invalid: number;
+    route_rows: number;
+    default_rows: number;
+    pincodes: number;
+  };
+  results: RoutingRowResponse[];
+  errors: Array<{ row: number; column: string; message: string }>;
+  warnings: string[];
+  applied: {
+    batch_id: string;
+    points_created: number;
+    points_reused: number;
+    coverage_upserted: number;
+    coverage_removed: number;
+    pins_cleared: number;
+  } | null;
 };
 
 type RowResult = {
@@ -233,7 +290,18 @@ export async function POST(
     return;
   }
   const rows = incomingRows;
-  if (rows.length === 0) {
+  const routingIncoming = Array.isArray(body.routing_rows)
+    ? (body.routing_rows as RoutingImportRow[])
+    : [];
+  const routingProvided = routingIncoming.length > 0;
+  const routingMode = body.routing_mode === "replace" ? "replace" : "merge";
+  if (routingIncoming.length > MAX_IMPORT_ROWS) {
+    res.status(422).json({
+      message: `Import at most ${MAX_IMPORT_ROWS} pickup routing rows per file; split this file and import the rest separately.`,
+    } as never);
+    return;
+  }
+  if (rows.length === 0 && !routingProvided) {
     res.status(422).json({ message: "No rows supplied." } as never);
     return;
   }
@@ -279,7 +347,7 @@ export async function POST(
       : null;
   const [categories, sellers, channels] = await Promise.all([
     loadAll("product_category", ["id", "name"]),
-    loadAll("seller", ["id", "name", "stock_locations.id"], 200),
+    loadAll("seller", ["id", "name", "handle", "stock_locations.id"], 200),
     loadAll("sales_channel", ["id", "name", "is_disabled"], 100),
   ]);
 
@@ -318,6 +386,355 @@ export async function POST(
     pickupRegisterCache.set(sellerId, loaded);
     return loaded;
   };
+  const resolveSellerIdByRaw = (raw: unknown): string | null => {
+    const key = clean(raw).toLowerCase();
+    if (!key) return null;
+    return sellerIdByName.get(key) ?? sellerIdByLowerId.get(key) ?? null;
+  };
+
+  // ---- Optional pickup pincode routing import (companion CSV) ----
+  const routingProductDefaults = new Map<string, PickupAddressInput>();
+  let routingPlan: RoutingPlanResult | null = null;
+  const routingScopes = new Set<string>();
+  const sellerWideRoutingSellers = new Set<string>();
+  const routingEntries: BulkRoutingEntryInput[] = [];
+  const routingAffectedOffers: Array<{
+    sellerId: string;
+    sku: string;
+    productId: string;
+  }> = [];
+  const routingWarnings: string[] = [];
+  let routingAppliedSummary: {
+    batch_id: string;
+    points_created: number;
+    points_reused: number;
+    coverage_upserted: number;
+    coverage_removed: number;
+    pins_cleared: number;
+  } | null = null;
+
+  const buildRoutingResponse = (applyMode: boolean): RoutingResponse => {
+    if (!routingPlan) {
+      return {
+        provided: false,
+        mode: routingMode,
+        totals: {
+          rows: 0,
+          valid: 0,
+          invalid: 0,
+          route_rows: 0,
+          default_rows: 0,
+          pincodes: 0,
+        },
+        results: [],
+        errors: [],
+        warnings: [],
+        applied: null,
+      };
+    }
+    const results: RoutingRowResponse[] = routingPlan.rows.map((row) => {
+      const failed = row.errors.length > 0;
+      return {
+        row: row.line,
+        seller: row.sellerName,
+        seller_id: row.sellerId,
+        sku: row.sku ?? "",
+        service_pincodes: row.defaultRoute
+          ? ""
+          : compressPincodeRanges(row.pincodes),
+        pincodes: row.pincodes.length,
+        default_route: row.defaultRoute,
+        active: row.active,
+        pickup_point: row.address
+          ? `${row.address.point_name}, ${row.address.city} ${row.address.pincode}`
+          : "",
+        status: failed
+          ? "failed"
+          : applyMode && routingAppliedSummary
+            ? "applied"
+            : "ready",
+        errors: row.errors.map((issue) => issue.message),
+      };
+    });
+    const valid = routingPlan.rows.filter((row) => row.errors.length === 0).length;
+    return {
+      provided: true,
+      mode: routingMode,
+      totals: {
+        rows: routingPlan.rows.length,
+        valid,
+        invalid: routingPlan.rows.length - valid,
+        route_rows: routingPlan.routeRows,
+        default_rows: routingPlan.defaultRows,
+        pincodes: routingPlan.totalPincodes,
+      },
+      results,
+      errors: routingPlan.errors,
+      warnings: [...routingPlan.warnings, ...routingWarnings],
+      applied: applyMode ? routingAppliedSummary : null,
+    };
+  };
+
+  if (routingProvided) {
+    // Product CSV pickup addresses become SKU defaults when the SKU has pincode routing.
+    for (const row of rows) {
+      const modeCell = parseFulfilmentModeCell(row.fulfilment_mode);
+      if (modeCell.value === "delivery_only") continue;
+      if (!rowHasPickupCells(row)) continue;
+      const sku = clean(row.variant_sku).toUpperCase();
+      const sellerId = resolveSellerIdByRaw(row.seller);
+      if (!sku || !sellerId) continue;
+      const validated = validatePickupAddress({
+        point_name: row.pickup_point_name,
+        address_1: row.pickup_address_1,
+        address_2: row.pickup_address_2,
+        city: row.pickup_city,
+        state: row.pickup_state,
+        pincode: row.pickup_pincode,
+        phone: row.pickup_phone,
+        hours: row.pickup_hours,
+      });
+      if (!validated.value) continue;
+      routingProductDefaults.set(
+        routingScopeKey(sellerId, sku),
+        validated.value,
+      );
+    }
+    const routingOffers = await loadAll(
+      "offer",
+      ["id", "sku", "seller_id", "product_id"],
+      500,
+    );
+    // SKUs created by the product CSV in this same upload do not have an offer
+    // yet (offers are provisioned on Apply), so treat those product rows as known
+    // seller SKUs for routing validation.
+    const productRowOffers = rows
+      .map((row) => {
+        const sku = clean(row.variant_sku).toUpperCase();
+        const sellerId = resolveSellerIdByRaw(row.seller);
+        return sku && sellerId
+          ? { sku, seller_id: sellerId, product_id: null as string | null }
+          : null;
+      })
+      .filter(
+        (entry): entry is { sku: string; seller_id: string; product_id: null } =>
+          Boolean(entry),
+      );
+    routingPlan = validateRoutingRows({
+      rows: routingIncoming,
+      sellers: (sellers ?? []).map((seller: any) => ({
+        id: String(seller.id),
+        name: String(seller.name ?? seller.id),
+        handle: seller.handle ?? null,
+      })),
+      offers: [
+        ...(routingOffers ?? []).map((offer: any) => ({
+          sku: offer.sku ?? null,
+          seller_id: offer.seller_id ?? null,
+          product_id: offer.product_id ?? null,
+        })),
+        ...productRowOffers,
+      ],
+      productDefaults: routingProductDefaults,
+    });
+
+    if (mode === "apply" && routingPlan.errors.length > 0) {
+      res.status(422).json({
+        message:
+          "Pickup pincode routing has errors - fix the routing CSV and run Validate again before importing.",
+        routing: buildRoutingResponse(false),
+      } as never);
+      return;
+    }
+
+    const validRoutingRows = routingPlan.rows.filter(
+      (row) => row.errors.length === 0 && row.sellerId && row.address,
+    );
+    for (const row of validRoutingRows) {
+      if (row.sku) {
+        routingScopes.add(routingScopeKey(row.sellerId as string, row.sku));
+      } else {
+        sellerWideRoutingSellers.add(row.sellerId as string);
+      }
+    }
+
+    for (const offer of routingOffers ?? []) {
+      const sellerId = clean(offer?.seller_id);
+      const sku = clean(offer?.sku).toUpperCase();
+      const productId = clean(offer?.product_id);
+      if (!sellerId || !sku || !productId) continue;
+      if (
+        routingScopes.has(routingScopeKey(sellerId, sku)) ||
+        sellerWideRoutingSellers.has(sellerId)
+      ) {
+        routingAffectedOffers.push({ sellerId, sku, productId });
+      }
+    }
+    let productMetadataById = new Map<
+      string,
+      Record<string, unknown> | null
+    >();
+    if (routingAffectedOffers.length > 0) {
+      const productRows = await loadAll("product", ["id", "metadata"], 500);
+      productMetadataById = new Map(
+        (productRows ?? []).map((product: any) => [
+          String(product.id),
+          (product.metadata ?? null) as Record<string, unknown> | null,
+        ]),
+      );
+    }
+
+    type DefaultPlan = {
+      active: boolean;
+      address?: PickupAddressInput;
+      pointId?: string;
+    };
+    const defaults = new Map<string, DefaultPlan>();
+    for (const row of validRoutingRows) {
+      if (!row.defaultRoute) continue;
+      defaults.set(`${row.sellerId}|${row.sku ?? "*"}`, {
+        active: row.active,
+        address: row.address as PickupAddressInput,
+      });
+    }
+    for (const [scopeKey, address] of routingProductDefaults) {
+      const separator = scopeKey.indexOf("|");
+      const sellerId = scopeKey.slice(0, separator);
+      const sku = scopeKey.slice(separator + 1);
+      if (
+        !routingScopes.has(scopeKey) &&
+        !sellerWideRoutingSellers.has(sellerId)
+      ) {
+        continue;
+      }
+      if (defaults.has(`${sellerId}|${sku}`)) continue;
+      defaults.set(`${sellerId}|${sku}`, { active: true, address });
+    }
+    for (const offer of routingAffectedOffers) {
+      const scopeKey = routingScopeKey(offer.sellerId, offer.sku);
+      if (defaults.has(scopeKey)) continue;
+      const metadata = productMetadataById.get(offer.productId) ?? null;
+      const parsed = parseProductFulfilmentMetadata(metadata);
+      const pinId = parsed.ok
+        ? parsed.config.pickup_point_by_seller[offer.sellerId]
+        : undefined;
+      if (!pinId) continue;
+      let pinActive = false;
+      try {
+        const register = await pickupPointsForSeller(offer.sellerId);
+        pinActive = register.points.some(
+          (point) =>
+            point.id === pinId &&
+            point.active === true &&
+            point.seller_id === offer.sellerId,
+        );
+      } catch {
+        pinActive = false;
+      }
+      if (pinActive) {
+        defaults.set(scopeKey, { active: true, pointId: pinId });
+      }
+    }
+
+    for (const row of validRoutingRows) {
+      if (row.defaultRoute) continue;
+      const address = row.address as PickupAddressInput;
+      routingEntries.push({
+        seller_id: row.sellerId as string,
+        sku: row.sku,
+        pincodes: row.pincodes,
+        active: row.active,
+        address: {
+          point_name: address.point_name,
+          address_1: address.address_1,
+          address_2: address.address_2,
+          city: address.city,
+          state: address.state,
+          pincode: address.pincode,
+          phone: address.phone,
+          hours: address.hours,
+        },
+      });
+    }
+    for (const [scopeKey, plan] of defaults) {
+      const separator = scopeKey.indexOf("|");
+      const sellerId = scopeKey.slice(0, separator);
+      const skuOrStar = scopeKey.slice(separator + 1);
+      routingEntries.push({
+        seller_id: sellerId,
+        sku: skuOrStar === "*" ? null : skuOrStar,
+        pincodes: [],
+        active: plan.active,
+        ...(plan.address
+          ? {
+              address: {
+                point_name: plan.address.point_name,
+                address_1: plan.address.address_1,
+                address_2: plan.address.address_2,
+                city: plan.address.city,
+                state: plan.address.state,
+                pincode: plan.address.pincode,
+                phone: plan.address.phone,
+                hours: plan.address.hours,
+              },
+            }
+          : { point_id: plan.pointId ?? null }),
+      });
+    }
+
+    if (mode === "apply" && routingEntries.length > 0) {
+      try {
+        const applied = await bulkUpsertPickupRouting(
+          {
+            mode: routingMode,
+            sellers: [
+              ...new Set([
+                ...routingPlan.sellerIds,
+                ...sellerWideRoutingSellers,
+              ]),
+            ],
+            entries: routingEntries,
+            rows_total: routingIncoming.length,
+            rows_error: 0,
+            filename: clean(body.routing_filename) || null,
+            sha256: clean(body.routing_sha256) || null,
+            source: "product_import",
+          },
+          actorId,
+        );
+        routingAppliedSummary = {
+          batch_id: applied.batch_id,
+          points_created: applied.points_created,
+          points_reused: applied.points_reused,
+          coverage_upserted: applied.coverage_upserted,
+          coverage_removed: applied.coverage_removed,
+          pins_cleared: 0,
+        };
+      } catch (error) {
+        const failure = error as Error & { statusCode?: number };
+        res.status(failure.statusCode === 422 ? 422 : 502).json({
+          message: `Pickup pincode routing could not be applied: ${failure.message}`,
+          routing: buildRoutingResponse(false),
+        } as never);
+        return;
+      }
+    }
+  }
+
+  const routingActiveFor = (
+    sellerId: string | null,
+    sku: string,
+  ): { active: boolean; sellerId: string | null } => {
+    if (!routingProvided || !sellerId || !sku) {
+      return { active: false, sellerId: null };
+    }
+    const normalizedSku = sku.trim().toUpperCase();
+    const active =
+      routingScopes.has(routingScopeKey(sellerId, normalizedSku)) ||
+      sellerWideRoutingSellers.has(sellerId);
+    return { active, sellerId: active ? sellerId : null };
+  };
+
   const fulfilmentModeClaims = new Map<
     string,
     { signature: ProductFulfilmentMode; row: number }
@@ -457,6 +874,18 @@ export async function POST(
         filters: { sku },
         pagination: { take: 50, skip: 0 },
       });
+      const rowSellerCandidate =
+        resolveSellerIdByRaw(row.seller) ??
+        snapshot.variantOffers.find(
+          (offer) =>
+            clean(offer.sku).toUpperCase() === sku.trim().toUpperCase(),
+        )?.sellerId ??
+        snapshot.variantOffers[0]?.sellerId ??
+        snapshot.variants.find(
+          (variant) => variant.id === snapshot.variantId,
+        )?.sellerId ??
+        null;
+      const rowRouting = routingActiveFor(rowSellerCandidate, sku);
       const context: UpdatePlanContext = {
         categoryIdByName,
         sellerIdByName,
@@ -468,6 +897,8 @@ export async function POST(
         offerSellerIdsForSku: new Set(
           (offerRowsForSku ?? []).map((offer: any) => String(offer.seller_id)),
         ),
+        routingActive: rowRouting.active,
+        routingSellerId: rowRouting.sellerId,
       };
       const requestedVideoUrl = clean(row.video_url);
       const currentVariantVideo =
@@ -485,7 +916,10 @@ export async function POST(
           errors.push((error as Error).message);
         }
       }
-      if (rowNeedsPickupRegister(row, snapshot.fulfilment?.mode ?? "both")) {
+      if (
+        !rowRouting.active &&
+        rowNeedsPickupRegister(row, snapshot.fulfilment?.mode ?? "both")
+      ) {
         const sellerRawForPickup = clean(row.seller);
         const requestedSellerForPickup = sellerRawForPickup
           ? sellerIdByName.get(sellerRawForPickup.toLowerCase()) ??
@@ -558,7 +992,9 @@ export async function POST(
           const pins = { ...currentFulfilment.pickup_point_by_seller };
           if (fulfilmentPlan.assignmentSellerId) {
             const pinSeller = fulfilmentPlan.assignmentSellerId;
-            if (fulfilmentPlan.matchedPointId) {
+            if (fulfilmentPlan.routingActive) {
+              delete pins[pinSeller];
+            } else if (fulfilmentPlan.matchedPointId) {
               pins[pinSeller] = fulfilmentPlan.matchedPointId;
             } else if (fulfilmentPlan.pendingAddress) {
               pins[pinSeller] = PENDING_PICKUP_POINT;
@@ -584,13 +1020,18 @@ export async function POST(
               sku: variant.sku,
             })),
           );
-          const readinessErrors = await pickupReadinessErrors({
-            mode: "pickup_only",
-            pins,
-            sellers: sellersForReadiness,
-            actorId,
-          });
-          errors.push(...readinessErrors);
+          // In validate mode the routing CSV has not been written to the pickup
+          // register yet; apply writes coverage before the row loop so the real
+          // readiness check runs against the register.
+          if (!(mode === "validate" && fulfilmentPlan.routingActive)) {
+            const readinessErrors = await pickupReadinessErrors({
+              mode: "pickup_only",
+              pins,
+              sellers: sellersForReadiness,
+              actorId,
+            });
+            errors.push(...readinessErrors);
+          }
         }
       }
       if (plan.sellerChange && errors.length === 0) {
@@ -845,7 +1286,8 @@ export async function POST(
 
     // Fulfilment columns for a new product (defaults to both when blank).
     let createPickupPoints: PickupPointRecord[] = [];
-    if (sellerId && rowNeedsPickupRegister(row, "both")) {
+    const createRouting = sellerId ? routingActiveFor(sellerId, sku) : { active: false, sellerId: null };
+    if (sellerId && !createRouting.active && rowNeedsPickupRegister(row, "both")) {
       try {
         createPickupPoints = (await pickupPointsForSeller(sellerId)).points;
       } catch (error) {
@@ -857,24 +1299,30 @@ export async function POST(
       sellerId: sellerId ?? null,
       current: null,
       points: createPickupPoints,
+      routingActive: createRouting.active,
+      routingSellerId: createRouting.sellerId,
     });
     for (const message of createFulfilmentPlan.errors) {
       if (!errors.includes(message)) errors.push(message);
     }
     if (errors.length === 0 && createFulfilmentPlan.effectiveMode === "pickup_only") {
       const pins: Record<string, string> = {};
-      if (sellerId && createFulfilmentPlan.matchedPointId) {
-        pins[sellerId] = createFulfilmentPlan.matchedPointId;
-      } else if (sellerId && createFulfilmentPlan.pendingAddress) {
-        pins[sellerId] = PENDING_PICKUP_POINT;
+      if (sellerId && !createFulfilmentPlan.routingActive) {
+        if (createFulfilmentPlan.matchedPointId) {
+          pins[sellerId] = createFulfilmentPlan.matchedPointId;
+        } else if (createFulfilmentPlan.pendingAddress) {
+          pins[sellerId] = PENDING_PICKUP_POINT;
+        }
       }
-      const readinessErrors = await pickupReadinessErrors({
-        mode: "pickup_only",
-        pins,
-        sellers: sellerId ? [{ seller_id: sellerId, skus: sku ? [sku] : [] }] : [],
-        actorId,
-      });
-      errors.push(...readinessErrors);
+      if (!(mode === "validate" && createFulfilmentPlan.routingActive)) {
+        const readinessErrors = await pickupReadinessErrors({
+          mode: "pickup_only",
+          pins,
+          sellers: sellerId ? [{ seller_id: sellerId, skus: sku ? [sku] : [] }] : [],
+          actorId,
+        });
+        errors.push(...readinessErrors);
+      }
     }
 
     if (sku) {
@@ -1050,6 +1498,71 @@ export async function POST(
     }
   }
 
+  // Clear single product pins for every existing SKU × seller now governed by
+  // pincode routing (default coverage rows were written before the row loop).
+  if (
+    mode === "apply" &&
+    routingProvided &&
+    routingPlan &&
+    routingPlan.errors.length === 0 &&
+    routingAppliedSummary &&
+    routingAffectedOffers.length > 0
+  ) {
+    const affectedByProduct = new Map<string, Set<string>>();
+    for (const offer of routingAffectedOffers) {
+      const set = affectedByProduct.get(offer.productId) ?? new Set<string>();
+      set.add(offer.sellerId);
+      affectedByProduct.set(offer.productId, set);
+    }
+    let pinsCleared = 0;
+    for (const [productId, sellerIds] of affectedByProduct) {
+      try {
+        const { data: productData } = await query.graph({
+          entity: "product",
+          fields: ["id", "metadata"],
+          filters: { id: productId },
+          pagination: { take: 1, skip: 0 },
+        });
+        const product = (productData ?? [])[0] as
+          | { id?: string; metadata?: Record<string, unknown> | null }
+          | undefined;
+        if (!product) continue;
+        const metadata = (product.metadata ?? {}) as Record<string, unknown>;
+        const parsed = parseProductFulfilmentMetadata(metadata);
+        if (!parsed.ok) continue;
+        const pins = { ...parsed.config.pickup_point_by_seller };
+        let changed = false;
+        for (const sellerId of sellerIds) {
+          if (pins[sellerId]) {
+            delete pins[sellerId];
+            changed = true;
+            pinsCleared += 1;
+          }
+        }
+        if (!changed) continue;
+        await updateProductsWorkflow(req.scope).run({
+          input: {
+            selector: { id: productId },
+            update: {
+              metadata: {
+                ...metadata,
+                [PRODUCT_FULFILMENT_METADATA_KEY]: serializeProductFulfilmentConfig({
+                  ...parsed.config,
+                  pickup_point_by_seller: pins,
+                }),
+              },
+            },
+          },
+        } as never);
+      } catch (error) {
+        routingWarnings.push(
+          `Could not clear single pickup pin on product ${productId}: ${(error as Error).message}`,
+        );
+      }
+    }
+    routingAppliedSummary = { ...routingAppliedSummary, pins_cleared: pinsCleared };
+  }
+
   const created = results.filter((row) => row.status === "created").length;
   const updated = results.filter((row) => row.status === "updated").length;
   const ready = results.filter((row) => row.status === "ready").length;
@@ -1058,5 +1571,6 @@ export async function POST(
     mode,
     totals: { rows: results.length, created, updated, ready, failed },
     results,
+    ...(routingProvided ? { routing: buildRoutingResponse(mode === "apply") } : {}),
   } as never);
 }

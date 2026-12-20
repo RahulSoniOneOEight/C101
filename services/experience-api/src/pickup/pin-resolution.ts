@@ -1,5 +1,6 @@
 import type { PickupPoint, PickupResolution } from "../store/pickup-store.js";
 import type { PickupCoverageMode } from "./coverage-mode.js";
+import type { PickupCoverageSource } from "./coverage-precedence.js";
 
 /**
  * Pickup decision with an optional product-level pickup-point pin.
@@ -28,7 +29,7 @@ export type PinnedPickupDecision =
   | {
       action: "point";
       point: PickupPoint;
-      source: "product" | "exact" | "pincode_default" | "seller_default";
+      source: "product" | PickupCoverageSource;
       batchId: string | null;
     }
   | { action: "legacy" }
