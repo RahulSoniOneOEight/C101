@@ -112,7 +112,10 @@ export function CheckoutForm({
   const [postalCode, setPostalCode] = useState("302001");
   const [city, setCity] = useState("Jaipur");
   const [quote, setQuote] = useState<QuoteState>({ status: "idle" });
-  const codAllowed = quote.status === "ready" ? quote.data.cod_allowed !== false : true;
+  const quoteReady = quote.status === "ready";
+  // Fail closed: COD/pay-at-pickup stays unavailable until a fresh quote explicitly allows it.
+  const codAllowed = quoteReady && quote.data.cod_allowed === true;
+  const quoteCodBlocked = quoteReady && quote.data.cod_allowed !== true;
   const [promoDraft, setPromoDraft] = useState("");
   const [appliedPromo, setAppliedPromo] = useState("");
   const [promoError, setPromoError] = useState("");
@@ -261,10 +264,12 @@ export function CheckoutForm({
     if (!cartChannel) setQuote({ status: "idle" });
   }, [cartChannel]);
 
-  // If any cart line disallows COD, keep the buyer on prepaid instead of COD.
+  // If a ready quote reports that a cart line disallows COD, keep the buyer on
+  // prepaid instead of COD. Loading/error states do not reset the choice; the
+  // COD option and submit stay gated fail-closed until a quote allows it again.
   useEffect(() => {
-    if (!codAllowed && paymentMethod === "cod") setPaymentMethod("razorpay");
-  }, [codAllowed, paymentMethod]);
+    if (quoteCodBlocked && paymentMethod === "cod") setPaymentMethod("razorpay");
+  }, [quoteCodBlocked, paymentMethod]);
 
   const quoted = quote.status === "ready" ? quote.data : null;
   const singleSeller =
@@ -286,7 +291,7 @@ export function CheckoutForm({
   const pickupBlockedMessage =
     pickupBlockedServerMessage ??
     unavailableModes.pickup ??
-    (!codAllowed
+    (quoteCodBlocked
       ? "Cash or UPI at pickup is not available for a product in this cart."
       : null);
   const quotedDeliveryEligible = quoted
@@ -1203,6 +1208,8 @@ export function CheckoutForm({
                 </div>
                 <span className="status-pill">Selected</span>
               </div>
+            ) : quote.status === "loading" || quote.status === "idle" ? (
+              <p className="field-hint">Checking cash-on-delivery availability…</p>
             ) : (
               <p className="field-hint" role="alert" data-testid="cod-unavailable-reason">
                 Cash on delivery is not available for a product in this cart.
@@ -1220,10 +1227,21 @@ export function CheckoutForm({
           )}
         </div>
 
-        {fulfilment === "delivery" && !codAllowed && paymentMode === "provider" ? (
+        {fulfilment === "delivery" &&
+        paymentMode === "provider" &&
+        quoteReady &&
+        !codAllowed ? (
           <p className="field-hint" data-testid="cod-unavailable-reason">
             Cash on delivery is not available for a product in this cart. Pay online with
             Razorpay instead.
+          </p>
+        ) : null}
+        {fulfilment === "delivery" &&
+        paymentMode === "provider" &&
+        quote.status === "error" ? (
+          <p className="field-hint" data-testid="cod-unavailable-reason">
+            Cash on delivery availability could not be confirmed. Pay online with Razorpay
+            instead.
           </p>
         ) : null}
         {state.status === "error" ? (

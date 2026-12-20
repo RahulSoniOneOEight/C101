@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import pg from "pg";
+import { samePickupLocation } from "./pickup-location.js";
 
 export type PickupPoint = {
   id: string;
@@ -358,26 +359,35 @@ export class PickupStore {
   /**
    * Create a new seller-scoped pickup point for Product Studio / CSV address edits.
    *
-   * Idempotent per (seller_id, idempotency_key): a retry with the same key and the
-   * same address returns the existing point; the same key with a different payload
-   * is a conflict. Never edits a shared point in place.
+   * Idempotent per (seller_id, idempotency_key): the key is derived from location
+   * identity (address, city, state, pincode), not name/phone/hours. A retry or
+   * concurrent request for the same seller location returns the existing active
+   * point; a previously deactivated studio point at the same location is revived
+   * with the newly validated contact details; a different location is a conflict.
+   * Never edits a shared ops-imported point in place.
    */
   async createStudioPoint(
     input: StudioPickupPointInput,
   ): Promise<{ point: PickupPoint; created: boolean }> {
     await this.ensureReady();
     const client = await this.pool.connect();
-    const contentMatches = (row: Record<string, unknown>): boolean =>
-      text(row.name) === input.name &&
-      text(row.address_1) === input.address1 &&
-      nullableText(row.address_2) === input.address2 &&
-      text(row.city) === input.city &&
-      text(row.state) === input.state &&
-      text(row.pincode) === input.pincode &&
-      nullableText(row.phone) === input.phone &&
-      text(row.hours) === input.hours &&
-      row.active === true &&
-      text(row.origin) === "studio";
+    const sameLocation = (row: Record<string, unknown>): boolean =>
+      samePickupLocation(
+        {
+          address_1: text(row.address_1),
+          address_2: nullableText(row.address_2),
+          city: text(row.city),
+          state: text(row.state),
+          pincode: text(row.pincode),
+        },
+        {
+          address_1: input.address1,
+          address_2: input.address2,
+          city: input.city,
+          state: input.state,
+          pincode: input.pincode,
+        },
+      );
     const conflict = () =>
       Object.assign(
         new Error(
@@ -385,6 +395,25 @@ export class PickupStore {
         ),
         { code: "pickup-point-conflict" },
       );
+    const settleExisting = async (
+      row: Record<string, unknown>,
+    ): Promise<{ point: PickupPoint; created: boolean }> => {
+      if (!sameLocation(row)) throw conflict();
+      if (row.active === true) {
+        return { point: normalizePoint(row), created: false };
+      }
+      const revived = await client.query(
+        `UPDATE pickup_point
+            SET active = true, name = $2, phone = $3, hours = $4
+          WHERE id = $1
+          RETURNING *`,
+        [row.id, input.name, input.phone, input.hours],
+      );
+      return {
+        point: normalizePoint((revived.rows[0] ?? row) as Record<string, unknown>),
+        created: false,
+      };
+    };
     try {
       await client.query("BEGIN");
       const existing = await client.query(
@@ -395,9 +424,9 @@ export class PickupStore {
       );
       const existingRow = existing.rows[0] as Record<string, unknown> | undefined;
       if (existingRow) {
-        if (!contentMatches(existingRow)) throw conflict();
+        const settled = await settleExisting(existingRow);
         await client.query("COMMIT");
-        return { point: normalizePoint(existingRow), created: false };
+        return settled;
       }
 
       let inserted: Record<string, unknown> | undefined;
@@ -443,9 +472,9 @@ export class PickupStore {
         );
         const racedRow = raced.rows[0] as Record<string, unknown> | undefined;
         if (racedRow) {
-          if (!contentMatches(racedRow)) throw conflict();
+          const settled = await settleExisting(racedRow);
           await client.query("COMMIT");
-          return { point: normalizePoint(racedRow), created: false };
+          return settled;
         }
       }
       if (!inserted) {

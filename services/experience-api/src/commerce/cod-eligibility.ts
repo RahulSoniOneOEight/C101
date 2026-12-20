@@ -7,6 +7,7 @@ export type CodOfferLike = {
 };
 
 export type CodCartItemLike = {
+  product_id?: string | null;
   variant_id?: string | null;
   seller_id?: string | null;
   metadata?: { offer_id?: string } | null;
@@ -52,6 +53,28 @@ export function findCartItemOffer<T extends CodOfferLike>(
   return candidates.length === 1 ? candidates[0] : null;
 }
 
+export type ResolvedCodCartLine = {
+  item: CodCartItemLike;
+  offer: CodOfferLike | null;
+  /** Seller resolved from the offer (including unique variant fallback) or the line. */
+  sellerId: string | null;
+};
+
+/** Resolve every cart line through the same offer lookup used for COD eligibility. */
+export function resolveCartCodLines(input: {
+  items: CodCartItemLike[];
+  offers: CodOfferLike[];
+}): ResolvedCodCartLine[] {
+  return input.items.map((item) => {
+    const offer = findCartItemOffer(item, input.offers);
+    const offerSeller =
+      typeof offer?.seller_id === "string" && offer.seller_id ? offer.seller_id : null;
+    const itemSeller =
+      typeof item.seller_id === "string" && item.seller_id ? item.seller_id : null;
+    return { item, offer, sellerId: offerSeller ?? itemSeller };
+  });
+}
+
 /**
  * COD (including cash/UPI at pickup) is allowed only when every cart line resolves
  * to a seller offer and that offer allows it. A single disallowed or unresolved line
@@ -62,9 +85,8 @@ export function cartAllowsCod(input: {
   offers: CodOfferLike[];
 }): boolean {
   if (input.items.length === 0) return true;
-  for (const item of input.items) {
-    const offer = findCartItemOffer(item, input.offers);
-    if (!offer || !offerAllowsCod(offer)) return false;
+  for (const line of resolveCartCodLines(input)) {
+    if (!line.offer || !offerAllowsCod(line.offer)) return false;
   }
   return true;
 }

@@ -41,6 +41,7 @@ import { decodeSpecificationsCell, decodeTagsCell } from "../../../../lib/produc
 import { hasPermission } from "../../../../lib/rbac";
 import {
   PENDING_PICKUP_POINT,
+  parseFulfilmentModeCell,
   type ProductFulfilmentMode,
 } from "../../../../lib/product-fulfilment";
 import {
@@ -118,6 +119,16 @@ const PICKUP_ROW_KEYS = [
 
 function rowHasPickupCells(row: ImportRow): boolean {
   return PICKUP_ROW_KEYS.some((key) => clean(row[key]));
+}
+
+/**
+ * Only rows that actually need pickup address resolution query the pickup
+ * register. `delivery_only` ignores pickup cells and never needs it.
+ */
+function rowNeedsPickupRegister(row: ImportRow): boolean {
+  if (!rowHasPickupCells(row)) return false;
+  const mode = parseFulfilmentModeCell(row.fulfilment_mode);
+  return !mode.error && mode.value !== "delivery_only";
 }
 
 function groupSellerSkus(
@@ -469,7 +480,7 @@ export async function POST(
           errors.push((error as Error).message);
         }
       }
-      if (clean(row.fulfilment_mode) || rowHasPickupCells(row)) {
+      if (rowNeedsPickupRegister(row)) {
         const sellerRawForPickup = clean(row.seller);
         const requestedSellerForPickup = sellerRawForPickup
           ? sellerIdByName.get(sellerRawForPickup.toLowerCase()) ??
@@ -829,7 +840,7 @@ export async function POST(
 
     // Fulfilment columns for a new product (defaults to both when blank).
     let createPickupPoints: PickupPointRecord[] = [];
-    if (sellerId && (clean(row.fulfilment_mode) || rowHasPickupCells(row))) {
+    if (sellerId && rowNeedsPickupRegister(row)) {
       try {
         createPickupPoints = (await pickupPointsForSeller(sellerId)).points;
       } catch (error) {

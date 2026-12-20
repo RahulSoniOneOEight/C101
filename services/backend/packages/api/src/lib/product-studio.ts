@@ -2209,22 +2209,23 @@ type PreparedStudioFulfilment = {
 };
 
 function pickupAddressIdempotencyKey(
-  productId: string,
   sellerId: string,
   address: ValidatedPickupAddress,
 ): string {
+  // Location identity only (name/phone/hours are not part of identity), and not
+  // scoped by product, so concurrent imports of the same seller location converge
+  // on one pickup point instead of creating duplicates.
+  const normalize = (value: string | null | undefined) =>
+    String(value ?? "").trim().replace(/\s+/g, " ").toLowerCase();
   const canonical = JSON.stringify([
-    address.point_name,
-    address.address_1,
-    address.address_2,
-    address.city,
-    address.state,
-    address.pincode,
-    address.phone,
-    address.hours,
+    normalize(address.address_1),
+    normalize(address.address_2),
+    normalize(address.city),
+    normalize(address.state),
+    normalize(address.pincode),
   ]);
   const digest = createHash("sha256").update(canonical).digest("hex").slice(0, 24);
-  return `studio:${productId}:${sellerId}:${digest}`;
+  return `studio:${sellerId}:${digest}`;
 }
 
 function sellerSkusForPayloadOrExisting(
@@ -2433,7 +2434,6 @@ async function prepareStudioFulfilment(input: {
 }
 
 async function createPendingPickupPoint(input: {
-  productId: string;
   pending: { sellerId: string; address: ValidatedPickupAddress };
   actorId: string;
 }): Promise<PickupPointRecord> {
@@ -2448,11 +2448,7 @@ async function createPendingPickupPoint(input: {
     const result = await createStudioPickupPoint(
       {
         seller_id: sellerId,
-        idempotency_key: pickupAddressIdempotencyKey(
-          input.productId,
-          sellerId,
-          address,
-        ),
+        idempotency_key: pickupAddressIdempotencyKey(sellerId, address),
         point_name: address.point_name,
         address_1: address.address_1,
         address_2: address.address_2,
@@ -2622,7 +2618,6 @@ export async function saveStudioProduct(
     try {
       if (preparedFulfilment?.pending) {
         const point = await createPendingPickupPoint({
-          productId: created.id,
           pending: preparedFulfilment.pending,
           actorId,
         });
@@ -2903,7 +2898,6 @@ export async function saveStudioProduct(
     if (preparedUpdateFulfilment?.pending) {
       const pending = preparedUpdateFulfilment.pending;
       const point = await createPendingPickupPoint({
-        productId,
         pending,
         actorId,
       });

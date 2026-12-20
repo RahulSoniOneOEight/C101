@@ -1,5 +1,10 @@
 import { describe, expect, it } from "bun:test";
-import { cartAllowsCod, findCartItemOffer, offerAllowsCod } from "./cod-eligibility.js";
+import {
+  cartAllowsCod,
+  findCartItemOffer,
+  offerAllowsCod,
+  resolveCartCodLines,
+} from "./cod-eligibility.js";
 
 describe("COD eligibility per offer", () => {
   it("defaults missing offer metadata to COD allowed", () => {
@@ -88,5 +93,22 @@ describe("COD eligibility per offer", () => {
     expect(
       findCartItemOffer({ variant_id: "var_a", seller_id: null, metadata: null }, multiSeller),
     ).toBeNull();
+  });
+
+  it("resolves fallback-resolved offers into seller policy sellers", () => {
+    const offers = [
+      { id: "offer_a", variant_id: "var_a", seller_id: "sel_1", metadata: { cod_allowed: true } },
+      { id: "offer_c", variant_id: "var_c", seller_id: "sel_2", metadata: {} },
+    ];
+    const lines = resolveCartCodLines({
+      items: [
+        // No offer_id and no seller_id: unique variant fallback still resolves seller sel_1.
+        { variant_id: "var_a", seller_id: null, metadata: null },
+        { variant_id: "var_c", seller_id: "sel_2", metadata: { offer_id: "offer_c" } },
+      ],
+      offers,
+    });
+    expect(lines.map((line) => line.sellerId)).toEqual(["sel_1", "sel_2"]);
+    expect(lines[0].offer?.id).toBe("offer_a");
   });
 });

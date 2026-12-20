@@ -288,6 +288,12 @@ describe("CSV fulfilment row planner", () => {
     expect(exportedMatch.errors).toEqual([]);
     expect(exportedMatch.informationalOnly).toBe(true);
     expect(exportedMatch.saveInput).toBeNull();
+    // Informational rows still claim mode and pin so conflicting sibling rows
+    // (for example delivery_only on another variant) are caught at Validate.
+    expect(exportedMatch.modeSignature).toBe("both");
+    expect(exportedMatch.assignmentSellerId).toBe("sel_1");
+    expect(exportedMatch.pickupSignature).toContain('"action":"link"');
+    expect(exportedMatch.pickupSignature).toContain('"pointId":"pp_1"');
 
     const changed = planFulfilmentRow({
       row: {
@@ -489,6 +495,10 @@ describe("existing SKU planner fulfilment integration", () => {
     expect(parseCodAllowedFlag("no").value).toBe(false);
     expect(parseCodAllowedFlag("").value).toBeNull();
     expect(parseCodAllowedFlag("maybe").error).toContain("cod_allowed");
+    // Contract is strictly yes/no; boolean/numeric aliases are rejected.
+    for (const alias of ["true", "false", "1", "0", "y", "n"]) {
+      expect(parseCodAllowedFlag(alias).error).toContain("must be yes or no");
+    }
 
     const off = planExistingSkuUpdate(
       { variant_sku: "SKU-1", cod_allowed: "no" },
@@ -515,6 +525,39 @@ describe("existing SKU planner fulfilment integration", () => {
       ctx(),
     );
     expect(invalid.errors.join(" ")).toContain("cod_allowed");
+
+    // Blank cod_allowed on an existing offer means "keep current", not reset to yes.
+    const keepCurrent = planExistingSkuUpdate(
+      { variant_sku: "SKU-1" },
+      snapshot({ variantOffers: [offer({ codAllowed: false })] }),
+      ctx(),
+    );
+    expect(keepCurrent.errors).toEqual([]);
+    expect(keepCurrent.codAllowed).toBeNull();
+  });
+
+  it("gives conflicting sibling-row plans different fulfilment signatures", () => {
+    const sameProductPinned = current({
+      mode: "both",
+      pickup_point_by_seller: { sel_1: "pp_1" },
+    });
+    const retainBoth = planExistingSkuUpdate(
+      { variant_sku: "SKU-1", fulfilment_mode: "both", ...mainStoreAddress },
+      snapshot({ fulfilment: sameProductPinned, pickupPoints: [point()] }),
+      ctx(),
+    );
+    const toDeliveryOnly = planExistingSkuUpdate(
+      { variant_sku: "SKU-1", fulfilment_mode: "delivery_only" },
+      snapshot({ fulfilment: sameProductPinned, pickupPoints: [point()] }),
+      ctx(),
+    );
+    expect(retainBoth.errors).toEqual([]);
+    expect(toDeliveryOnly.errors).toEqual([]);
+    expect(retainBoth.fulfilmentPlan?.modeSignature).toBe("both");
+    expect(toDeliveryOnly.fulfilmentPlan?.modeSignature).toBe("delivery_only");
+    expect(retainBoth.fulfilmentPlan?.pickupSignature).not.toBe(
+      toDeliveryOnly.fulfilmentPlan?.pickupSignature,
+    );
   });
 });
 
@@ -605,5 +648,98 @@ describe("master export fulfilment columns", () => {
     expect(csv.split("\n")[0]).toContain("cod_allowed");
     expect(csv.split("\n")[0]).not.toContain("pickup_address_action");
     expect(csv.split("\n")[0]).not.toContain("pickup_point_code");
+  });
+
+  it("leaves legacy unpinned both rows blank so the exported master round-trips Validate", () => {
+    const data: MasterBulkData = {
+      products: [
+        {
+          id: "prod_legacy",
+          title: "Legacy Product",
+          status: "published",
+          metadata: {
+            buildkart_fulfilment: {
+              version: 1,
+              mode: "both",
+              pickup_point_by_seller: {},
+            },
+          },
+          categories: [{ id: "cat_1", name: "Cement" }],
+          tags: [],
+          sales_channels: [{ id: "ch_1", name: "Default Sales Channel" }],
+        },
+      ],
+      attributes: [],
+      variants: [
+        { id: "variant_1", product_id: "prod_legacy", title: "Default", sku: "SKU-LEGACY", metadata: {} },
+        { id: "variant_2", product_id: "prod_legacy", title: "No offer", sku: "SKU-NOOFFER", metadata: {} },
+      ],
+      offers: [
+        {
+          id: "offer_1",
+          product_id: "prod_legacy",
+          variant_id: "variant_1",
+          seller_id: "sel_1",
+          sku: "SKU-LEGACY",
+          metadata: {},
+          prices: [{ amount: 9000, currency_code: "inr", min_quantity: null }],
+        },
+      ],
+      sellerNames: new Map([["sel_1", "Seller One"]]),
+      b2bLists: new Map(),
+      stock: {
+        locationBySeller: new Map([["sel_1", "loc_1"]]),
+        itemBySku: new Map([["SKU-LEGACY", "iitem_1"]]),
+        levelByItemLocation: new Map([["iitem_1:loc_1", 5]]),
+      },
+      readiness: new Map(),
+      pickupPoints: [],
+    };
+    const rows = buildMasterRows(data);
+    expect(rows).toHaveLength(2);
+    for (const row of rows) {
+      expect(row.fulfilment_mode).toBe("");
+      expect(row.pickup_point_name).toBe("");
+      expect(row.pickup_address_1).toBe("");
+    }
+    // Re-importing the exported row leaves the existing product untouched and valid.
+    const plan = planFulfilmentRow({
+      row: rows[0] as Record<string, string>,
+      sellerId: "sel_1",
+      current: current({ mode: "both", pickup_point_by_seller: {} }),
+      points: [],
+    });
+    expect(plan.errors).toEqual([]);
+    expect(plan.provided).toBe(false);
+    expect(plan.saveInput).toBeNull();
+    // With a pinned pickup point the exported row restores both mode + address
+    // and is informational only on re-import.
+    const pinnedRows = buildMasterRows({
+      ...data,
+      products: [
+        {
+          ...data.products[0],
+          metadata: {
+            buildkart_fulfilment: {
+              version: 1,
+              mode: "both",
+              pickup_point_by_seller: { sel_1: "pp_1" },
+            },
+          },
+        },
+      ],
+      pickupPoints: [point()],
+    });
+    expect(pinnedRows[0].fulfilment_mode).toBe("both");
+    expect(pinnedRows[0].pickup_point_name).toBe("Main Store");
+    const pinnedPlan = planFulfilmentRow({
+      row: pinnedRows[0] as Record<string, string>,
+      sellerId: "sel_1",
+      current: current({ mode: "both", pickup_point_by_seller: { sel_1: "pp_1" } }),
+      points: [point()],
+    });
+    expect(pinnedPlan.errors).toEqual([]);
+    expect(pinnedPlan.informationalOnly).toBe(true);
+    expect(pinnedPlan.modeSignature).toBe("both");
   });
 });

@@ -1615,7 +1615,8 @@ export function cartQuoteFromView(view: CartView, fallbackItemCount = 0): CartQu
       pickupStatus !== null ? pickupStatus.eligible : Boolean(view.pickup_eligible),
     deliveryEligible:
       deliveryStatus !== null ? deliveryStatus.eligible : view.delivery_eligible !== false,
-    cod_allowed: view.cod_allowed !== false,
+    // Fail closed when the server omitted the flag; only an explicit `true` allows COD.
+    cod_allowed: view.cod_allowed === true,
     ...(deliveryStatus && pickupStatus
       ? { fulfilment: { delivery: deliveryStatus, pickup: pickupStatus } }
       : {}),

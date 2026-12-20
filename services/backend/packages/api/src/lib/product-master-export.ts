@@ -469,7 +469,10 @@ export function buildMasterRows(data: MasterBulkData): Array<Record<string, stri
       channel: channelCell(
         (product.sales_channels ?? []).map((entry) => entry?.name ?? entry?.id ?? ""),
       ),
-      fulfilment_mode: fulfilmentMode,
+      // Legacy `both` products without a pinned pickup point export a blank mode
+      // (effective unchanged on re-import); rows with a pinned point restore the
+      // mode per offer below.
+      fulfilment_mode: fulfilmentMode === "both" ? "" : fulfilmentMode,
       pickup_point_name: "",
       pickup_address_1: "",
       pickup_address_2: "",
@@ -602,6 +605,7 @@ export function buildMasterRows(data: MasterBulkData): Array<Record<string, stri
           b2b_tiers: b2bTiers,
           stock_quantity: level === undefined ? "" : String(level),
           cod_allowed: ometa.cod_allowed === false ? "no" : "yes",
+          fulfilment_mode: fulfilmentMode === "both" && !assignedPoint ? "" : fulfilmentMode,
           pickup_point_name: assignedPoint?.name ?? "",
           pickup_address_1: assignedPoint?.address_1 ?? "",
           pickup_address_2: assignedPoint?.address_2 ?? "",

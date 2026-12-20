@@ -134,6 +134,9 @@ export function planFulfilmentRow(input: {
   // New rows default to `both`, which requires a pickup address (use delivery_only to skip).
   if (!provided && current !== null) return base;
 
+  // Every row that states a fulfilment mode or address claims its effective mode
+  // so sibling rows for the same product cannot request conflicting policies.
+  base.modeSignature = effectiveMode;
   const needsPickup = effectiveMode === "both" || effectiveMode === "pickup_only";
   const saveInput: StudioFulfilmentInput = {};
   if (modeCell.value) saveInput.mode = modeCell.value;
@@ -173,24 +176,23 @@ export function planFulfilmentRow(input: {
 
   if (match) {
     // Reuse the seller's existing point. A no-op row (same pin and mode) stays
-    // informational so exported masters round-trip without writes.
+    // informational so exported masters round-trip without writes, while still
+    // claiming its mode and pin for cross-row conflict detection.
+    base.matchedPointId = match.id;
+    base.effectivePinId = match.id;
+    base.pickupSignature = JSON.stringify({ action: "link", sellerId, pointId: match.id });
+    base.assignmentSellerId = sellerId;
     const sameMode = modeCell.value === null || modeCell.value === current?.mode;
     if (currentPin === match.id && sameMode) {
-      base.matchedPointId = match.id;
-      base.effectivePinId = match.id;
-      base.modeSignature = null;
+      base.modeSignature = effectiveMode;
       base.informationalOnly = true;
       base.saveInput = null;
       return base;
     }
-    base.matchedPointId = match.id;
-    base.effectivePinId = match.id;
     base.saveInput = {
       ...saveInput,
       pickup_point_by_seller: { [sellerId]: match.id },
     };
-    base.pickupSignature = JSON.stringify({ action: "link", sellerId, pointId: match.id });
-    base.assignmentSellerId = sellerId;
     return base;
   }
 

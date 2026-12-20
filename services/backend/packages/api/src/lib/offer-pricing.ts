@@ -356,19 +356,17 @@ export async function updateOfferCodAllowed(
   codAllowed: boolean,
 ): Promise<OfferPricing> {
   const current = await loadOfferPricing(scope, offerId);
-  return updateOfferPricing(
-    scope,
-    offerId,
-    current.prices.map((price) => ({
-      ...(price.id ? { id: price.id } : {}),
-      amount: price.amount,
-      currency_code: price.currency_code,
-      min_quantity: price.min_quantity ?? null,
-      max_quantity: price.max_quantity ?? null,
-      ...(price.rules && Object.keys(price.rules).length > 0
-        ? { rules: price.rules }
-        : {}),
-    })),
-    { cod_allowed: codAllowed },
-  );
+  // Metadata-only offer update: do not resubmit prices (an offer without prices
+  // may still toggle COD, and resubmitting prices risks clobbering concurrent edits).
+  await updateOffersWorkflow(scope as never).run({
+    input: {
+      offers: [
+        {
+          id: offerId,
+          metadata: { ...current.metadata, cod_allowed: codAllowed },
+        },
+      ],
+    },
+  });
+  return loadOfferPricing(scope, offerId);
 }

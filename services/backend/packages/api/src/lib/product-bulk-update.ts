@@ -186,8 +186,8 @@ export function parseCodAllowedFlag(raw: unknown): {
 } {
   const text = clean(raw).toLowerCase();
   if (!text) return { value: null, error: null };
-  if (["yes", "true", "1", "y"].includes(text)) return { value: true, error: null };
-  if (["no", "false", "0", "n"].includes(text)) return { value: false, error: null };
+  if (text === "yes") return { value: true, error: null };
+  if (text === "no") return { value: false, error: null };
   return {
     value: null,
     error: `cod_allowed "${text}" must be yes or no`,

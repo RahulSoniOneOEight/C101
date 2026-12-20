@@ -282,7 +282,7 @@ import {
   type ComposeOptions,
 } from "./commerce/offer-composition.js";
 import { attachVariantMedia } from "./commerce/variant-media.js";
-import { cartAllowsCod } from "./commerce/cod-eligibility.js";
+import { cartAllowsCod, resolveCartCodLines } from "./commerce/cod-eligibility.js";
 import {
   composeStorefrontCategories,
   resolveSeedBanners,
@@ -2789,7 +2789,7 @@ function channelOfCart(cart: StoreCart): "b2c" | "b2b" {
 function composeCartView(
   cart: StoreCart,
   fulfilment?: CartFulfilmentEvaluation | null,
-  codAllowed = true,
+  codAllowed = false,
 ) {
   const itemSubtotal = itemSubtotalMinor(cart);
   const items = (cart.items ?? []).map((item) => ({
@@ -4251,15 +4251,16 @@ async function cartCodAllowed(cart: StoreCart): Promise<boolean> {
         .filter((id): id is string => typeof id === "string" && id.length > 0),
     ),
   ];
-  if (productIds.length === 0) return true;
+  if (productIds.length === 0) return false;
   try {
     const offers = await medusa.listOffersByProducts(productIds, config.medusaRegionId);
     return cartAllowsCod({ items, offers });
   } catch (error) {
-    // Quoting must not fail just because the optional COD flag lookup failed;
-    // COD checkout still re-checks server-side in assertCodEligible.
+    // Fail closed: if the offer lookup fails we cannot prove COD is allowed,
+    // so the cart view hides COD/pickup until a later quote succeeds. Checkout
+    // still re-checks server-side in assertCodEligible.
     console.warn("[cod] cart eligibility check failed:", (error as Error).message);
-    return true;
+    return false;
   }
 }
 
@@ -4850,24 +4851,6 @@ async function assertCodEligible(input: {
     productIds.length > 0
       ? await medusa.listOffersByProducts(productIds, config.medusaRegionId)
       : [];
-  const offerById = new Map(offers.map((offer) => [offer.id, offer]));
-  const sellerOf = (item: NonNullable<StoreCart["items"]>[number]): string | null => {
-    if (typeof item.seller_id === "string" && item.seller_id) return item.seller_id;
-    const offerId = item.metadata?.offer_id;
-    return typeof offerId === "string" ? (offerById.get(offerId)?.seller_id ?? null) : null;
-  };
-  const sellerIds = [
-    ...new Set(
-      input.items
-        .map((item) => sellerOf(item))
-        .filter((id): id is string => typeof id === "string" && id.length > 0),
-    ),
-  ];
-  if (sellerIds.length === 0) {
-    throw Object.assign(new Error("This cart has no seller eligible for cash on delivery."), {
-      code: "cod-not-eligible",
-    });
-  }
   // COD availability is set per seller offer from the CSV `cod_allowed` column.
   // A single line with cod_allowed=false (or an unresolved offer) blocks COD
   // for the whole cart.
@@ -4880,6 +4863,21 @@ async function assertCodEligible(input: {
       ),
       { code: "cod-not-eligible" },
     );
+  }
+  // Resolve each line through the same offer lookup used for COD eligibility so
+  // fallback-resolved offers are included in seller policy checks.
+  const codLines = resolveCartCodLines({ items: input.items, offers });
+  const sellerIds = [
+    ...new Set(
+      codLines
+        .map((line) => line.sellerId)
+        .filter((id): id is string => typeof id === "string" && id.length > 0),
+    ),
+  ];
+  if (sellerIds.length === 0) {
+    throw Object.assign(new Error("This cart has no seller eligible for cash on delivery."), {
+      code: "cod-not-eligible",
+    });
   }
   const policies = await Promise.all(sellerIds.map((sellerId) => codStore.getPolicy(sellerId)));
   for (let index = 0; index < sellerIds.length; index += 1) {
@@ -4926,8 +4924,9 @@ async function assertCodEligible(input: {
   }
 
   const categoryCache = new Map<string, string[]>();
-  for (const item of input.items) {
-    const sellerId = sellerOf(item) ?? "";
+  for (const line of codLines) {
+    const item = line.item;
+    const sellerId = line.sellerId ?? "";
     const policy = policies[sellerIds.indexOf(sellerId)];
     if (!policy || policy.blocked_category_ids.length === 0 || !item.product_id) continue;
     let categoryIds = categoryCache.get(item.product_id);

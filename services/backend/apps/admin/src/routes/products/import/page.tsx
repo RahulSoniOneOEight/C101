@@ -610,7 +610,9 @@ export default function ProductImportPage() {
                         <Table.Cell>
                           {row.b2c_selling_price ? `₹${row.b2c_selling_price}` : "—"}
                         </Table.Cell>
-                        <Table.Cell>{row.cod_allowed ? row.cod_allowed : "yes (default)"}</Table.Cell>
+                        <Table.Cell>
+                          {row.cod_allowed ? row.cod_allowed : "keep current (new: yes)"}
+                        </Table.Cell>
                       </Table.Row>
                     ))}
                   </Table.Body>
