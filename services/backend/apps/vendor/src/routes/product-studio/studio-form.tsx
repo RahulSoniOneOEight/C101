@@ -73,6 +73,7 @@ type Variant = {
 };
 type OfferPrice = {
   id: string;
+  /** Minor units (paise), matching the API/DB price contract. */
   amount: number;
   currency_code: string;
   min_quantity?: number | null;
@@ -730,7 +731,8 @@ function Field({
 
 type TierDraft = { id?: string; min: string; max: string; amount: string };
 
-// Medusa stores money in major units, so format a major amount directly.
+// Medusa stores money in minor units (paise); `inr` formats a major amount,
+// `inrMinor` converts a minor amount before formatting.
 const inr = (amount: number) =>
   new Intl.NumberFormat("en-IN", {
     style: "currency",
@@ -740,8 +742,6 @@ const inr = (amount: number) =>
 
 // Product-Studio-owned snapshots (list_price_minor, B2B terms) remain in minor units.
 const inrMinor = (minor: number) => inr(minor / 100);
-
-const rupees = (amount: number) => String(amount);
 
 /**
  * U-013: a selling price below 10% of the list price is almost always a
@@ -768,7 +768,7 @@ export function priceUnitWarning(
 
 const rupeesFromMinor = (minor: number) => String(minor / 100);
 
-/** Positive B2C base price on the offer, in major units, or null when unpriced. */
+/** Positive B2C base price on the offer, in minor units, or null when unpriced. */
 const b2cBaseAmount = (offer: Offer): number | null => {
   const price = offer.prices.find(
     (row) =>
@@ -885,7 +885,8 @@ function OfferPricingEditor({
       (price) =>
         price.min_quantity === null || price.min_quantity === undefined,
     );
-    const nextBase = basePrice ? rupees(basePrice.amount) : "";
+    // Offer price rows arrive in minor units; the editor inputs work in rupees.
+    const nextBase = basePrice ? rupeesFromMinor(basePrice.amount) : "";
     const nextList = offer.list_price_minor
       ? rupeesFromMinor(offer.list_price_minor)
       : "";
@@ -980,7 +981,7 @@ function OfferPricingEditor({
             price.max_quantity === undefined
               ? ""
               : String(price.max_quantity),
-          amount: rupees(price.amount),
+          amount: rupeesFromMinor(price.amount),
         })),
     );
     setOtherPrices(
@@ -1020,7 +1021,8 @@ function OfferPricingEditor({
       const payload = [
         ...otherPrices.map((price) => ({
           id: price.id,
-          amount: Math.round(Number(price.amount) * 100),
+          // Offer price rows already hold minor units, like the pricing endpoint.
+          amount: Number(price.amount),
           currency_code: price.currency_code,
           min_quantity: price.min_quantity ?? null,
           max_quantity: price.max_quantity ?? null,
@@ -1073,11 +1075,11 @@ function OfferPricingEditor({
         sku: result.pricing.sku,
         list_price_minor: listMinor,
         gst_inclusive: gstInclusive,
-        // The pricing endpoint answers in minor units; the editor works in major
-        // units, so convert once here instead of letting the next save ÷100 (U-013).
+        // Both the pricing response and the offer snapshot hold minor units;
+        // keep them unchanged so displays and the next save never rescale (U-013).
         prices: (result.pricing.prices ?? []).map((price) => ({
           ...price,
-          amount: Number(price.amount) / 100,
+          amount: Number(price.amount),
         })),
       };
       onSaved(updated);
@@ -2729,7 +2731,7 @@ export function ProductStudioForm({
           (price.min_quantity === null || price.min_quantity === undefined),
       );
       return selling && selling.amount > listMinor
-        ? [`${offer.sku || offer.id} (${inr(selling.amount)})`]
+        ? [`${offer.sku || offer.id} (${inrMinor(selling.amount)})`]
         : [];
     });
     if (blocked.length > 0) {
@@ -2758,9 +2760,8 @@ export function ProductStudioForm({
           body: JSON.stringify({
             prices: offer.prices.map((price) => ({
               id: price.id,
-              // U-013: the pricing endpoint speaks minor units; the offer rows
-              // hold major units.
-              amount: Math.round(Number(price.amount) * 100),
+              // Offer price rows and the pricing endpoint both speak minor units.
+              amount: Number(price.amount),
               currency_code: price.currency_code,
               min_quantity: price.min_quantity ?? null,
               max_quantity: price.max_quantity ?? null,
@@ -2784,7 +2785,7 @@ export function ProductStudioForm({
                   gst_inclusive: bulkGstInclusive,
                   prices: (result.pricing.prices ?? []).map((price) => ({
                     ...price,
-                    amount: Number(price.amount) / 100,
+                    amount: Number(price.amount),
                   })),
                 }
               : row,
@@ -5065,7 +5066,7 @@ export function ProductStudioForm({
                                           : "text-sm text-ui-fg-error"
                                       }
                                     >
-                                      {b2c ? inr(b2c) : "⛔ Missing"}
+                                      {b2c ? inrMinor(b2c) : "⛔ Missing"}
                                     </span>
                                   </Table.Cell>
                                   <Table.Cell>
@@ -6078,7 +6079,7 @@ export function ProductStudioForm({
                       ? "No seller offer pricing yet."
                       : `${offers.length} offer${
                           offers.length === 1 ? "" : "s"
-                        } · ${inr(
+                        } · ${inrMinor(
                           offers[0].prices.find(
                             (price) =>
                               price.currency_code === "inr" &&

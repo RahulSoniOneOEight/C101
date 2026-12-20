@@ -34,6 +34,22 @@ export function minorToMajor(amount: number): number {
   return Number(amount) / MINOR_UNITS_PER_MAJOR;
 }
 
+/** Convert a Medusa price row amount to the API's minor-unit contract. */
+export function medusaPriceToMinor(
+  amount: number,
+  majorUnits: boolean = storesMajorUnits,
+): number {
+  return majorUnits ? majorToMinor(Number(amount)) : Number(amount);
+}
+
+/** Convert an API minor-unit price amount to the amount Medusa stores. */
+export function minorToMedusaPrice(
+  amount: number,
+  majorUnits: boolean = storesMajorUnits,
+): number {
+  return majorUnits ? minorToMajor(Number(amount)) : Number(amount);
+}
+
 export interface OfferPriceRow extends OfferPriceInput {
   id: string;
 }
@@ -220,9 +236,7 @@ export async function loadOfferPricing(
         // Mirror the write boundary: only convert when Medusa stores major
         // units. With MEDUSA_MONEY_UNITS=minor the row is already paise, and
         // multiplying here made the admin show 100x the real price.
-        amount: storesMajorUnits
-          ? majorToMinor(Number(price.amount))
-          : Number(price.amount),
+        amount: medusaPriceToMinor(Number(price.amount)),
         currency_code: price.currency_code,
         min_quantity: price.min_quantity ?? null,
         max_quantity: price.max_quantity ?? null,
@@ -313,9 +327,7 @@ export async function updateOfferPricing(
             // Medusa money contract. Before the cutover this deployment wrote
             // paise straight into Medusa; afterwards the flag converts at this
             // boundary so the admin and the storefront agree.
-            amount: storesMajorUnits
-              ? minorToMajor(Number(price.amount))
-              : Number(price.amount),
+            amount: minorToMedusaPrice(Number(price.amount)),
             currency_code: price.currency_code,
             min_quantity: price.min_quantity ?? null,
             max_quantity: price.max_quantity ?? null,

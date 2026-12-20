@@ -316,4 +316,72 @@ describe("product master export formatting", () => {
       has_video: "no",
     });
   });
+
+  it("formats decimal B2B price-list rows and tiers as rupee cells", () => {
+    const data: MasterBulkData = {
+      products: [
+        {
+          id: "prod_decimal",
+          title: "Action Tesa Boilo Board",
+          status: "published",
+          metadata: {},
+          categories: [{ id: "cat_1", name: "Plywood" }],
+          sales_channels: [{ id: "ch_1", name: "Default Sales Channel" }],
+        },
+      ],
+      attributes: [],
+      variants: [
+        {
+          id: "v_decimal",
+          product_id: "prod_decimal",
+          title: "Default",
+          sku: "2MY47",
+          metadata: { buildkart_variant_details: "Board details" },
+        },
+      ],
+      offers: [
+        {
+          id: "offer_decimal",
+          seller_id: "sel_1",
+          variant_id: "v_decimal",
+          product_id: "prod_decimal",
+          sku: "2MY47",
+          metadata: { list_price_minor: 541100, gst_inclusive: true },
+          prices: [{ amount: 466450, currency_code: "inr", min_quantity: null }],
+        },
+      ],
+      sellerNames: new Map([["sel_1", "Seller One"]]),
+      b2bLists: new Map([
+        [
+          "offer_decimal",
+          {
+            id: "pl_decimal",
+            title: "BuildKart B2B Studio offer_decimal",
+            metadata: { moq: 2, list_price_minor: 514045 },
+            prices: [
+              { amount: "4664.50", currency_code: "inr", min_quantity: null },
+              { amount: "4524.57", currency_code: "inr", min_quantity: 2, max_quantity: 10 },
+              { amount: "4388.83", currency_code: "inr", min_quantity: 11, max_quantity: 50 },
+            ],
+          },
+        ],
+      ]),
+      stock: {
+        locationBySeller: new Map(),
+        itemBySku: new Map(),
+        levelByItemLocation: new Map(),
+      },
+      readiness: new Map(),
+    };
+
+    const rows = buildMasterRows(data);
+    expect(rows[0]).toMatchObject({
+      b2c_list_price: "5411",
+      b2c_selling_price: "4664.5",
+      b2b_list_price: "5140.45",
+      b2b_selling_price: "4664.5",
+      b2b_moq: "2",
+      b2b_tiers: "2:4524.57|11:4388.83:50",
+    });
+  });
 });

@@ -1,7 +1,12 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
-import { majorToMinor, minorToMajor } from "../offer-pricing";
+import {
+  majorToMinor,
+  medusaPriceToMinor,
+  minorToMajor,
+  minorToMedusaPrice,
+} from "../offer-pricing";
 
 /**
  * U-013 — the Product Studio price boundary.
@@ -38,7 +43,19 @@ describe("offer pricing units (U-013)", () => {
   });
 });
 
-describe("studio forms send minor units (U-013 source contract)", () => {
+describe("MEDUSA_MONEY_UNITS price boundary helpers", () => {
+  it("passes through when Medusa stores minor units (production default)", () => {
+    expect(medusaPriceToMinor(35000)).toBe(35000);
+    expect(minorToMedusaPrice(35000)).toBe(35000);
+  });
+
+  it("scales by 100 when MEDUSA_MONEY_UNITS=major", () => {
+    expect(medusaPriceToMinor(350, true)).toBe(35000);
+    expect(minorToMedusaPrice(35000, true)).toBe(350);
+  });
+});
+
+describe("studio forms keep offer prices in minor units (U-013 source contract)", () => {
   const workspace = resolve(__dirname, "../../../../..");
   const forms = ["apps/admin", "apps/vendor"].map((app) => ({
     app,
@@ -51,6 +68,18 @@ describe("studio forms send minor units (U-013 source contract)", () => {
       "utf8",
     ),
   }));
+  const studioLoader = readFileSync(
+    resolve(workspace, "packages/api/src/lib/product-studio.ts"),
+    "utf8",
+  );
+
+  it.each(forms)("$app loads minor offer prices into rupee inputs", ({ source }) => {
+    expect(source).toContain("rupeesFromMinor(basePrice.amount)");
+    expect(source).toContain("amount: rupeesFromMinor(price.amount)");
+    expect(source).not.toContain("rupees(basePrice.amount)");
+    expect(source).not.toContain("rupees(price.amount)");
+    expect(source).not.toContain("const rupees =");
+  });
 
   it.each(forms)("$app sends base and tiers in minor units", ({ source }) => {
     expect(source).toContain("amount: baseMinor");
@@ -58,13 +87,19 @@ describe("studio forms send minor units (U-013 source contract)", () => {
     expect(source).not.toContain("amount: Number(base),");
   });
 
-  it.each(forms)("$app converts the pricing response back to major", ({ source }) => {
-    expect(source).toContain("Number(price.amount) / 100");
+  it.each(forms)("$app never rescales offer price rows on save or bulk edit", ({ source }) => {
+    expect(source).toContain("amount: Number(price.amount)");
+    expect(source).not.toContain("Number(price.amount) / 100");
+    expect(source).not.toContain("Math.round(Number(price.amount) * 100)");
     expect(source).not.toContain("prices: result.pricing.prices,");
   });
 
   it.each(forms)("$app guards a <10% selling price before saving", ({ source }) => {
     expect(source).toContain("priceUnitWarning(baseMinor, listMinor)");
     expect(source).toContain("window.confirm(unitWarning)");
+  });
+
+  it("product-studio loader honours MEDUSA_MONEY_UNITS for offer prices", () => {
+    expect(studioLoader).toContain("medusaPriceToMinor(Number(price.amount))");
   });
 });

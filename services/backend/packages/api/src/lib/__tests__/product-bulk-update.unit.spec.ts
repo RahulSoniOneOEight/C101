@@ -402,6 +402,81 @@ describe("bulk update planner — existing SKUs", () => {
     expect(tierBelowMoq.errors).toContain("B2B tier minimum must be at least the MOQ.");
   });
 
+  it("parses edited master B2C and B2B prices at rupee scale (no x10 slip)", () => {
+    const priced = snapshot({
+      variantOffers: [
+        offer({
+          listPriceMinor: 40000,
+          prices: [
+            {
+              id: "price_1",
+              amount: 35000,
+              currency_code: "inr",
+              min_quantity: null,
+              max_quantity: null,
+            },
+          ],
+          b2b: {
+            configured: true,
+            amount: 43000,
+            listPriceMinor: 49500,
+            moq: 5,
+            tiers: [
+              { min_quantity: 5, max_quantity: 9, amount: 43000 },
+              { min_quantity: 10, max_quantity: 24, amount: 41500 },
+              { min_quantity: 25, max_quantity: 1000, amount: 40000 },
+            ],
+            gstInclusive: true,
+            startsAt: null,
+            endsAt: null,
+          },
+        }),
+      ],
+    });
+    const plan = planExistingSkuUpdate(
+      {
+        variant_sku: "SKU-1",
+        b2c_list_price: "420",
+        b2c_selling_price: "365.5",
+        b2b_list_price: "460",
+        b2b_selling_price: "399.5",
+        b2b_moq: "5",
+        b2b_tiers: "5:399.5:9|10:385:24|25:370:1000",
+      },
+      priced,
+      ctx(),
+    );
+    expect(plan.errors).toEqual([]);
+    expect(plan.b2cPricing).toMatchObject({
+      listPriceMinor: 42000,
+      prices: [
+        { id: "price_1", amount: 36550, currency_code: "inr" },
+      ],
+    });
+    expect(plan.b2bPricing).toMatchObject({
+      amount: 39950,
+      list_price_minor: 46000,
+      moq: 5,
+      tiers: [
+        { min_quantity: 5, max_quantity: 9, amount: 39950 },
+        { min_quantity: 10, max_quantity: 24, amount: 38500 },
+        { min_quantity: 25, max_quantity: 1000, amount: 37000 },
+      ],
+    });
+
+    // Editing only the B2C list price keeps the saved paise selling price as is.
+    const listOnly = planExistingSkuUpdate(
+      { variant_sku: "SKU-1", b2c_list_price: "420" },
+      priced,
+      ctx(),
+    );
+    expect(listOnly.errors).toEqual([]);
+    expect(listOnly.b2cPricing).toMatchObject({
+      listPriceMinor: 42000,
+      prices: [{ id: "price_1", amount: 35000, currency_code: "inr" }],
+    });
+  });
+
   it("validates new B2B pricing on an update when B2B was not configured yet", () => {
     const unconfigured = snapshot({
       variantOffers: [offer({ b2b: { configured: false, amount: null, listPriceMinor: null, moq: null, tiers: [], gstInclusive: true, startsAt: null, endsAt: null } })],

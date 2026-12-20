@@ -42,8 +42,10 @@ export function parseImportTiers(raw: string): {
     const [minRaw, amountRaw, maxRaw] = parts;
     const min = Number(clean(minRaw));
     const amount = Number(clean(amountRaw));
-    if (!Number.isInteger(min) || min < 2) {
-      errors.push(`B2B tier "${entry}" must start at quantity 2 or more.`);
+    // MOQ can be 1, so a tier may start at quantity 1; validateB2bPricing enforces
+    // the real floor (tier minimum >= MOQ).
+    if (!Number.isInteger(min) || min < 1) {
+      errors.push(`B2B tier "${entry}" must start at quantity 1 or more.`);
       continue;
     }
     if (!Number.isFinite(amount) || amount <= 0) {

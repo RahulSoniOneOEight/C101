@@ -23,6 +23,7 @@ import {
 } from "@mercurjs/core/workflows";
 import { AttributeType, ProductChangeActionType } from "@mercurjs/types";
 import { experienceAdminFetch } from "./experience-admin";
+import { medusaPriceToMinor } from "./offer-pricing";
 import { recordSellerProductActivity } from "./seller-activity";
 import {
   importedVariantStructureMismatch,
@@ -1622,7 +1623,9 @@ export async function loadStudioProduct(
     b2b_pricing: b2bPricing[offer.id] ?? null,
     prices: (offer.prices ?? []).filter(Boolean).map((price: any) => ({
       id: price.id,
-      amount: Number(price.amount),
+      // Product Studio's offer prices follow the API's minor-unit contract, so
+      // honour MEDUSA_MONEY_UNITS exactly like loadOfferPricing does.
+      amount: medusaPriceToMinor(Number(price.amount)),
       currency_code: price.currency_code,
       min_quantity: price.min_quantity ?? null,
       max_quantity: price.max_quantity ?? null,

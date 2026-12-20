@@ -87,6 +87,23 @@ describe("parseImportB2bPricing", () => {
     expect(parseImportTiers("10:95|").errors).toEqual([]);
   });
 
+  it("accepts a tier at quantity 1 when MOQ is 1 and rejects quantity 0", () => {
+    const moqOne = parseImportB2bPricing({
+      b2b_selling_price: "100",
+      b2b_moq: "1",
+      b2b_tiers: "1:95",
+    });
+    expect(moqOne.errors).toEqual([]);
+    expect(moqOne.pricing).toMatchObject({
+      amount: 10000,
+      moq: 1,
+      tiers: [{ min_quantity: 1, max_quantity: null, amount: 9500 }],
+    });
+    expect(parseImportTiers("0:95").errors[0]).toContain(
+      "must start at quantity 1 or more",
+    );
+  });
+
   it("preserves explicit upper bounds and gaps with min:price:max", () => {
     const parsed = parseImportTiers("10:105:20|25:100:30");
     expect(parsed.errors).toEqual([]);
