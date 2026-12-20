@@ -123,12 +123,17 @@ function rowHasPickupCells(row: ImportRow): boolean {
 
 /**
  * Only rows that actually need pickup address resolution query the pickup
- * register. `delivery_only` ignores pickup cells and never needs it.
+ * register. `delivery_only` (explicit or the existing effective mode when the
+ * mode cell is blank) ignores pickup cells and never needs it.
  */
-function rowNeedsPickupRegister(row: ImportRow): boolean {
+function rowNeedsPickupRegister(
+  row: ImportRow,
+  currentMode: ProductFulfilmentMode,
+): boolean {
   if (!rowHasPickupCells(row)) return false;
   const mode = parseFulfilmentModeCell(row.fulfilment_mode);
-  return !mode.error && mode.value !== "delivery_only";
+  if (mode.error) return false;
+  return (mode.value ?? currentMode) !== "delivery_only";
 }
 
 function groupSellerSkus(
@@ -480,7 +485,7 @@ export async function POST(
           errors.push((error as Error).message);
         }
       }
-      if (rowNeedsPickupRegister(row)) {
+      if (rowNeedsPickupRegister(row, snapshot.fulfilment?.mode ?? "both")) {
         const sellerRawForPickup = clean(row.seller);
         const requestedSellerForPickup = sellerRawForPickup
           ? sellerIdByName.get(sellerRawForPickup.toLowerCase()) ??
@@ -840,7 +845,7 @@ export async function POST(
 
     // Fulfilment columns for a new product (defaults to both when blank).
     let createPickupPoints: PickupPointRecord[] = [];
-    if (sellerId && rowNeedsPickupRegister(row)) {
+    if (sellerId && rowNeedsPickupRegister(row, "both")) {
       try {
         createPickupPoints = (await pickupPointsForSeller(sellerId)).points;
       } catch (error) {

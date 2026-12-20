@@ -156,11 +156,14 @@ export function CheckoutForm({
     if (saved) setAppliedPromo(saved);
   }, []);
 
-  // A new basket starts with a clean fulfilment-availability slate.
+  // A new basket starts with a clean fulfilment-availability slate, and the old
+  // quote is discarded immediately so COD/pickup cannot stay enabled from a stale
+  // quote during the debounce window before the next quote arrives.
   useEffect(() => {
     unavailableModesRef.current = {};
     setUnavailableModes({});
     setModeNotice(null);
+    setQuote({ status: "idle" });
   }, [linesKey]);
 
   // Load an authoritative quote (subtotal, automatic discount, delivery, total) from the API.
@@ -621,6 +624,21 @@ export function CheckoutForm({
         status: "error",
         message:
           "Your cart mixes Shop and Trade items. Remove one channel before placing the order.",
+      });
+      return;
+    }
+    // Independent fail-closed guard: never submit a COD or pay-at-pickup order
+    // unless the current ready quote explicitly allows COD for every cart line.
+    const wantsCod =
+      fulfilment === "pickup" ||
+      paymentMode === "cod" ||
+      (paymentMode === "provider" && paymentMethod === "cod");
+    if (wantsCod && !codAllowed) {
+      setState({
+        status: "error",
+        message: quoteReady
+          ? "Cash on delivery is not available for a product in this cart. Choose Razorpay prepaid to continue."
+          : "Cash on delivery availability could not be confirmed yet. Wait for the updated quote and try again.",
       });
       return;
     }

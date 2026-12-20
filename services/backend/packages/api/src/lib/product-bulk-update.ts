@@ -179,7 +179,7 @@ const moneyMinor = (value: string): number | null => {
   return Number.isFinite(amount) && amount > 0 ? Math.round(amount * 100) : null;
 };
 
-/** "yes"/"no"/"true"/"false"/"1"/"0" -> boolean; blank -> null (keep current / default yes). */
+/** "yes"/"no" only -> boolean; blank -> null (keep current on updates; new rows default yes). */
 export function parseCodAllowedFlag(raw: unknown): {
   value: boolean | null;
   error: string | null;

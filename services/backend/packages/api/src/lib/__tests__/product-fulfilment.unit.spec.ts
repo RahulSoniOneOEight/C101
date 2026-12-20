@@ -702,6 +702,10 @@ describe("master export fulfilment columns", () => {
       expect(row.pickup_point_name).toBe("");
       expect(row.pickup_address_1).toBe("");
     }
+    // Selling price without list_price_minor metadata exports a valid list price
+    // equal to the selling price rather than a blank that fails pricing validation.
+    expect(rows[0].b2c_selling_price).toBe("90");
+    expect(rows[0].b2c_list_price).toBe("90");
     // Re-importing the exported row leaves the existing product untouched and valid.
     const plan = planFulfilmentRow({
       row: rows[0] as Record<string, string>,
@@ -712,6 +716,40 @@ describe("master export fulfilment columns", () => {
     expect(plan.errors).toEqual([]);
     expect(plan.provided).toBe(false);
     expect(plan.saveInput).toBeNull();
+    // Full SKU planner (pricing + fulfilment) accepts the exported row.
+    const fullPlan = planExistingSkuUpdate(
+      rows[0] as Record<string, string>,
+      snapshot({
+        productId: "prod_legacy",
+        sku: "SKU-LEGACY",
+        variants: [
+          {
+            id: "variant_1",
+            title: "Default",
+            sku: "SKU-LEGACY",
+            details: "Details",
+            imageUrl: "https://img.example/1.jpg",
+            images: ["https://img.example/1.jpg"],
+            videoUrl: null,
+            videoDurationSeconds: null,
+            sellerId: "sel_1",
+            ean: "",
+            upc: "",
+            barcode: "",
+            options: {},
+          },
+        ],
+        variantOffers: [
+          offer({
+            sku: "SKU-LEGACY",
+            listPriceMinor: null,
+          }),
+        ],
+      }),
+      ctx(),
+    );
+    expect(fullPlan.errors).toEqual([]);
+    expect(fullPlan.fulfilmentPlan?.provided).toBe(false);
     // With a pinned pickup point the exported row restores both mode + address
     // and is informational only on re-import.
     const pinnedRows = buildMasterRows({

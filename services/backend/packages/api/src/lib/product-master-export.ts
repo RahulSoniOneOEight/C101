@@ -595,7 +595,10 @@ export function buildMasterRows(data: MasterBulkData): Array<Record<string, stri
           ...baseCells,
           ...variantCells,
           seller: data.sellerNames.get(offer.seller_id) ?? offer.seller_id,
-          b2c_list_price: baseMinor === null ? "" : majorString(listMinor),
+          // Legacy offers may have a selling price without list_price_minor metadata.
+          // Fall back to the selling price so the exported row validates on re-import.
+          b2c_list_price:
+            baseMinor === null ? "" : majorString(listMinor ?? baseMinor),
           b2c_selling_price: baseMinor === null ? "" : majorString(baseMinor),
           b2c_gst_inclusive:
             baseMinor === null ? "" : ometa.gst_inclusive !== false ? "yes" : "no",
