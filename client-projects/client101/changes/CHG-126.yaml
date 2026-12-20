@@ -1,0 +1,44 @@
+change_id: CHG-126
+revision: 1
+status: production-deployed-verified
+request: >-
+  Fix "Cash on delivery is not enabled for a seller in this cart" on pickup checkout and enable
+  COD for all sellers by default.
+type: cod-default-enabled
+related:
+- CHG-125
+requested_by: human-requester
+requested_at_utc: '2026-12-20'
+approval_required: true
+implementation_authorized: true
+production_release_authorized: true
+approval_source: chat-enable-cod-for-all-by-default
+approved_at_utc: '2026-12-20'
+
+lane: B
+environment: production-experience-api
+
+scope_lock:
+  allowed_paths:
+  - services/experience-api/src/store/cod-store.ts
+  - services/experience-api/src/store/cod-store.test.ts
+  - client-projects/client101/changes/CHG-126.yaml
+  - client-projects/client101/workflow/workflow-state.yaml
+  - docs/implementation/cod-default-enabled-2026-12-20.md
+
+outcome:
+  - 'Inserted enabled standard COD policy for live seller sel_01M9TKP2ZHYQFVF1S7STP7DB28 (Arihant Trader) in buildkart_experience.cod_seller_policy.'
+  - 'CodStore.getPolicy returns defaultCodPolicy (enabled=true, defaults) when a seller has no explicit row; explicit enabled=false still disables COD.'
+  - 'Deployed experience-api image bazarbee-prod-experience-api:15c5bd7f-coddefault to experience-api and event-workers.'
+
+verification:
+  unit_test: 'bun test src/store/cod-store.test.ts: 1 pass, 0 fail'
+  typecheck: pass (tsc --noEmit)
+  live_probe: 'default_probe.enabled=true; actual seller enabled=true; commission_bps=300'
+  health: 'api.gobazarbee.com/health 200; experience-api healthy'
+
+production_release:
+  status: deployed-verified
+  commit: 15c5bd7fdbc0e8aa08df59b9731015b321429078
+  image: bazarbee-prod-experience-api:15c5bd7f-coddefault
+  release_record: docs/implementation/cod-default-enabled-2026-12-20.md
