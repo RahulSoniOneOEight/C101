@@ -201,6 +201,9 @@ export default function ProductImportPage() {
   const [busy, setBusy] = useState<"validate" | "apply" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [masterBusy, setMasterBusy] = useState(false);
+  const [confirmApply, setConfirmApply] = useState(false);
+  const [validatedAt, setValidatedAt] = useState<string | null>(null);
+  const [appliedAt, setAppliedAt] = useState<string | null>(null);
 
   const backend = __BACKEND_URL__.replace(/\/$/, "");
 
@@ -377,6 +380,12 @@ export default function ProductImportPage() {
 
       const applied = body as ImportResponse;
       setResult(applied);
+      if (mode === "validate") {
+        setValidatedAt(new Date().toLocaleTimeString());
+        setAppliedAt(null);
+      } else {
+        setAppliedAt(new Date().toLocaleTimeString());
+      }
 
       // Only delete uploads that no successfully created row references: a
       // shared image may still be used by a row that succeeded.
@@ -421,6 +430,9 @@ export default function ProductImportPage() {
     }
     setImageFiles(next);
     setResult(null);
+    setValidatedAt(null);
+    setAppliedAt(null);
+    setConfirmApply(false);
     setError(null);
   };
 
@@ -452,6 +464,9 @@ export default function ProductImportPage() {
     }
     setVideoFiles(next);
     setResult(null);
+    setValidatedAt(null);
+    setAppliedAt(null);
+    setConfirmApply(false);
     setError(null);
   };
 
@@ -549,6 +564,9 @@ export default function ProductImportPage() {
                   const file = event.target.files?.[0];
                   if (!file) return;
                   setResult(null);
+                  setValidatedAt(null);
+                  setAppliedAt(null);
+                  setConfirmApply(false);
                   setError(null);
                   const text = await file.text();
                   const parsed = parseCsv(text);
@@ -683,15 +701,61 @@ export default function ProductImportPage() {
                 size="small"
                 isLoading={busy === "apply"}
                 disabled={!canImport || busy !== null}
-                onClick={() => void run("apply")}
+                onClick={() => setConfirmApply(true)}
+                data-testid="import-apply"
               >
-                {result?.mode === "validate"
-                  ? `Import / update ${result.totals.ready} row${result.totals.ready === 1 ? "" : "s"}`
-                  : "Import / update"}
+                {appliedAt
+                  ? "✓ Done"
+                  : result?.mode === "validate"
+                    ? `Import / update ${result.totals.ready} row${result.totals.ready === 1 ? "" : "s"}`
+                    : "Import / update"}
               </Button>
             </div>
             {error ? (
               <p className="mt-2 text-sm text-ui-fg-error">{error}</p>
+            ) : null}
+            {result?.mode === "validate" && result.totals.ready > 0 ? (
+              <div
+                role="status"
+                data-testid="import-validate-status"
+                className="mt-3 flex flex-wrap items-center gap-2 rounded-md border border-ui-border-base bg-ui-bg-subtle px-3 py-2"
+              >
+                <StatusBadge color="orange">Validated — not saved yet</StatusBadge>
+                <Text size="small" className="text-ui-fg-subtle">
+                  {result.totals.ready} row{result.totals.ready === 1 ? "" : "s"} ready
+                  {validatedAt ? ` (checked at ${validatedAt})` : ""}. Click{" "}
+                  <strong>Import / update {result.totals.ready} row{result.totals.ready === 1 ? "" : "s"}</strong>{" "}
+                  and confirm to save the changes.
+                </Text>
+              </div>
+            ) : null}
+            {result?.mode === "validate" && result.totals.ready === 0 ? (
+              <div
+                role="status"
+                data-testid="import-validate-status"
+                className="mt-3 flex flex-wrap items-center gap-2 rounded-md border border-ui-border-base bg-ui-bg-subtle px-3 py-2"
+              >
+                <StatusBadge color="red">✗ Not valid</StatusBadge>
+                <Text size="small" className="text-ui-fg-subtle">
+                  No rows are ready to import. Fix the failed rows below, upload the CSV and Validate again.
+                </Text>
+              </div>
+            ) : null}
+            {result?.mode === "apply" ? (
+              <div
+                role="status"
+                data-testid="import-done-status"
+                className="mt-3 flex flex-wrap items-center gap-2 rounded-md border border-ui-border-base bg-ui-bg-subtle px-3 py-2"
+              >
+                <StatusBadge color={result.totals.failed > 0 ? "orange" : "green"}>
+                  {result.totals.failed > 0 ? "✓ Saved with skipped rows" : "✓ Done — saved"}
+                </StatusBadge>
+                <Text size="small" className="text-ui-fg-subtle">
+                  {result.totals.created} created · {result.totals.updated} updated
+                  {result.totals.failed > 0 ? ` · ${result.totals.failed} skipped` : ""}
+                  {appliedAt ? ` · saved at ${appliedAt}` : ""}. The changes are live.
+                </Text>
+              </div>
             ) : null}
           </div>
 
@@ -703,6 +767,13 @@ export default function ProductImportPage() {
                   {result.totals.created} created · {result.totals.updated} updated ·{" "}
                   {result.totals.ready} ready · {result.totals.failed} failed
                 </StatusBadge>
+                {result.mode === "apply" ? (
+                  <StatusBadge color={result.totals.failed > 0 ? "orange" : "green"}>
+                    {result.totals.failed > 0 ? "✓ Applied (some skipped)" : "✓ Applied"}
+                  </StatusBadge>
+                ) : result.totals.ready > 0 ? (
+                  <StatusBadge color="orange">Not saved yet</StatusBadge>
+                ) : null}
                 {failures.length > 0 ? (
                   <Button
                     size="small"
@@ -784,6 +855,69 @@ export default function ProductImportPage() {
           ) : null}
         </div>
       </Container>
+      {confirmApply && result?.mode === "validate" ? (
+        <div
+          className="fixed inset-0 z-[999] flex items-center justify-center bg-black/40 p-4"
+          role="presentation"
+          onClick={() => {
+            if (busy === null) setConfirmApply(false);
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="import-confirm-title"
+            data-testid="import-confirm-dialog"
+            className="w-full max-w-lg rounded-lg border border-ui-border-base bg-ui-bg-base p-5 shadow-xl"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <h2
+              id="import-confirm-title"
+              className="text-lg font-semibold text-ui-fg-base"
+            >
+              Confirm import / update
+            </h2>
+            <Text size="small" className="mt-2 block text-ui-fg-subtle">
+              You are about to apply{" "}
+              <strong>{result.totals.ready} ready row{result.totals.ready === 1 ? "" : "s"}</strong>
+              {fileName ? ` from “${fileName}”` : ""} to the live catalogue. Prices, stock,
+              fulfilment and product fields will be saved immediately.
+              {result.totals.failed > 0
+                ? ` ${result.totals.failed} failed row${result.totals.failed === 1 ? "" : "s"} will be skipped.`
+                : ""}
+            </Text>
+            <div className="mt-3 rounded-md border border-ui-border-base bg-ui-bg-subtle p-3">
+              <Text size="xsmall" className="text-ui-fg-subtle">
+                Validate only checked the file — nothing has been saved yet. Confirm below to
+                apply the changes.
+              </Text>
+            </div>
+            <div className="mt-4 flex flex-wrap justify-end gap-2">
+              <Button
+                size="small"
+                variant="secondary"
+                disabled={busy !== null}
+                onClick={() => setConfirmApply(false)}
+              >
+                Cancel
+              </Button>
+              <Button
+                size="small"
+                isLoading={busy === "apply"}
+                disabled={busy !== null}
+                data-testid="import-confirm-apply"
+                onClick={() => {
+                  setConfirmApply(false);
+                  void run("apply");
+                }}
+              >
+                ✓ Yes, import / update {result.totals.ready} row
+                {result.totals.ready === 1 ? "" : "s"}
+              </Button>
+            </div>
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }
