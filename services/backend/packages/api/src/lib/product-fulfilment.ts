@@ -344,13 +344,13 @@ export function pickupAddressFingerprint(input: {
     String(value ?? "").trim().toLowerCase().replace(/\s+/g, " ");
   const state = canonicalIndianState(input.state) ?? norm(input.state);
   const pincode = normalizeIndianPincode(input.pincode) ?? norm(input.pincode);
-  return [
+  return JSON.stringify([
     norm(input.address_1),
     norm(input.address_2),
     norm(input.city),
     state.toLowerCase(),
     pincode,
-  ].join("|");
+  ]);
 }
 
 export function pickupPointMatchesAddress(

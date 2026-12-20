@@ -136,6 +136,13 @@ describe("product fulfilment contract (Medusa)", () => {
         pincode: "327001",
       }),
     ).toBe(true);
+    // Field boundaries are unambiguous: separators inside values must not collide.
+    expect(
+      pickupPointMatchesAddress(
+        { ...point(), address_1: "A|B", address_2: "C" },
+        { ...point(), address_1: "A", address_2: "B|C" },
+      ),
+    ).toBe(false);
   });
 });
 
