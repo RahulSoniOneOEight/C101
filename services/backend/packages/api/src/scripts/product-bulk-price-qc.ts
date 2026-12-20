@@ -53,26 +53,46 @@ function assertEqual(actual: unknown, expected: unknown, label: string): void {
   if (a !== b) throw new Error(`QC FAILED: ${label} expected ${b}, got ${a}`);
 }
 
+function normalizeTiers(
+  tiers: Array<{ min_quantity: number; max_quantity?: number | null; amount: number }>,
+) {
+  return [...tiers]
+    .map((tier) => ({
+      min_quantity: tier.min_quantity,
+      max_quantity: tier.max_quantity ?? null,
+      amount: tier.amount,
+    }))
+    .sort((left, right) => left.min_quantity - right.min_quantity);
+}
+
+/** Compares a planned B2B pricing input (already minor units). */
+function expectB2bInput(
+  actual: B2bPricingInput | null,
+  expected: B2bPricingInput,
+  label: string,
+) {
+  assert(actual, `${label}: B2B pricing must be planned`);
+  assertEqual(actual.amount, expected.amount, `${label}: B2B selling price (minor)`);
+  assertEqual(actual.list_price_minor, expected.list_price_minor, `${label}: B2B list price (minor)`);
+  assertEqual(actual.moq, expected.moq, `${label}: B2B MOQ`);
+  assertEqual(
+    normalizeTiers(actual.tiers ?? []),
+    normalizeTiers(expected.tiers ?? []),
+    `${label}: B2B tiers (minor)`,
+  );
+}
+
+/** Compares a saved offer snapshot (now in minor units) with expected B2B input. */
 function expectB2b(offer: ExistingOfferSnapshot, expected: B2bPricingInput, label: string) {
   assert(offer.b2b.configured, `${label}: B2B must stay configured`);
   assertEqual(offer.b2b.amount, expected.amount, `${label}: B2B selling price (minor)`);
   assertEqual(offer.b2b.listPriceMinor, expected.list_price_minor, `${label}: B2B list price (minor)`);
   assertEqual(offer.b2b.moq, expected.moq, `${label}: B2B MOQ`);
-  const actualTiers = [...offer.b2b.tiers]
-    .map((tier) => ({
-      min_quantity: tier.min_quantity,
-      max_quantity: tier.max_quantity ?? null,
-      amount: tier.amount,
-    }))
-    .sort((left, right) => left.min_quantity - right.min_quantity);
-  const expectedTiers = [...(expected.tiers ?? [])]
-    .map((tier) => ({
-      min_quantity: tier.min_quantity,
-      max_quantity: tier.max_quantity ?? null,
-      amount: tier.amount,
-    }))
-    .sort((left, right) => left.min_quantity - right.min_quantity);
-  assertEqual(actualTiers, expectedTiers, `${label}: B2B tiers (minor)`);
+  assertEqual(
+    normalizeTiers(offer.b2b.tiers),
+    normalizeTiers(expected.tiers ?? []),
+    `${label}: B2B tiers (minor)`,
+  );
 }
 
 function tiersCell(tiers: ExistingOfferSnapshot["b2b"]["tiers"]): string {
@@ -176,8 +196,13 @@ async function readB2bMirrors(
 
 export default async function productBulkPriceQc({ container, args: execArgs }: ExecArgs) {
   const cliArgs = (execArgs ?? []).map(String);
-  const sku = cliArgs.find((value) => !value.startsWith("--")) ?? "WONDER-CEMENT-PLUS";
-  const apply = cliArgs.includes("--apply");
+  const sku =
+    cliArgs.find((value) => !value.startsWith("--") && value !== "apply") ??
+    "WONDER-CEMENT-PLUS";
+  // medusa exec rejects unknown --flags, so accept the positional `apply`
+  // argument (or BULK_PRICE_QC_APPLY=1 in the environment).
+  const apply =
+    cliArgs.includes("apply") || process.env.BULK_PRICE_QC_APPLY === "1";
   console.log(`[bulk-price-qc] SKU=${sku} apply=${apply}`);
 
   const snapshot = await loadSnapshot(container, sku);
@@ -247,7 +272,7 @@ export default async function productBulkPriceQc({ container, args: execArgs }: 
     expectedB2cSelling,
     "planned B2C selling (minor)",
   );
-  expectB2b(originalOffer, plan.b2bPricing, "planned");
+  expectB2bInput(plan.b2bPricing, expectedB2b, "planned");
   assert(
     plan.b2bPricing.amount! / Number(originalOffer.b2b.amount) < 1.2,
     `planned B2B selling must stay near x1.1, got ${plan.b2bPricing.amount} from ${originalOffer.b2b.amount}`,
