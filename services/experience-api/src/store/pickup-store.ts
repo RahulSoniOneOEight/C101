@@ -362,9 +362,10 @@ export class PickupStore {
    * Idempotent per (seller_id, idempotency_key): the key is derived from location
    * identity (address, city, state, pincode), not name/phone/hours. A retry or
    * concurrent request for the same seller location returns the existing active
-   * point; a previously deactivated studio point at the same location is revived
-   * with the newly validated contact details; a different location is a conflict.
-   * Never edits a shared ops-imported point in place.
+   * point. Inactive points are never reused or reactivated: the inactive row's key
+   * is retired and a distinct active seller-scoped point is created instead. A
+   * different location for the same key is a conflict. Never edits a shared
+   * ops-imported point in place.
    */
   async createStudioPoint(
     input: StudioPickupPointInput,
@@ -395,24 +396,13 @@ export class PickupStore {
         ),
         { code: "pickup-point-conflict" },
       );
-    const settleExisting = async (
-      row: Record<string, unknown>,
-    ): Promise<{ point: PickupPoint; created: boolean }> => {
-      if (!sameLocation(row)) throw conflict();
-      if (row.active === true) {
-        return { point: normalizePoint(row), created: false };
-      }
-      const revived = await client.query(
+    const retireInactiveKey = async (row: Record<string, unknown>) => {
+      await client.query(
         `UPDATE pickup_point
-            SET active = true, name = $2, phone = $3, hours = $4
-          WHERE id = $1
-          RETURNING *`,
-        [row.id, input.name, input.phone, input.hours],
+            SET idempotency_key = NULL
+          WHERE id = $1`,
+        [row.id],
       );
-      return {
-        point: normalizePoint((revived.rows[0] ?? row) as Record<string, unknown>),
-        created: false,
-      };
     };
     try {
       await client.query("BEGIN");
@@ -424,9 +414,14 @@ export class PickupStore {
       );
       const existingRow = existing.rows[0] as Record<string, unknown> | undefined;
       if (existingRow) {
-        const settled = await settleExisting(existingRow);
-        await client.query("COMMIT");
-        return settled;
+        if (!sameLocation(existingRow)) throw conflict();
+        if (existingRow.active === true) {
+          await client.query("COMMIT");
+          return { point: normalizePoint(existingRow), created: false };
+        }
+        // Leave the inactive point untouched (never reactivate or overwrite it)
+        // and free the location key for a distinct active seller-scoped point.
+        await retireInactiveKey(existingRow);
       }
 
       let inserted: Record<string, unknown> | undefined;
@@ -472,9 +467,12 @@ export class PickupStore {
         );
         const racedRow = raced.rows[0] as Record<string, unknown> | undefined;
         if (racedRow) {
-          const settled = await settleExisting(racedRow);
-          await client.query("COMMIT");
-          return settled;
+          if (!sameLocation(racedRow)) throw conflict();
+          if (racedRow.active === true) {
+            await client.query("COMMIT");
+            return { point: normalizePoint(racedRow), created: false };
+          }
+          await retireInactiveKey(racedRow);
         }
       }
       if (!inserted) {

@@ -142,13 +142,30 @@ export function planFulfilmentRow(input: {
   if (modeCell.value) saveInput.mode = modeCell.value;
 
   if (!needsPickup) {
-    // delivery_only: pickup cells are ignored. Changing to delivery_only removes the pin.
-    if (modeCell.value === "delivery_only" && sellerId && currentPin) {
-      saveInput.pickup_point_by_seller = { [sellerId]: null };
-      base.cleared = true;
-      base.effectivePinId = null;
-      base.pickupSignature = JSON.stringify({ action: "clear", sellerId });
-      base.assignmentSellerId = sellerId;
+    // delivery_only: pickup cells are ignored. Mode is product-wide, so changing
+    // to delivery_only clears every seller pickup assignment on the product.
+    if (modeCell.value === "delivery_only" && sellerId) {
+      const pinsToClear = new Set<string>();
+      for (const [pinSeller, pinPointId] of Object.entries(
+        current?.pickup_point_by_seller ?? {},
+      )) {
+        if (pinSeller && clean(pinPointId)) pinsToClear.add(pinSeller);
+      }
+      if (currentPin) pinsToClear.add(sellerId);
+      if (pinsToClear.size > 0) {
+        const sortedSellers = [...pinsToClear].sort();
+        saveInput.pickup_point_by_seller = Object.fromEntries(
+          sortedSellers.map((pinSeller) => [pinSeller, null]),
+        );
+        base.cleared = true;
+        base.effectivePinId = null;
+        base.pickupSignature = JSON.stringify({
+          action: "clear",
+          sellerId,
+          sellers: sortedSellers,
+        });
+        base.assignmentSellerId = sellerId;
+      }
     }
     base.saveInput = Object.keys(saveInput).length > 0 ? saveInput : null;
     base.informationalOnly = base.saveInput === null;

@@ -174,6 +174,42 @@ describe("CSV fulfilment row planner", () => {
     expect(plan.effectivePinId).toBeNull();
   });
 
+  it("clears every seller pickup pin when a multi-seller product switches to delivery_only", () => {
+    const plan = planFulfilmentRow({
+      row: { fulfilment_mode: "delivery_only" },
+      sellerId: "sel_2",
+      current: current({
+        mode: "both",
+        pickup_point_by_seller: { sel_1: "pp_1", sel_2: "pp_2" },
+      }),
+      points: [point(), point({ id: "pp_2", seller_id: "sel_2" })],
+    });
+    expect(plan.errors).toEqual([]);
+    expect(plan.cleared).toBe(true);
+    expect(plan.effectivePinId).toBeNull();
+    expect(plan.saveInput).toEqual({
+      mode: "delivery_only",
+      pickup_point_by_seller: { sel_1: null, sel_2: null },
+    });
+
+    // Even when the row's seller has no pin, pins assigned to other sellers clear.
+    const otherSellerPinned = planFulfilmentRow({
+      row: { fulfilment_mode: "delivery_only" },
+      sellerId: "sel_2",
+      current: current({
+        mode: "both",
+        pickup_point_by_seller: { sel_1: "pp_1" },
+      }),
+      points: [point()],
+    });
+    expect(otherSellerPinned.errors).toEqual([]);
+    expect(otherSellerPinned.cleared).toBe(true);
+    expect(otherSellerPinned.saveInput).toEqual({
+      mode: "delivery_only",
+      pickup_point_by_seller: { sel_1: null },
+    });
+  });
+
   it("requires pickup address details for both and pickup_only", () => {
     for (const mode of ["both", "pickup_only"]) {
       const missing = planFulfilmentRow({
