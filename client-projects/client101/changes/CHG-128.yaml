@@ -1,0 +1,95 @@
+change_id: CHG-128
+revision: 1
+status: production-deployed-verified
+request: >-
+  Simplify the bulk product CSV: remove pickup_address_action and pickup_point_code, require
+  pickup address details for both/pickup_only (reusing or creating seller-scoped pickup points),
+  ignore pickup cells for delivery_only, add per product x seller cod_allowed yes/no, block COD
+  for the whole cart when any line disallows it, remove the seller-level COD enabled gate, and
+  run an independent ChatGPT QC once done.
+type: bulk-csv-cod-simplification
+related:
+- CHG-116
+- CHG-122
+- CHG-124
+- CHG-126
+- CHG-127
+requested_by: human-requester
+requested_at_utc: '2026-12-20'
+approval_required: true
+implementation_authorized: true
+production_release_authorized: true
+approval_source: chat-implement-bulk-csv-cod-simplification-and-chatgpt-qc
+approved_at_utc: '2026-12-20'
+
+lane: E
+environment: production (medusa-api/worker, experience-api/event-workers, web)
+
+scope_lock:
+  allowed_paths:
+  - services/backend/packages/api/src/lib/product-fulfilment.ts
+  - services/backend/packages/api/src/lib/product-import-fulfilment.ts
+  - services/backend/packages/api/src/api/admin/buildkart/product-import/route.ts
+  - services/backend/packages/api/src/lib/offer-pricing.ts
+  - services/backend/packages/api/src/lib/product-bulk-update.ts
+  - services/backend/packages/api/src/lib/product-master-export.ts
+  - services/backend/packages/api/src/lib/product-studio.ts
+  - services/backend/apps/admin/src/routes/products/import/page.tsx
+  - services/backend/apps/admin/src/routes/cod/page.tsx
+  - services/experience-api/src/catalogue/product-fulfilment.ts
+  - services/experience-api/src/commerce/offer-composition.ts
+  - services/experience-api/src/commerce/cod-eligibility.ts
+  - services/experience-api/src/index.ts
+  - services/experience-api/src/store/pickup-store.ts
+  - services/experience-api/src/store/pickup-location.ts
+  - apps/web/lib/experience-api.ts
+  - apps/web/app/checkout/checkout-form.tsx
+  - client-projects/client101/changes/CHG-128.yaml
+  - client-projects/client101/workflow/workflow-state.yaml
+  - docs/implementation/bulk-csv-cod-simplification-2026-12-20.md
+
+outcome:
+  - 'CSV columns: removed pickup_address_action/pickup_point_code; added cod_allowed after channel; uploads containing old columns are rejected 422.'
+  - 'For both/pickup_only, pickup_point_name, pickup_address_1, pickup_city, pickup_state and pickup_pincode are required and validated at Validate; active seller pickup points with the same normalized location are reused, otherwise a new seller-scoped point is created (inactive points are never reused/reactivated).'
+  - 'delivery_only ignores pickup cells and clears every seller pickup pin on the product.'
+  - 'cod_allowed is stored in offer metadata (yes/no only; blank keeps current on updates, new rows default yes) and exported in the master CSV.'
+  - 'COD (delivery and pay-at-pickup) is blocked for the whole cart server-side when any cart line offer has cod_allowed=false or cannot be resolved; cart quote returns whole-cart cod_allowed and the web checkout hides/disables COD and pay-at-pickup fail-closed.'
+  - 'Seller-level COD enabled UI gate removed; policy remains for commission, caps, pincodes, fees and blocked categories.'
+  - 'Master export round-trips Validate for legacy unpinned both rows and coverage-backed unpinned pickup_only rows (blank mode leaves existing config untouched).'
+  - 'Independent ChatGPT QC (final re-review of 622c51ef..694e95e3) returned PASS with 0 blockers, 0 majors, 0 minors.'
+
+verification:
+  api_typecheck: pass
+  api_tests: 'Jest 16 suites / 154 tests pass; Bun category suites 31 pass; total 185 pass, 0 fail'
+  admin_typecheck: pass
+  admin_tests: '25 pass, 0 fail'
+  admin_build: pass
+  experience_typecheck: pass
+  experience_tests: '259 pass, 0 fail across 43 files'
+  web_typecheck: pass
+  web_tests: '8 pass, 0 fail'
+  web_build: pass
+  chatgpt_qc_final: 'PASS (0 blockers, 0 majors, 0 minors)'
+  deployed_bundle_strings: ['cod_allowed', 'keep current (new: yes)', 'Validated', 'resolveCartCodLines', 'samePickupLocation', 'stale-quote guard', 'cod_allowed=true product API']
+  health: 'api.gobazarbee.com/health 200; gobazarbee.com 200; ops 302; medusa-api/experience-api/web healthy'
+  master_export: '102 rows, 51 columns; 99 legacy blank mode, 1 both+address, 1 delivery_only, 1 pickup_only+address; 0 mode rows missing pickup address; old columns absent'
+
+commits:
+- 4ed898c4
+- b1c9a2eb
+- e2036a14
+- cc38a610
+- 60514a33
+- 5ae9cdf3
+- 694e95e3
+
+production_release:
+  status: deployed-verified
+  commit: 694e95e3f8c13e605b1bd60aa3f430c9de2f9ff8
+  images:
+    medusa: bazarbee-prod-medusa:694e95e3-csvcod5
+    experience: bazarbee-prod-experience-api:694e95e3-csvcod5
+    web: bazarbee-prod-web:694e95e3-csvcod5
+  env_backup: .env.bak-csvcod-final-20261220T163303Z
+  db_backup: artifacts/buildkart-before-csvcod-final-20261220T163303Z.dump
+  release_record: docs/implementation/bulk-csv-cod-simplification-2026-12-20.md
