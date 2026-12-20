@@ -1531,3 +1531,30 @@ active_changes:
     commit: f5aefb238ee54959d036b2fe6d0785d60f61ae8c
     image: bazarbee-prod-medusa:f5aefb23-fulfil
     release_record: docs/implementation/production-release-f5aefb23-2026-12-20.md
+- change_id: CHG-124
+  status: production-deployed-verified
+  approval_required: true
+  implementation_authorized: true
+  production_release_authorized: true
+  approved_by: human-requester
+  approved_at_utc: '2026-12-20'
+  approval_source: active-goal-chat-bulk-product-price-qc-fix-if-any-issues
+  scope: product-bulk-price-unit-qc
+  related: [CHG-112, CHG-116, CHG-123]
+  lane: B
+  proposal: client-projects/client101/changes/CHG-124.yaml
+  evidence: client-projects/client101/evidence/CHG-124/bulk-price-update-qc.md
+  qc:
+    api_unit_tests: 179-pass-0-fail (Jest 148 + Bun 31)
+    targeted_price_tests: 57-pass-0-fail
+    admin_tests: 25-pass-4-files
+    typechecks: api-pass admin-pass vendor-pass
+    builds: admin-pass vendor-pass
+    live_bulk_price_qc: pass (plan + apply + saved-state + revert on WONDER-CEMENT-PLUS; B2C/B2B exact, no x10 slip)
+    live_studio_read_qc: pass (offer prices 35000 minor == pricing loader; B2B snapshot 43000/49500)
+    production_data_audit: 102 B2C ratio clean; 102 B2B snapshot/list pairs 0 mismatches
+  production_release:
+    status: deployed-verified
+    commit: 454ad93ae6a61ebe735ca9e3018f5cddd866ae36
+    image: bazarbee-prod-medusa:454ad93a-bulkprice
+    release_record: docs/implementation/product-bulk-price-qc-2026-12-20.md

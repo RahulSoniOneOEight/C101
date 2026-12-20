@@ -1,0 +1,76 @@
+change_id: CHG-124
+revision: 1
+status: production-deployed-verified
+request: >-
+  QC the bulk product update paths for B2C and B2B price correctness (B2B had a x10 unit slip
+  last time) and fix any issues found.
+type: product-bulk-price-unit-qc
+related:
+- CHG-112
+- CHG-116
+- CHG-123
+requested_by: human-requester
+requested_at_utc: '2026-12-20'
+approval_required: true
+implementation_authorized: true
+production_release_authorized: true
+approval_source: active-goal-chat-bulk-product-price-qc-fix-if-any-issues
+approved_at_utc: '2026-12-20'
+
+lane: B
+environment: local-preview-builds-and-production-medusa-image
+
+scope_lock:
+  allowed_paths:
+  - services/backend/apps/admin/src/routes/product-studio/studio-form.tsx
+  - services/backend/apps/vendor/src/routes/product-studio/studio-form.tsx
+  - services/backend/packages/api/src/lib/offer-pricing.ts
+  - services/backend/packages/api/src/lib/product-import-b2b.ts
+  - services/backend/packages/api/src/lib/product-studio.ts
+  - services/backend/packages/api/src/lib/__tests__/offer-pricing-units.unit.spec.ts
+  - services/backend/packages/api/src/lib/__tests__/product-bulk-update.unit.spec.ts
+  - services/backend/packages/api/src/lib/__tests__/product-import-b2b.unit.spec.ts
+  - services/backend/packages/api/src/lib/__tests__/product-master-export.unit.spec.ts
+  - services/backend/packages/api/src/scripts/product-bulk-price-qc.ts
+  - client-projects/client101/changes/CHG-124.yaml
+  - client-projects/client101/evidence/CHG-124/bulk-price-update-qc.md
+  - client-projects/client101/workflow/workflow-state.yaml
+  - docs/implementation/product-bulk-price-qc-2026-12-20.md
+
+outcome:
+  fixed:
+    - 'Product Studio pricing editor (admin + vendor) now loads minor-unit offer prices into rupee inputs (rupeesFromMinor) instead of showing paise as rupees (x100 display / save risk).'
+    - 'Pricing editor keeps offer price rows in minor units across save and response; non-INR rows no longer x100 and subsequent saves/bulk edits do not rescale.'
+    - 'Product Studio bulk list-price/GST edit sends existing price rows in minor units and keeps response minor (admin + vendor).'
+    - 'Vendor panel minor-unit display parity: pricing table B2C, blocked-offer message and offer summary use inrMinor.'
+    - 'loadStudioProduct and loadOfferPricing share medusaPriceToMinor/minorToMedusaPrice honouring MEDUSA_MONEY_UNITS.'
+    - 'Pricing editor dirty snapshot uses the rupee B2B string so B2B-configured offers are not dirty on load.'
+    - 'CSV B2B tier parser accepts min quantity 1 when MOQ is 1 (validateB2bPricing still enforces tier min >= MOQ).'
+  verified_no_change_needed:
+    - 'CSV bulk import/update price planning: rupee cells convert once to paise; B2B minor candidate saves to major price-list rows and minor metadata snapshot.'
+    - 'Master export major-unit cells round-trip decimal B2B values and explicit tier max bounds.'
+    - 'Production data audit: 102 active offers B2C price/list ratios clean; 102 B2B snapshots match active price lists (0 mismatches).'
+
+verification:
+  api_unit_tests: 179 pass, 0 fail (Jest 15 suites/148 + Bun 3 suites/31)
+  targeted_price_tests: 57 pass, 0 fail (4 suites)
+  admin_tests: 25 pass, 0 fail (4 files)
+  typecheck_api: pass (tsc --noEmit)
+  typecheck_admin: pass (tsc -b)
+  typecheck_vendor: pass (tsc -b)
+  build_admin: pass (vite build)
+  build_vendor: pass (vite build)
+  live_bulk_price_qc: PASS (plan, apply, saved state, revert; B2C and B2B exact minor/major values, no x10 slip)
+  live_studio_read_qc: PASS (studio offer price 35000 minor = pricing loader 35000 = display 350; B2B snapshot 43000/49500 minor, MOQ 5)
+  public_storefront_check: PASS (gobazarbee.com Wonder Plus price 350 / was 400; api unit_amount_minor 35000)
+
+commits:
+- 08a91403
+- 2ae6fa45
+- 454ad93a
+
+production_release:
+  status: deployed-verified
+  image: bazarbee-prod-medusa:454ad93a-bulkprice
+  commit: 454ad93ae6a61ebe735ca9e3018f5cddd866ae36
+  release_record: docs/implementation/product-bulk-price-qc-2026-12-20.md
