@@ -143,15 +143,16 @@ export function planFulfilmentRow(input: {
 
   if (!needsPickup) {
     // delivery_only: pickup cells are ignored. Mode is product-wide, so changing
-    // to delivery_only clears every seller pickup assignment on the product.
-    if (modeCell.value === "delivery_only" && sellerId) {
+    // to delivery_only clears every seller pickup assignment on the product,
+    // even for offerless rows or historical pins for sellers no longer attached.
+    if (modeCell.value === "delivery_only") {
       const pinsToClear = new Set<string>();
       for (const [pinSeller, pinPointId] of Object.entries(
         current?.pickup_point_by_seller ?? {},
       )) {
         if (pinSeller && clean(pinPointId)) pinsToClear.add(pinSeller);
       }
-      if (currentPin) pinsToClear.add(sellerId);
+      if (currentPin && sellerId) pinsToClear.add(sellerId);
       if (pinsToClear.size > 0) {
         const sortedSellers = [...pinsToClear].sort();
         saveInput.pickup_point_by_seller = Object.fromEntries(
@@ -164,7 +165,7 @@ export function planFulfilmentRow(input: {
           sellerId,
           sellers: sortedSellers,
         });
-        base.assignmentSellerId = sellerId;
+        base.assignmentSellerId = sellerId ?? sortedSellers[0] ?? null;
       }
     }
     base.saveInput = Object.keys(saveInput).length > 0 ? saveInput : null;

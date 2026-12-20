@@ -469,10 +469,10 @@ export function buildMasterRows(data: MasterBulkData): Array<Record<string, stri
       channel: channelCell(
         (product.sales_channels ?? []).map((entry) => entry?.name ?? entry?.id ?? ""),
       ),
-      // Legacy `both` products without a pinned pickup point export a blank mode
-      // (effective unchanged on re-import); rows with a pinned point restore the
-      // mode per offer below.
-      fulfilment_mode: fulfilmentMode === "both" ? "" : fulfilmentMode,
+      // Products needing a pickup point (both/pickup_only) without one pinned for
+      // the row export a blank mode (effective unchanged on re-import); offer rows
+      // with a pinned point restore the mode below. `delivery_only` always exports.
+      fulfilment_mode: fulfilmentMode === "delivery_only" ? fulfilmentMode : "",
       pickup_point_name: "",
       pickup_address_1: "",
       pickup_address_2: "",
@@ -608,7 +608,11 @@ export function buildMasterRows(data: MasterBulkData): Array<Record<string, stri
           b2b_tiers: b2bTiers,
           stock_quantity: level === undefined ? "" : String(level),
           cod_allowed: ometa.cod_allowed === false ? "no" : "yes",
-          fulfilment_mode: fulfilmentMode === "both" && !assignedPoint ? "" : fulfilmentMode,
+          fulfilment_mode:
+            (fulfilmentMode === "both" || fulfilmentMode === "pickup_only") &&
+            !assignedPoint
+              ? ""
+              : fulfilmentMode,
           pickup_point_name: assignedPoint?.name ?? "",
           pickup_address_1: assignedPoint?.address_1 ?? "",
           pickup_address_2: assignedPoint?.address_2 ?? "",

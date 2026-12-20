@@ -208,6 +208,23 @@ describe("CSV fulfilment row planner", () => {
       mode: "delivery_only",
       pickup_point_by_seller: { sel_1: null },
     });
+
+    // Offerless rows have no resolved seller but still clear product-level pins.
+    const offerless = planFulfilmentRow({
+      row: { fulfilment_mode: "delivery_only" },
+      sellerId: null,
+      current: current({
+        mode: "pickup_only",
+        pickup_point_by_seller: { sel_1: "pp_1" },
+      }),
+      points: [point()],
+    });
+    expect(offerless.errors).toEqual([]);
+    expect(offerless.cleared).toBe(true);
+    expect(offerless.saveInput).toEqual({
+      mode: "delivery_only",
+      pickup_point_by_seller: { sel_1: null },
+    });
   });
 
   it("requires pickup address details for both and pickup_only", () => {
@@ -815,5 +832,65 @@ describe("master export fulfilment columns", () => {
     expect(pinnedPlan.errors).toEqual([]);
     expect(pinnedPlan.informationalOnly).toBe(true);
     expect(pinnedPlan.modeSignature).toBe("both");
+  });
+
+  it("exports unpinned pickup_only rows blank so coverage-backed products round-trip", () => {
+    const data: MasterBulkData = {
+      products: [
+        {
+          id: "prod_pickup",
+          title: "Coverage Pickup Product",
+          status: "published",
+          metadata: {
+            buildkart_fulfilment: {
+              version: 1,
+              mode: "pickup_only",
+              pickup_point_by_seller: {},
+            },
+          },
+          categories: [{ id: "cat_1", name: "Cement" }],
+          tags: [],
+          sales_channels: [{ id: "ch_1", name: "Default Sales Channel" }],
+        },
+      ],
+      attributes: [],
+      variants: [
+        { id: "variant_1", product_id: "prod_pickup", title: "Default", sku: "SKU-PICKUP", metadata: {} },
+      ],
+      offers: [
+        {
+          id: "offer_1",
+          product_id: "prod_pickup",
+          variant_id: "variant_1",
+          seller_id: "sel_1",
+          sku: "SKU-PICKUP",
+          metadata: {},
+          prices: [{ amount: 9000, currency_code: "inr", min_quantity: null }],
+        },
+      ],
+      sellerNames: new Map([["sel_1", "Seller One"]]),
+      b2bLists: new Map(),
+      stock: {
+        locationBySeller: new Map([["sel_1", "loc_1"]]),
+        itemBySku: new Map([["SKU-PICKUP", "iitem_1"]]),
+        levelByItemLocation: new Map([["iitem_1:loc_1", 5]]),
+      },
+      readiness: new Map(),
+      pickupPoints: [],
+    };
+    const rows = buildMasterRows(data);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].fulfilment_mode).toBe("");
+    expect(rows[0].pickup_point_name).toBe("");
+    const plan = planFulfilmentRow({
+      row: rows[0] as Record<string, string>,
+      sellerId: "sel_1",
+      current: current({ mode: "pickup_only", pickup_point_by_seller: {} }),
+      points: [],
+    });
+    expect(plan.errors).toEqual([]);
+    expect(plan.provided).toBe(false);
+    expect(plan.saveInput).toBeNull();
+    expect(plan.effectiveMode).toBe("pickup_only");
   });
 });

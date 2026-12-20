@@ -2354,13 +2354,15 @@ async function prepareStudioFulfilment(input: {
     if (input.mode === "vendor" && sellerKey !== input.viewerSellerId) {
       throw new StudioError(403, "You can only manage pickup points for your own seller account.");
     }
-    if (!allowedSet.has(sellerKey)) {
-      throw new StudioError(422, "Pickup point seller is not part of this product.");
-    }
     const pointId = clean(pointIdRaw);
     if (!pointId) {
+      // Clearing an assignment is allowed for admin even when the historical pin
+      // belongs to a seller no longer associated with the product.
       delete pins[sellerKey];
       continue;
+    }
+    if (!allowedSet.has(sellerKey)) {
+      throw new StudioError(422, "Pickup point seller is not part of this product.");
     }
     if (pending?.sellerId === sellerKey) continue;
     // Unchanged existing assignment is kept without an extra register lookup; the
