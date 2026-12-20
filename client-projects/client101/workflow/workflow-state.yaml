@@ -1673,31 +1673,43 @@ active_changes:
     release_record: docs/implementation/bulk-csv-cod-simplification-2026-12-20.md
 
 - change_id: CHG-124
-  status: implemented-qc-passed-awaiting-production-deploy-approval
+  status: deployed-verified
   approval_required: true
   implementation_authorized: true
-  production_release_authorized: false
+  production_release_authorized: true
   approved_by: human-requester
   approved_at_utc: '2026-12-20'
-  approval_source: chat-pickup-pincode-routing-bulk-import-requirement
+  approval_source: chat-pickup-pincode-routing-bulk-import-requirement + chat-make-it-live-and-qc
   scope: pickup-pincode-routing-import
-  related: [CHG-122, CHG-121]
-  lane: D
+  related: [CHG-122, CHG-121, CHG-128]
+  lane: E
   proposal: client-projects/client101/changes/CHG-124.yaml
   evidence: client-projects/client101/evidence/CHG-124/pickup-pincode-routing.md
   doc: docs/implementation/pickup-pincode-routing-2026-12-20.md
   qc:
     api_typecheck: pass
-    api_unit_tests: 186-pass-16-files
+    api_unit_tests: 187-pass-16-files
     experience_api_typecheck: pass
     experience_api_tests: 265-pass-44-files
     admin_tests: 25-pass-4-files
     admin_typecheck: pass
-    admin_build: pass (mercur-admin-DWqm0prL.js)
-    vendor_typecheck: pass
-    vendor_build: pass (mercur-vendor-B-w5IpVj.js)
-    real_postgres_store_qc: 27-pass-0-fail (disposable qc_pickup DB; temp container + tunnel removed)
-    production_modified: false
+    admin_build: pass (deployed mercur-admin-O0O09H8a.js)
+    vendor_build: pass (deployed mercur-vendor-ZjhMv4JX.js)
+    independent_qc_round_1: PASS-0-blockers-1-major-5-minors
+    independent_qc_round_2: PASS-0-blockers-0-majors
+    real_postgres_store_qc: 28-pass-0-fail (fresh disposable qc_pickup DB; temp container + tunnel removed)
+    production_modified: true
   production_release:
-    status: pending-human-approval
-    note: requires new experience-api + medusa images (admin/vendor bundles); production remains on f5aefb23-fulfil
+    status: deployed-verified
+    commit: b05293a56b54c1477471283288db3c78301e5bdb
+    images:
+      medusa: bazarbee-prod-medusa:b05293a5-pickuprouting
+      experience: bazarbee-prod-experience-api:b05293a5-pickuprouting
+      web: bazarbee-prod-web:694e95e3-csvcod5 (unchanged)
+    env_backup: .env.bak-pickuprouting-20261220T175950Z
+    db_backup: artifacts/buildkart-before-pickuprouting-20261220T175950Z.dump
+    experience_db_backup: artifacts/buildkart_experience-before-pickuprouting-20261220T175950Z.dump
+    release_record: docs/implementation/production-release-b05293a5-2026-12-20.md
+    verified_live: true
+    coverage_mode: pilot
+    register_counts: pickup_point=2 pickup_coverage=0 pickup_upload_batch=0
