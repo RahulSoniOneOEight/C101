@@ -1711,8 +1711,8 @@ active_changes:
     experience_db_backup: artifacts/buildkart_experience-before-pickuprouting-20261220T175950Z.dump
     release_record: docs/implementation/production-release-b05293a5-2026-12-20.md
     verified_live: true
-    coverage_mode: pilot
-    register_counts: pickup_point=2 pickup_coverage=3339 pickup_upload_batch=1
+    coverage_mode: enforced
+    register_counts: pickup_point=2 pickup_coverage=3336 pickup_upload_batch=2
     production_data_seed:
       applied_at_utc: '2026-12-21'
       source: Grouped_District_PIN_Codes.xlsx (153 districts, 4 states, 3336 unique pincodes)
@@ -1722,3 +1722,15 @@ active_changes:
       pins_cleared: 2
       backup: artifacts/buildkart_experience-before-routing-seed-20261221T094337Z.dump
       doc: docs/implementation/pickup-routing-seeded-2026-12-21.md
+    serviceability_restriction:
+      applied_at_utc: '2026-12-21'
+      coverage_mode: enforced
+      csv_sha256: F51BA0E790EDA82AF3C7E754875563FAE4DD381C457C49E10BBD0B72E2E76380
+      batch_id: pcb_9cf932f40c684642810ff0cf4391896c
+      mode: replace
+      coverage_upserted: 3336
+      coverage_removed: 3339
+      pins_cleared: 0
+      env_backup: .env.bak-pickup-enforced-20261221T135955Z
+      backup: artifacts/buildkart_experience-before-pickup-enforced-20261221T135955Z.dump
+      doc: docs/implementation/pickup-routing-serviceable-2026-12-21.md

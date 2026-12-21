@@ -85,6 +85,17 @@ Passed checks (28): point create/reuse; in-batch duplicate address creates no ex
 - Logs 0 error lines; API health 200, storefront 200, PDP 200; operator coverage GET `200 rows=3339 mode=pilot`.
 - Rollback: batch rollback restores coverage to 0 rows but does **not** restore the two cleared product pins — re-pin or keep routing active after rollback. Full notes: `docs/implementation/pickup-routing-seeded-2026-12-21.md`.
 
+## Production serviceability restriction (2026-12-21, follow-up)
+
+- Operator chose to restrict pickup to the workbook's 3,336 pincodes.
+- Backups: `.env.bak-pickup-enforced-20261221T135955Z` (1,342 bytes) and `artifacts/buildkart_experience-before-pickup-enforced-20261221T135955Z.dump` (277,723 bytes).
+- Coverage mode switched `pilot` → `enforced` in `/opt/bazarbee-production/.env`; recreated only `experience-api` + `event-workers` (same `b05293a5-pickuprouting` image); healthy, `PICKUP_COVERAGE_MODE=enforced`.
+- Applied routing CSV `pickup-routing-serviceable-applied-2026-12-21.csv` (7 seller-wide pincode rows, 3,336 pincodes, **no defaults**; 17,136 bytes; SHA-256 `F51BA0E790EDA82AF3C7E754875563FAE4DD381C457C49E10BBD0B72E2E76380`) with `mode: apply`, `routing_mode: replace`: validate 7/7 valid / 0 errors; apply batch `pcb_9cf932f40c684642810ff0cf4391896c` — `coverage_upserted 3336`, `coverage_removed 3339`, `points_reused 1`, `points_created 0`, `pins_cleared 0`, warnings `[]`.
+- Register: 2 points, 3,336 coverage rows (all seller-wide pincode rows on `pp_b167…`, 0 defaults), 2 committed batches, history snapshot 3,339 rows for `pcb_9cf932f4…`.
+- Availability: 3-0MTR (pickup_only) + 302001 / 140001 → available `pincode_default` enforced; + 110001 → `available:false`, `reason:no_coverage`; 2-0MTR (both) + 302001 → available vs + 110001 → `no_coverage`; EPCOS-2-5-MFD (both) + 380001 → `pincode_default` vs + 110001 → `no_coverage`; 2-5MTR (delivery_only) → `pickup_not_offered`.
+- Live routing master export: 7 rows, 0 defaults, 3,336 pincodes, 17,136 bytes (matches upload); operator coverage GET `200 rows=3336 mode=enforced`; 0 error lines; API/storefront 200.
+- Rollback: rollback batch `pcb_9cf932f40c684642810ff0cf4391896c` restores the 3,339-row defaults coverage (one-call revert of restriction); full revert also restores `.env.bak-pickup-enforced-20261221T135955Z` (pilot) and recreates `experience-api` + `event-workers`. Details: `docs/implementation/pickup-routing-serviceable-2026-12-21.md`.
+
 ## Not in this pass / residual
 
 - Routing is live but inert until coverage is uploaded; production remains `pilot` with 0 coverage rows. Real seller pickup addresses/service pincodes/target SKUs are needed from the business.

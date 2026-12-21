@@ -3,12 +3,14 @@
 Status: **deployed and verified live (CHG-124).** Commit
 `b05293a56b54c1477471283288db3c78301e5bdb` (branch `feat/product-media-upload`; includes
 `e4132d90`) shipped as `bazarbee-prod-medusa:b05293a5-pickuprouting` and
-`bazarbee-prod-experience-api:b05293a5-pickuprouting`. Production coverage mode is `pilot`.
-On 2026-12-21 initial coverage was seeded from the operator workbook `Grouped_District_PIN_Codes.xlsx`
-via the deployed import route (batch `pcb_4bbe5e89d7694f7db7e178d6d8196954`): 3,336 unique buyer
-pincodes mapped seller-wide to Arihant Trader Basanwada plus 3 defaults (seller default + the two
-pinned sheet SKUs); register now 2 pickup points / 3,339 coverage rows / 1 routing batch. Details:
-`docs/implementation/pickup-routing-seeded-2026-12-21.md`.
+`bazarbee-prod-experience-api:b05293a5-pickuprouting`. On 2026-12-21 coverage was seeded from the
+operator workbook `Grouped_District_PIN_Codes.xlsx` and then restricted to those pincodes:
+production coverage mode is now **`enforced`**, register is 2 pickup points / **3,336 coverage
+rows** (seller-wide pincode routes for the 3,336 workbook pincodes only; no defaults) / 2 routing
+batches (seed merge `pcb_4bbe5e89…`, restriction replace `pcb_9cf932f4…`). Pickup is offered only
+for those pincodes; delivery is unaffected. Details:
+`docs/implementation/pickup-routing-seeded-2026-12-21.md` and
+`docs/implementation/pickup-routing-serviceable-2026-12-21.md`.
 
 Extends CHG-122 (product fulfilment modes) with a companion **Pickup pincode routing CSV** for the
 bulk import page, seller-scoped point reuse, buyer-pincode coverage routing, resolver precedence
@@ -247,9 +249,13 @@ is effectively dead after entry-derived scope.
 
 - Routing is live and seeded (2026-12-21) with the 3,336 buyer pincodes from
   `Grouped_District_PIN_Codes.xlsx` mapped seller-wide to the existing Arihant Trader Basanwada
-  point, plus seller and SKU defaults. Production stays on `pilot` coverage. Unmapped pincodes
-  resolve through the SKU/seller defaults (also Basanwada). The earlier duplicate active Basanwada
-  point `pp_45ec7031efb84e1f9eedfd044104d72b` remains active and unused (routing uses `pp_b167…`).
+  point. Production coverage is `enforced` and defaults were removed, so pickup resolves only for
+  those pincodes (`pincode_default`) and unlisted pincodes return `no_coverage`; delivery stays
+  available for `both` products. The earlier duplicate active Basanwada point
+  `pp_45ec7031efb84e1f9eedfd044104d72b` remains active and unused (routing uses `pp_b167…`).
+- Product Studio now loads the 3,336 seller-wide routing rows on each product open (~2.3 MB
+  coverage payload per seller) and displays the compressed pincode list in one cell; a compact
+  server-side routing summary is the recommended follow-up.
 - Validation skips pickup-only readiness simulation for routing-active rows; Apply runs the real
   readiness check against the written coverage, so a row can validate cleanly and still fail at
   Apply if its routing rows are inactive/insufficient (e.g. only inactive routes). Coverage is
