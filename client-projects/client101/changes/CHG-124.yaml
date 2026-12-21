@@ -56,8 +56,10 @@ scope_lock:
   - services/backend/apps/vendor/src/routes/product-studio/studio-form.tsx
   - docs/implementation/pickup-pincode-routing-2026-12-20.md
   - docs/implementation/production-release-b05293a5-2026-12-20.md
+  - docs/implementation/pickup-routing-seeded-2026-12-21.md
   - client-projects/client101/changes/CHG-124.yaml
   - client-projects/client101/evidence/CHG-124/pickup-pincode-routing.md
+  - client-projects/client101/evidence/CHG-124/pickup-routing-applied-2026-12-21.csv
   - client-projects/client101/workflow/workflow-state.yaml
 
 outcome:
@@ -102,4 +104,22 @@ production_release:
   release_record: docs/implementation/production-release-b05293a5-2026-12-20.md
   verified_live: true
   coverage_mode: pilot
-  register_counts: pickup_point=2 pickup_coverage=0 pickup_upload_batch=0
+  register_counts: pickup_point=2 pickup_coverage=3339 pickup_upload_batch=1
+  production_data_seed:
+    applied_at_utc: '2026-12-21'
+    source_workbook: C:\Users\LENOVO\Downloads\Grouped_District_PIN_Codes.xlsx
+    source_states: [Gujarat, Rajasthan, Madhya Pradesh, Punjab]
+    districts: 153
+    unique_pincodes: 3336
+    csv_file: client-projects/client101/evidence/CHG-124/pickup-routing-applied-2026-12-21.csv
+    csv_sha256: BE6BC4326C8205E0677B22D05F6D1E7E5F07EEA8F986BCD6A4020B7B3C540634
+    validate: 10/10 valid, 7 route rows, 3 default rows, 3336 pincodes, 0 errors
+    batch_id: pcb_4bbe5e89d7694f7db7e178d6d8196954
+    points_created: 0
+    points_reused: 1
+    coverage_upserted: 3339
+    coverage_removed: 0
+    pins_cleared: 2
+    backup: artifacts/buildkart_experience-before-routing-seed-20261221T094337Z.dump
+    export_roundtrip: 10 rows, 3 defaults, 7 route rows, 3336 pincodes, 17594 bytes
+    doc: docs/implementation/pickup-routing-seeded-2026-12-21.md

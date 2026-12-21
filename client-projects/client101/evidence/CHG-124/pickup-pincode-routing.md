@@ -72,6 +72,19 @@ Passed checks (28): point create/reuse; in-batch duplicate address creates no ex
 - Register unchanged: `pickup_point` 2, `pickup_coverage` 0, `pickup_upload_batch` 0.
 - Logs since deploy: 0 error lines across medusa-api, medusa-worker, experience-api, event-workers.
 
+## Production routing seed (2026-12-21)
+
+- Source: operator workbook `C:\Users\LENOVO\Downloads\Grouped_District_PIN_Codes.xlsx` (sheet `Districts`, 153 districts across Gujarat 34 / Rajasthan 41 / Madhya Pradesh 55 / Punjab 23; 3,653 tokens → **3,336 unique six-digit buyer pincodes**, 0 invalid; 307 shared across districts).
+- Applied CSV: `client-projects/client101/evidence/CHG-124/pickup-routing-applied-2026-12-21.csv` (also Desktop + Downloads `bazarbee-pickup-routing-2026-12-21.csv`), 17,594 bytes, SHA-256 `BE6BC4326C8205E0677B22D05F6D1E7E5F07EEA8F986BCD6A4020B7B3C540634`; 10 rows = 3 defaults (seller-wide + `ANKUR-CEMENT-SHEET-2-0MTR` + `ANKUR-CEMENT-SHEET-3-0MTR`) + 7 seller-wide pincode route rows (500×6 + 336, ranges compressed), all to Arihant Trader Basanwada (`pp_b167…`).
+- Live validate through deployed admin route: `200`, 10/10 valid, 7 route rows, 3 defaults, 3,336 pincodes, 0 errors, all `ready`.
+- Live apply (`mode: apply`, routing-only, `merge`, filename + sha256): batch `pcb_4bbe5e89d7694f7db7e178d6d8196954`; `points_created 0`, `points_reused 1`, `coverage_upserted 3339`, `coverage_removed 0`, `pins_cleared 2`; errors `[]`, warnings `[]`.
+- Backup before seed: `artifacts/buildkart_experience-before-routing-seed-20261221T094337Z.dump` (194,261 bytes).
+- Register after: `pickup_point` 2 (duplicate `pp_45ec…` remains active unused), `pickup_coverage` 3,339 (3,336 seller-wide pincode + 1 seller-wide default + 2 SKU defaults), `pickup_upload_batch` 1 committed `pickup_routing` batch; both pinned products' pins cleared, modes preserved (`both` / `pickup_only` / `delivery_only`).
+- Live availability: pickup_only SKU + sheet pincode 302001 → `available:true`, `source:"pincode_default"`, `pp_b167…` Basanwada; same SKU + non-sheet 110001 → `source:"sku_default"`; both pinned SKU + 327001 → `pincode_default`; unpinned `EPCOS-2-5-MFD` + 302001 → `pincode_default`, + 110001 → `seller_default`; delivery_only SKU → `pickup_not_offered`.
+- Live companion routing master export: 10 rows, 3 defaults, 7 route rows, 3,336 pincodes, 17,594 bytes (matches upload).
+- Logs 0 error lines; API health 200, storefront 200, PDP 200; operator coverage GET `200 rows=3339 mode=pilot`.
+- Rollback: batch rollback restores coverage to 0 rows but does **not** restore the two cleared product pins — re-pin or keep routing active after rollback. Full notes: `docs/implementation/pickup-routing-seeded-2026-12-21.md`.
+
 ## Not in this pass / residual
 
 - Routing is live but inert until coverage is uploaded; production remains `pilot` with 0 coverage rows. Real seller pickup addresses/service pincodes/target SKUs are needed from the business.

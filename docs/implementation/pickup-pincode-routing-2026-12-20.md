@@ -3,9 +3,12 @@
 Status: **deployed and verified live (CHG-124).** Commit
 `b05293a56b54c1477471283288db3c78301e5bdb` (branch `feat/product-media-upload`; includes
 `e4132d90`) shipped as `bazarbee-prod-medusa:b05293a5-pickuprouting` and
-`bazarbee-prod-experience-api:b05293a5-pickuprouting`. Production coverage mode is `pilot`,
-register remains 2 pickup points / 0 coverage rows / 0 routing batches; no buyer behavior
-changes until routing rows are uploaded.
+`bazarbee-prod-experience-api:b05293a5-pickuprouting`. Production coverage mode is `pilot`.
+On 2026-12-21 initial coverage was seeded from the operator workbook `Grouped_District_PIN_Codes.xlsx`
+via the deployed import route (batch `pcb_4bbe5e89d7694f7db7e178d6d8196954`): 3,336 unique buyer
+pincodes mapped seller-wide to Arihant Trader Basanwada plus 3 defaults (seller default + the two
+pinned sheet SKUs); register now 2 pickup points / 3,339 coverage rows / 1 routing batch. Details:
+`docs/implementation/pickup-routing-seeded-2026-12-21.md`.
 
 Extends CHG-122 (product fulfilment modes) with a companion **Pickup pincode routing CSV** for the
 bulk import page, seller-scoped point reuse, buyer-pincode coverage routing, resolver precedence
@@ -227,7 +230,8 @@ is effectively dead after entry-derived scope.
     seller-scope coverage read 403; seller own points 200 (`points=2`); rollback of unknown batch
     409 (no side effect).
   - Live companion routing master export (`buildPickupRoutingMasterCsv` via `medusa exec`,
-    temp script removed): header-only CSV, 168 bytes (0 coverage rows).
+    temp script removed): header-only CSV, 168 bytes at deploy time (0 coverage rows; after the
+    2026-12-21 seed the same export returns 10 rows / 3,336 routed pincodes / 17,594 bytes).
   - Public `/v1/pickup/availability` unchanged from baseline (`source: "product"`, pinned
     Banswara point for `ANKUR-CEMENT-SHEET-3-0MTR` / 327001 and `2-0MTR` / 302001;
     `product_fulfilment` `pickup_only` / `both`). `/v1/products` contract unchanged.
@@ -241,9 +245,11 @@ is effectively dead after entry-derived scope.
 
 ## Notes / limits
 
-- Routing is live but **inert** until operators upload a Pickup pincode routing CSV (or coverage
-  rows are added through the ops console); production stays on `pilot` coverage with 0 coverage
-  rows. Pickup-only/pinned baseline behavior is unchanged.
+- Routing is live and seeded (2026-12-21) with the 3,336 buyer pincodes from
+  `Grouped_District_PIN_Codes.xlsx` mapped seller-wide to the existing Arihant Trader Basanwada
+  point, plus seller and SKU defaults. Production stays on `pilot` coverage. Unmapped pincodes
+  resolve through the SKU/seller defaults (also Basanwada). The earlier duplicate active Basanwada
+  point `pp_45ec7031efb84e1f9eedfd044104d72b` remains active and unused (routing uses `pp_b167…`).
 - Validation skips pickup-only readiness simulation for routing-active rows; Apply runs the real
   readiness check against the written coverage, so a row can validate cleanly and still fail at
   Apply if its routing rows are inactive/insufficient (e.g. only inactive routes). Coverage is

@@ -1712,4 +1712,13 @@ active_changes:
     release_record: docs/implementation/production-release-b05293a5-2026-12-20.md
     verified_live: true
     coverage_mode: pilot
-    register_counts: pickup_point=2 pickup_coverage=0 pickup_upload_batch=0
+    register_counts: pickup_point=2 pickup_coverage=3339 pickup_upload_batch=1
+    production_data_seed:
+      applied_at_utc: '2026-12-21'
+      source: Grouped_District_PIN_Codes.xlsx (153 districts, 4 states, 3336 unique pincodes)
+      csv_sha256: BE6BC4326C8205E0677B22D05F6D1E7E5F07EEA8F986BCD6A4020B7B3C540634
+      batch_id: pcb_4bbe5e89d7694f7db7e178d6d8196954
+      coverage_upserted: 3339
+      pins_cleared: 2
+      backup: artifacts/buildkart_experience-before-routing-seed-20261221T094337Z.dump
+      doc: docs/implementation/pickup-routing-seeded-2026-12-21.md
