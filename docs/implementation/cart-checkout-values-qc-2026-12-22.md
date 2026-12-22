@@ -85,7 +85,7 @@ totals 11000/550/9900/20350 unchanged.
 
 ## 3. Verification
 
-- Flutter app: `flutter test` full suite **352+ passed, 0 failed** (including new
+- Flutter app: `flutter test` full suite **353 passed, 0 failed** (including new
   `test/cart_checkout_values_test.dart` 4 tests and checkout canonical flow 2 tests);
   targeted runs after final edits passed.
 - Flutter package `agency_flutter_ui`: `flutter test test/product_card_test.dart` 11 passed.
@@ -93,7 +93,72 @@ totals 11000/550/9900/20350 unchanged.
 
 ## 4. Release (this pass)
 
-- Flutter web rebuilt from commit `__COMMIT__` with production defines and deployed to a new
-  immutable artifact; APK rebuilt with production defines and copied to Desktop.
-- Web storefront Next.js image rebuilt/deployed with the checkout quote discount fix.
-- Deployed build IDs / artifact paths recorded in the release log below after verification.
+### 4.1 Flutter web (`app.gobazarbee.com`) — live
+
+- Dart/UI fix commit `7451bd1390b107e6589559a2ed60361fdfb02282` built with production
+  defines (`BUILDKART_ENVIRONMENT=production`, API bases `https://api.gobazarbee.com`,
+  `BUILD_ID=7451bd13-cartqc`): `main.dart.js` 4,054,405 bytes, SHA-256
+  `d6f9f2944b367a81bbef7950f113b3530edea29e027672321bebc7fa4d8870db`; tar
+  `bazarbee-web-production-7451bd13-cartqc.tar.gz` 14,642,838 bytes, SHA-256
+  `b1a423a1f74a706798a6094ec7eff21d49d02faaf07e3d5c2ce35f3cffa267d1`; extracted to
+  `/opt/bazarbee-production/artifacts/flutter-7451bd13-20261222T131944Z`.
+- **Cloudflare edge-cache incident caught during verification:** immediately after switching
+  artifacts, `/version.json` was new (`7451bd13-cartqc`) but unversioned `/main.dart.js` was
+  still the previous `c95e7420` bundle (`cf-cache-status: HIT`, `Age: 4031`, `Cache-Control:
+  max-age=14400`, 4,054,715 bytes, SHA-256 `7168072d…`). Cloudflare caches `*.js` at the edge
+  for 4 hours under the shared filename, so a normal deploy could serve stale code (while
+  `index.html` and `version.json` are `DYNAMIC` and fresh). No Cloudflare API token exists on
+  the host, so cache-busting was fixed in the app shell instead of relying on a manual purge.
+- Web-shell cache-busting fix commit `062d20fac6b8d2d5cfe0caffb306cea27beba9c8`
+  (`apps/prototype_app/web/index.html`, `web/flutter_bootstrap.js`): `index.html` fetches
+  `version.json` with `cache: 'no-store'` and loads `flutter_bootstrap.js?v=<build_id>`;
+  `flutter_bootstrap.js` rewrites `_flutter.buildConfig` `mainJsPath` to
+  `main.dart.js?v=<build_id>`. Rebuilt with `BUILD_ID=062d20fa-cartqc`: `main.dart.js`
+  4,054,405 bytes, SHA-256 `d6f9f2944b367a81bbef7950f113b3530edea29e027672321bebc7fa4d8870db`;
+  tar `bazarbee-web-production-062d20fa-cartqc.tar.gz` 14,643,482 bytes, SHA-256
+  `ab4d8a2ce69d8d742600c6f1a3a7dfd617345ab6895329d259dabf0a65437b1f`; extracted to
+  `/opt/bazarbee-production/artifacts/flutter-062d20fa-20261222T132651Z`.
+- `.env` backups: `.env.bak-7451bd13-cartqc-20261222T132131Z` (pre-switch) and
+  `.env.bak-flutter-062d20fa-20261222T132652Z` (pre-cache-bust switch). Current pins:
+  `PROD_FLUTTER_WEB_DIR=/opt/bazarbee-production/artifacts/flutter-062d20fa-20261222T132651Z`,
+  `PROD_WEB_IMAGE=bazarbee-prod-web:7451bd13-cartqc`; `flutter` container recreated
+  (`--no-deps --force-recreate`) and healthy.
+- Live verification (2026-12-22T13:26Z): `/version.json` = `062d20fa-cartqc` /
+  `062d20fac6b8d2d5cfe0caffb306cea27beba9c8` (`DYNAMIC`); served `index.html` (`DYNAMIC`)
+  contains the version-fetch shell; `flutter_bootstrap.js?v=062d20fa-cartqc` contains the
+  `mainJsPath` rewrite; `main.dart.js?v=062d20fa-cartqc` returns 200, 4,054,405 bytes and
+  matching SHA-256 `d6f9f294…`; `/` and `/health` return 200.
+- Note: the old unversioned `/main.dart.js` entry remains in Cloudflare's cache until its 4h
+  TTL expires, but the new `index.html`/bootstrap no longer requests that URL. Browsers still
+  holding a pre-deploy page need one reload to pick up the new `index.html`. Recommended
+  follow-up hardening: add a Cloudflare cache rule/purge step for the Flutter host (or
+  explicit origin cache headers) so unversioned JS never lingers at the edge.
+
+### 4.2 Web storefront (`gobazarbee.com`) — live
+
+- Image `bazarbee-prod-web:7451bd13-cartqc` (`sha256:34681f5b442475a9edd9084ccd3111803dffb48dd81cf2eb9b946be05f380f5b`)
+  built from detached release worktree `/opt/bazarbee-production/release-7451bd13`
+  (promoted `7451bd13`), build finished 2026-12-22T13:21:28Z; build log
+  `/opt/bazarbee-production/artifacts/build-7451bd13-web.log`.
+- `.env` backup `.env.bak-7451bd13-cartqc-20261222T132131Z`; `PROD_WEB_IMAGE` switched to
+  `bazarbee-prod-web:7451bd13-cartqc`; `web` and `flutter` containers recreated and healthy.
+- Live verification: `https://gobazarbee.com/`, `/cart`, `/checkout` return 200; web image
+  running `bazarbee-prod-web:7451bd13-cartqc`; web checkout summary now uses
+  `quoted.itemDiscount ?? quoted.discount` so shipping offers are not shown as a product
+  discount.
+- Rollback: to return both hosts to the pre-pass release, restore
+  `.env.bak-7451bd13-cartqc-20261222T132131Z` (web `694e95e3-csvcod5`, Flutter artifact
+  `flutter-c95e7420-20261222T121434Z`) and recreate `web flutter`. To roll back only the
+  Flutter shell cache-busting, restore `.env.bak-flutter-062d20fa-20261222T132652Z` and
+  recreate `flutter` (previous Flutter artifact `flutter-7451bd13-20261222T131944Z`; requires
+  a Cloudflare purge for unversioned `main.dart.js`).
+
+### 4.3 Android release APK (local artifact) — built, not store-uploaded
+
+- Built from `7451bd13` with production defines and `BUILD_ID=7451bd13-cartqc`:
+  `C:\Users\LENOVO\Desktop\bazarbee-app-production-7451bd13-cartqc.apk`
+  (64,840,782 bytes, SHA-256
+  `eaec03eac741288b0f95f4bfb09121a6c0f2e63a2af8bec9b2226a756a0b1e06`).
+- `pubspec.yaml` version unchanged: `0.5.8+25` (`com.gobazarbee.app`, versionName 0.5.8,
+  versionCode 25). The cache-busting shell change only affects Flutter web, so the APK stays
+  on the `7451bd13` Dart build; install over the existing app (manual install / `adb install -r`).
