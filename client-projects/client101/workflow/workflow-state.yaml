@@ -1734,3 +1734,32 @@ active_changes:
       env_backup: .env.bak-pickup-enforced-20261221T135955Z
       backup: artifacts/buildkart_experience-before-pickup-enforced-20261221T135955Z.dump
       doc: docs/implementation/pickup-routing-serviceable-2026-12-21.md
+
+- change_id: CHG-129
+  status: deployed-verified
+  approval_required: false
+  implementation_authorized: true
+  production_release_authorized: true
+  approved_by: human-requester
+  approved_at_utc: '2026-12-22'
+  approval_source: chat-fix-issues-1-2-3-4
+  scope: pricing-and-b2b-channel-fixes
+  related: [CHG-123, CHG-124, CHG-128]
+  lane: E
+  proposal: client-projects/client101/changes/CHG-129.yaml
+  evidence: client-projects/client101/evidence/CHG-129/pricing-b2b-fixes-2026-12-22.md
+  doc: docs/implementation/pricing-b2b-fixes-2026-12-22.md
+  qc:
+    b2b_channel_enabled: true (MEDUSA_B2C_SALES_CHANNEL_ID + MEDUSA_B2B_SALES_CHANNEL_ID = Default Sales Channel sc_01M81JA344646R781ATPE2EHCM; experience-api + event-workers recreated)
+    readiness_samples: Minigold/Wonder-Plus/EPCOS-8MFD b2b-enabled-visible-true
+    master_export: 105-rows b2c_live-105-yes b2b_live-105-yes
+    mrf_variant_pricing: B2C 2100/1900, B2B 2100/1700 MOQ 10, stock 50 (priced 2026-12-22T08:34Z by operator)
+    epcos_b2b_price_list: active rows already matched snapshot (4 rows); prior 8-row count included 5 soft-deleted rows; values unchanged
+    qc_test_product_removed: true (product/variant/offer/price/inventory/links purged; routing batch pcb_77daf6bf4e304fe983bda8e151412f66 rolled back; coverage 3336)
+    logs_error_lines: 0
+    production_modified: true
+  production_release:
+    status: deployed-verified
+    env_backup: experience-api.env.bak-b2benable-20261222T084343Z
+    db_backup: artifacts/buildkart-before-pricing-fixes-20261222T084343Z.dump
+    doc: docs/implementation/pricing-b2b-fixes-2026-12-22.md

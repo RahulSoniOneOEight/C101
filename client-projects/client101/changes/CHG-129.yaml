@@ -1,0 +1,55 @@
+change_id: CHG-129
+revision: 1
+status: deployed-verified
+request: >-
+  Fix issues found in the 22 Dec pricing check: (1) B2B sales channel not enabled in production,
+  (2) MRF tyre variant without price, (3) EPCOS 8uF B2B price-list tier mismatch, (4) production
+  QC test product left live.
+type: pricing-and-b2b-channel-fixes
+related:
+- CHG-123
+- CHG-124
+- CHG-128
+requested_by: human-requester
+requested_at_utc: '2026-12-22'
+implementation_authorized: true
+production_release_authorized: true
+approval_source: chat-fix-issues-1-2-3-4
+approved_at_utc: '2026-12-22'
+
+lane: E
+environment: production (experience-api + event-workers recreated; medusa data cleanup)
+
+scope_lock:
+  allowed_paths:
+  - docs/implementation/pricing-b2b-fixes-2026-12-22.md
+  - client-projects/client101/changes/CHG-129.yaml
+  - client-projects/client101/evidence/CHG-129/pricing-b2b-fixes-2026-12-22.md
+  - client-projects/client101/workflow/workflow-state.yaml
+
+outcome:
+  - 'B2B channel enabled: MEDUSA_B2C_SALES_CHANNEL_ID and MEDUSA_B2B_SALES_CHANNEL_ID set to the existing Default Sales Channel sc_01M81JA344646R781ATPE2EHCM in /etc/bazarbee-production/secrets/experience-api.env; experience-api + event-workers force-recreated. Separate B2B channel experiment (sc_01MAEETV8M9KD97VQC7E002M68) was reverted after Mercur /store/offers returned 400 with a two-channel publishable key. Readiness now reports b2b enabled/visible; master export b2b_live=yes for all 105 rows.'
+  - 'MRF_3.00-18_NGP_Rear priced at 2026-12-22 08:34 UTC by the operator: B2C list 2100/selling 1900; B2B list 2100/base 1700/MOQ 10/no tiers; stock 50; verified live and in export (no change by this task).'
+  - 'EPCOS-8MFD B2B price list active rows were already correct (4 rows matching snapshot); earlier 8-row count included 5 soft-deleted rows. Reconciliation script via batchPriceListPricesWorkflow made no value changes (updated_at refreshed); export shows tiers 10:140|20:135|50:130.'
+  - 'QC test product prod_01MACW2RWAJTY00QRSMXC6ZWSZ / SKU QC-BULK-IMG-20261221A soft-deleted then fully purged (product, variant, offer, price set/price, inventory item/level, links, tags, attributes, change rows); its routing batch pcb_77daf6bf4e304fe983bda8e151412f66 rolled back removing 4 test coverage rows; coverage back to 3336; export back to 105 rows.'
+
+verification:
+  experience_api_recreate: health-200
+  master_export_rows: 105
+  master_export_b2c_live: 105-yes
+  master_export_b2b_live: 105-yes
+  readiness_samples: Minigold/Wonder-Plus/EPCOS-8MFD b2b-enabled-visible-true
+  public_b2c_product_api: 200 (103 products list; Minigold 3 offers in stock)
+  pickup_coverage_rows: 3336 (seller-wide pincode only, enforced)
+  pickup_availability: 302001 available pincode_default; 110001 no_coverage
+  qc_product_rows_remaining: 0
+  qc_coverage_rows_remaining: 0
+  sales_channels: 1 (Default Sales Channel)
+  b2b_buyer_accounts: 0 (not yet provisioned)
+  logs_error_lines: 0
+
+production_release:
+  status: deployed-verified
+  env_backup: experience-api.env.bak-b2benable-20261222T084343Z
+  db_backup: artifacts/buildkart-before-pricing-fixes-20261222T084343Z.dump
+  doc: docs/implementation/pricing-b2b-fixes-2026-12-22.md
