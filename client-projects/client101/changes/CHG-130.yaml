@@ -1,0 +1,36 @@
+change_id: CHG-130
+revision: 1
+status: deployed-verified
+request: >-
+  Make a product update (B2B and B2C pricing) and check it in the live web store. Operator picked
+  the test update on Minigold MG44 with the proposed values.
+type: pricing-update-test
+related:
+- CHG-129
+requested_by: human-requester
+requested_at_utc: '2026-12-22'
+implementation_authorized: true
+production_release_authorized: true
+approval_source: chat-question-test-update-minigold-mg44
+approved_at_utc: '2026-12-22'
+lane: E
+scope_lock:
+  allowed_paths:
+  - docs/implementation/mg44-price-test-2026-12-22.md
+  - client-projects/client101/changes/CHG-130.yaml
+  - client-projects/client101/evidence/CHG-130/mg44-price-test-2026-12-22.md
+  - client-projects/client101/workflow/workflow-state.yaml
+outcome:
+  - 'Minigold_3.00-18_Rear_MG44 updated via deployed admin bulk update: B2C list 1600->1699, selling 1400->1499; B2B list 1600->1699, base 1280->1349 (MOQ 5), tiers 5-10 1349 / 11-50 1329 / 51-100 1299. Other variants unchanged.'
+verification:
+  admin_validate: 1-ready-0-failed
+  admin_apply: updated-1-failed-0
+  public_api: MG44 unit 149900 list 169900 in-stock
+  live_web_store: HTTP-200 page shows MG44 Rs 1,499 (MG49 1,400, MRF 1,900 unchanged)
+  b2b_readiness: product b2b enabled true visible true no blocker
+  logs_error_lines: 0
+  health: api-200 web-200
+production_release:
+  status: deployed-verified
+  db_backup: artifacts/buildkart-before-mg44-price-test-20261222T115859Z.dump
+  doc: docs/implementation/mg44-price-test-2026-12-22.md
