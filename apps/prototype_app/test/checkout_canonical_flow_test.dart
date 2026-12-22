@@ -199,6 +199,17 @@ void main() {
     expect(find.text('Standard'), findsNothing);
     expect(find.text('Express'), findsNothing);
 
+    // The bill summary total must include every seller's delivery charge and
+    // match the sticky CTA total (subtotal 100 + shipping 12 = total 112).
+    final inrTotal = Money(amount: 11200, currencyCode: 'INR').formatted;
+    await tester.scrollUntilVisible(
+      find.text('Shipping'),
+      300,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pumpAndSettle();
+    expect(find.text(inrTotal), findsNWidgets(2));
+
     final prepaidCopy = find.textContaining('Simulated prepaid payment');
     await tester.scrollUntilVisible(
       prepaidCopy,

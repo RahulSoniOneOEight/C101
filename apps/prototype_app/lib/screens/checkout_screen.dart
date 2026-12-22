@@ -895,7 +895,9 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
             discount,
             shipping,
             shippingLabel: isPickup ? 'Pickup' : 'Shipping',
-            totalOverride: pickupTotal,
+            // The bill total must match the sticky CTA: delivery totals include
+            // every seller's shipping charge; only pickup removes shipping.
+            totalOverride: summaryTotal,
           ),
           if (_inlineError != null) ...<Widget>[
             const SizedBox(height: AgencySpacing.md),
