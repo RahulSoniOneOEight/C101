@@ -231,6 +231,10 @@ class CartNotifier extends Notifier<AsyncValue<Cart?>> {
           await _client.updateLineItem(cart.id, lineItemId, quantity);
       await _setCart(updated);
     } catch (_) {
+      // Never replace server-authoritative totals with a subtotal-only cart
+      // (that would drop discounts and delivery fees). Only the explicit
+      // development offline mode keeps the local projection.
+      if (!AppConfig.allowOfflineCart) return;
       await _setCart(_withItems(cart, <CartLineItem>[
         for (final line in cart.items)
           line.id == lineItemId
@@ -247,6 +251,7 @@ class CartNotifier extends Notifier<AsyncValue<Cart?>> {
       final updated = await _client.removeLineItem(cart.id, lineItemId);
       await _setCart(updated);
     } catch (_) {
+      if (!AppConfig.allowOfflineCart) return;
       await _setCart(_withItems(
         cart,
         cart.items.where((line) => line.id != lineItemId).toList(),

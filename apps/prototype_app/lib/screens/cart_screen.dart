@@ -67,18 +67,21 @@ class CartScreen extends ConsumerWidget {
                   const SizedBox(height: AgencySpacing.md),
                   PromotionPanel(cart: cart!),
                   if (cart.hasDiscount) _discountRow(context, cart),
-                  _deliveryCard(context, ref, cart),
+                  if (!cart.isPickup) _deliveryCard(context, ref, cart),
                   CheckoutSummary(
                     subtotal: cart.subtotal?.formatted ?? '—',
+                    shippingLabel: cart.isPickup ? 'Pickup' : 'Shipping',
                     // One source of truth: the cart payload, never a hardcoded
                     // "Free" while checkout may charge a delivery fee.
-                    shipping: (cart.shippingTotal?.amount ?? 0) > 0
-                        ? (cart.shippingDiscountTotal?.amount ?? 0) > 0
-                            ? '${cart.shippingTotal!.formatted} · offer applied'
-                            : cart.shippingTotal!.formatted
-                        : (cart.delivery?.applied.isNotEmpty ?? false)
-                            ? 'Free'
-                            : 'Set a delivery address',
+                    shipping: cart.isPickup
+                        ? 'Free'
+                        : (cart.shippingTotal?.amount ?? 0) > 0
+                            ? (cart.shippingDiscountTotal?.amount ?? 0) > 0
+                                ? '${cart.shippingTotal!.formatted} · offer applied'
+                                : cart.shippingTotal!.formatted
+                            : (cart.delivery?.applied.isNotEmpty ?? false)
+                                ? 'Free'
+                                : 'Set a delivery address',
                     total: cart.total?.formatted ?? '—',
                     onContinue: () => context.push('/checkout'),
                   ),
@@ -183,50 +186,30 @@ class CartScreen extends ConsumerWidget {
   Widget _discountRow(BuildContext context, Cart cart) {
     final colors =
         Theme.of(context).extension<AgencyColors>() ?? AgencyColors.light;
+    // Only product discounts belong on the Discount line: the Shipping row
+    // already shows the net shipping fee after any shipping offer.
+    final itemDiscount = cart.itemDiscountTotal ?? cart.discountTotal;
+    if ((itemDiscount?.amount ?? 0) <= 0) return const SizedBox.shrink();
     return Padding(
       padding: const EdgeInsets.only(bottom: AgencySpacing.sm),
-      child: Column(
+      child: Row(
         children: <Widget>[
-          if ((cart.discountTotal?.amount ?? 0) > 0)
-            Row(
-              children: <Widget>[
-                Icon(Icons.local_offer_outlined,
-                    size: 15, color: colors.feedbackSuccess),
-                const SizedBox(width: AgencySpacing.xs),
-                Expanded(
-                  child: Text(
-                    'Discount · ${cart.promotions.map((p) => p.code).join(', ')}',
-                    style:
-                        TextStyle(fontSize: 13, color: colors.contentSecondary),
-                  ),
-                ),
-                Text(
-                  '-${cart.discountTotal!.formatted}',
-                  style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w700,
-                      color: colors.feedbackSuccess),
-                ),
-              ],
+          Icon(Icons.local_offer_outlined,
+              size: 15, color: colors.feedbackSuccess),
+          const SizedBox(width: AgencySpacing.xs),
+          Expanded(
+            child: Text(
+              'Discount · ${cart.promotions.map((p) => p.displayLabel).join(', ')}',
+              style: TextStyle(fontSize: 13, color: colors.contentSecondary),
             ),
-          if ((cart.shippingDiscountTotal?.amount ?? 0) > 0)
-            Row(
-              children: <Widget>[
-                const SizedBox(width: 19),
-                Expanded(
-                  child: Text('Shipping offer',
-                      style: TextStyle(
-                          fontSize: 12, color: colors.contentSecondary)),
-                ),
-                Text(
-                  '-${cart.shippingDiscountTotal!.formatted}',
-                  style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
-                      color: colors.feedbackSuccess),
-                ),
-              ],
-            ),
+          ),
+          Text(
+            '-${itemDiscount!.formatted}',
+            style: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w700,
+                color: colors.feedbackSuccess),
+          ),
         ],
       ),
     );
@@ -340,6 +323,9 @@ class _AutoDeliveryBinderState extends ConsumerState<_AutoDeliveryBinder> {
     final cart = ref.read(cartProvider).value;
     final address = ref.read(checkoutStartAddressProvider);
     if (cart == null || cart.items.isEmpty || address == null) return;
+    // Never convert a pickup cart back to delivery just because the buyer has a
+    // saved delivery address: pickup has no delivery fee by design.
+    if (cart.isPickup) return;
     if (cart.delivery?.applied.isNotEmpty == true) return;
     _running = true;
     try {

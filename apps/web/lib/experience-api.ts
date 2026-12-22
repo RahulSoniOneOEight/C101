@@ -1385,7 +1385,12 @@ export interface CheckoutInput {
 export interface CartQuote {
   subtotal: number;
   shipping: number;
+  /** Total discount (products + shipping). */
   discount: number;
+  /** Product-only discount shown on the bill discount row. */
+  itemDiscount?: number;
+  /** Shipping discount already reflected in the net shipping amount. */
+  shippingDiscount?: number;
   total: number;
   currency: string;
   itemCount: number;
@@ -1424,6 +1429,8 @@ interface CartView {
   item_subtotal?: number;
   shipping_total?: number;
   discount_total?: number;
+  item_discount_total?: number;
+  shipping_discount_total?: number;
   total?: number;
   currency_code?: string;
   fulfilment_mode?: "delivery" | "pickup";
@@ -1601,10 +1608,16 @@ export function cartQuoteFromView(view: CartView, fallbackItemCount = 0): CartQu
               : view.auto_offer.code,
         }
       : null;
+  const discount = view.discount_total ?? 0;
+  const shippingDiscount = view.shipping_discount_total ?? 0;
+  const itemDiscount =
+    view.item_discount_total ?? Math.max(0, discount - shippingDiscount);
   return {
     subtotal,
     shipping: view.shipping_total ?? 0,
-    discount: view.discount_total ?? 0,
+    discount,
+    itemDiscount,
+    shippingDiscount,
     total: view.total ?? subtotal,
     currency: (view.currency_code ?? "inr").toUpperCase(),
     itemCount: Array.isArray(view.items) ? view.items.length : fallbackItemCount,

@@ -711,7 +711,11 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
     // Always render the watched cart so a promo applied inside checkout updates
     // the summary immediately; shipping selections also replace this cart.
     final effectiveCart = cart;
-    final discount = effectiveCart?.discountTotal;
+    // Show product-only discounts alongside the net shipping fee so
+    // Subtotal - Discount + Shipping reconciles with the server total even
+    // when a shipping offer also applies (discountTotal includes both).
+    final discount =
+        effectiveCart?.itemDiscountTotal ?? effectiveCart?.discountTotal;
     final cartShipping = effectiveCart?.shippingTotal;
     final delivery = effectiveCart?.delivery;
     final cartTotal = effectiveCart?.total;
@@ -726,9 +730,13 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
     final shipping = isPickup
         ? 'Free'
         : (cartShipping?.amount ?? 0) > 0
-            ? cartShipping!.formatted
+            ? ((effectiveCart?.shippingDiscountTotal?.amount ?? 0) > 0
+                ? '${cartShipping!.formatted} · offer applied'
+                : cartShipping!.formatted)
             : (delivery?.applied.isNotEmpty ?? false)
-                ? 'Free'
+                ? ((effectiveCart?.shippingDiscountTotal?.amount ?? 0) > 0
+                    ? 'Free · offer applied'
+                    : 'Free')
                 : 'Set a delivery address';
 
     return Scaffold(
@@ -833,6 +841,12 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
                         trailing: Text(
                           line.isApplied ? line.amount.formatted : '—',
                         ),
+                      ),
+                    if ((effectiveCart?.shippingDiscountTotal?.amount ?? 0) > 0)
+                      ListTile(
+                        title: const Text('Delivery offer'),
+                        trailing: Text(
+                            '-${effectiveCart!.shippingDiscountTotal!.formatted}'),
                       ),
                     if ((delivery.total?.amount ?? 0) > 0)
                       ListTile(

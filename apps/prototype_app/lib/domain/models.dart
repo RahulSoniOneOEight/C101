@@ -987,11 +987,13 @@ class Cart {
       this.total,
       this.shippingTotal,
       this.discountTotal,
+      this.itemDiscountTotal,
       this.shippingDiscountTotal,
       this.promotions = const <AppliedPromotion>[],
       this.adjustments = const <CartAdjustment>[],
       this.delivery,
       this.pickup,
+      this.fulfilmentMode = 'delivery',
       this.pickupCoverageMode = 'legacy',
       this.deliveryEligible,
       this.pickupEligible,
@@ -1007,6 +1009,7 @@ class Cart {
     final subtotal = json['subtotal'] as num?;
     final shippingTotal = json['shipping_total'] as num?;
     final discountTotal = json['discount_total'] as num?;
+    final itemDiscount = json['item_discount_total'] as num?;
     final shippingDiscount = json['shipping_discount_total'] as num?;
     final currency = json['currency_code'] as String? ?? 'INR';
     Money? money(num? amount) => amount == null
@@ -1031,6 +1034,7 @@ class Cart {
       total: money(total),
       shippingTotal: money(shippingTotal),
       discountTotal: money(discountTotal),
+      itemDiscountTotal: money(itemDiscount),
       shippingDiscountTotal: money(shippingDiscount),
       promotions: (json['promotions'] as List<dynamic>? ?? const <dynamic>[])
           .whereType<Map<String, dynamic>>()
@@ -1049,6 +1053,8 @@ class Cart {
       pickup: json['pickup'] is Map<String, dynamic>
           ? PickupDetails.fromJson(json['pickup'] as Map<String, dynamic>)
           : null,
+      fulfilmentMode:
+          json['fulfilment_mode'] == 'pickup' ? 'pickup' : 'delivery',
       pickupCoverageMode: _coverageMode(json['pickup_coverage_mode']),
       deliveryEligible:
           deliveryStatus?.eligible ??
@@ -1067,11 +1073,22 @@ class Cart {
   final Money? total;
   final Money? shippingTotal;
 
-  /// Engine-granted discount total. Null when the response carried none.
+  /// Engine-granted discount total (items + shipping). Null when the response carried none.
   final Money? discountTotal;
+
+  /// Engine-granted product-only discount. Pair [itemDiscountTotal] with the
+  /// net [shippingTotal] to reconcile the displayed Subtotal - Discount +
+  /// Shipping against [total]; [discountTotal] also includes shipping offers.
+  final Money? itemDiscountTotal;
 
   /// Engine-granted shipping discount (free-shipping offers).
   final Money? shippingDiscountTotal;
+
+  /// Selected fulfilment mode reported by the cart; pickup carts show free
+  /// pickup instead of a delivery fee.
+  final String fulfilmentMode;
+
+  bool get isPickup => fulfilmentMode == 'pickup' || pickup != null;
 
   /// Codes the engine accepted on this cart.
   final List<AppliedPromotion> promotions;
@@ -1135,7 +1152,9 @@ class Cart {
         'total': total?.amount,
         'shipping_total': shippingTotal?.amount,
         'discount_total': discountTotal?.amount,
+        'item_discount_total': itemDiscountTotal?.amount,
         'shipping_discount_total': shippingDiscountTotal?.amount,
+        'fulfilment_mode': fulfilmentMode,
         'promotions': promotions.map((e) => e.toJson()).toList(),
         'adjustments': adjustments.map((e) => e.toJson()).toList(),
         'currency_code': total?.currencyCode,

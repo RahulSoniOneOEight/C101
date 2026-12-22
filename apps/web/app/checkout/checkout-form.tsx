@@ -1333,10 +1333,12 @@ export function CheckoutForm({
             <dt>Subtotal</dt>
             <dd>{formatMoney(summarySubtotal, summaryCurrency)}</dd>
           </div>
-          {quoted && quoted.discount > 0 ? (
+          {quoted && (quoted.itemDiscount ?? quoted.discount) > 0 ? (
             <div className="discount-row">
               <dt>{selectedPromotion ? `Promo ${selectedPromotion.code}` : "Automatic offer"}</dt>
-              <dd>− {formatMoney(quoted.discount, summaryCurrency)}</dd>
+              <dd>
+                − {formatMoney(quoted.itemDiscount ?? quoted.discount, summaryCurrency)}
+              </dd>
             </div>
           ) : null}
           <div>

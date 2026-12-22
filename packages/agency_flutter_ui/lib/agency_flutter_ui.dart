@@ -1204,12 +1204,14 @@ class CheckoutSummary extends StatelessWidget {
     required this.subtotal,
     required this.shipping,
     required this.total,
+    this.shippingLabel = 'Shipping',
     this.onContinue,
     this.state = CommerceFixture.defaultState,
     super.key,
   });
   final String subtotal;
   final String shipping;
+  final String shippingLabel;
   final String total;
   final VoidCallback? onContinue;
   final CommerceFixture state;
@@ -1233,7 +1235,7 @@ class CheckoutSummary extends StatelessWidget {
               const SizedBox(height: AgencySpacing.sm),
               Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [const Text('Shipping'), Text(shipping)]),
+                  children: [Text(shippingLabel), Text(shipping)]),
               const Divider(),
               Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
                 const Text('Total', style: AgencyText.title),
