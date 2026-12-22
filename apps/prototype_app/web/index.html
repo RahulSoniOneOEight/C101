@@ -88,8 +88,26 @@
         return;
       }
 
+      // Cloudflare caches *.js for 4 hours at the edge, including the shared
+      // main.dart.js filename. Read the current build id from the uncached
+      // version.json and load the bootstrap under a build-specific URL so a
+      // deploy can never be hidden behind the previous release's edge cache.
+      var assetQuery = '';
+      try {
+        var versionResponse = await fetch('version.json', { cache: 'no-store' });
+        if (versionResponse.ok) {
+          var versionInfo = await versionResponse.json();
+          if (versionInfo && versionInfo.build_id) {
+            assetQuery = '?v=' + encodeURIComponent(versionInfo.build_id);
+          }
+        }
+      } catch (_) {
+        // Local preview or version.json unavailable: load the default shell.
+      }
+      window.__bazarBeeAssetQuery = assetQuery;
+
       var bootstrap = document.createElement('script');
-      bootstrap.src = 'flutter_bootstrap.js';
+      bootstrap.src = 'flutter_bootstrap.js' + assetQuery;
       bootstrap.async = true;
       document.body.appendChild(bootstrap);
     })();
