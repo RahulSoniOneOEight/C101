@@ -166,6 +166,45 @@ export function cartLineRemovalError(
   };
 }
 
+const CART_LINE_VARIANT_UNAVAILABLE =
+  /Cannot add a cart line for a variant that is no longer available/i;
+
+/**
+ * True when an error came from the cart_line_item variant-availability trigger. The database
+ * error may be wrapped by the cart workflow or HTTP layer, so walk common error nesting fields.
+ */
+export function isCartLineVariantUnavailableError(error: unknown): boolean {
+  const seen = new Set<unknown>();
+  const queue: unknown[] = [error];
+  while (queue.length > 0) {
+    const current = queue.shift();
+    if (!current || typeof current !== "object" || seen.has(current)) continue;
+    seen.add(current);
+    const record = current as Record<string, unknown>;
+    const message = String(record.message ?? "");
+    if (CART_LINE_VARIANT_UNAVAILABLE.test(message)) {
+      return true;
+    }
+    for (const key of [
+      "cause",
+      "originalError",
+      "error",
+      "parent",
+      "data",
+      "errors",
+      "details",
+    ]) {
+      const nested = record[key];
+      if (Array.isArray(nested)) {
+        queue.push(...nested);
+      } else if (nested && typeof nested === "object") {
+        queue.push(nested);
+      }
+    }
+  }
+  return false;
+}
+
 export function reservationRemovalError(
   sku: string | null | undefined,
 ): VariantRemovalGuardError {

@@ -1,8 +1,10 @@
 import { validateAndTransformBody, validateAndTransformQuery } from "@medusajs/framework";
-import type {
-  MedusaNextFunction,
-  MedusaRequest,
-  MedusaResponse,
+import {
+  errorHandler as defaultErrorHandler,
+  type MedusaErrorHandlerFunction,
+  type MedusaNextFunction,
+  type MedusaRequest,
+  type MedusaResponse,
 } from "@medusajs/framework/http";
 import { PolicyOperation } from "@medusajs/framework/utils";
 import { defineMiddlewares } from "@medusajs/medusa";
@@ -21,6 +23,7 @@ import {
   categoryDeleteGuard,
   categoryUpdateGuard,
 } from "../lib/category-write-middleware";
+import { isCartLineVariantUnavailableError } from "../lib/product-studio-guard";
 
 const routes = [
   {
@@ -276,4 +279,28 @@ const routes = [
   // Medusa middleware declaration, so keep this compatibility cast local.
 ];
 
-export default defineMiddlewares(routes as never);
+// A variant can be removed while a buyer is adding it to a cart. The database trigger rejects
+// the late cart-line insert; translate that specific error into an actionable 409 instead of the
+// framework's generic 500, and leave every other error on Medusa's default handler.
+const cartLineVariantUnavailableHandler: MedusaErrorHandlerFunction = (
+  error,
+  req,
+  res,
+  next,
+) => {
+  if (isCartLineVariantUnavailableError(error)) {
+    res.status(409).json({
+      type: "conflict",
+      code: "variant_unavailable",
+      message:
+        "This variant is no longer available. Refresh the page and choose another product.",
+    });
+    return;
+  }
+  return defaultErrorHandler()(error, req, res, next);
+};
+
+export default defineMiddlewares({
+  routes: routes as never,
+  errorHandler: cartLineVariantUnavailableHandler,
+});

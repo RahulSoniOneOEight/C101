@@ -41,7 +41,7 @@ export class Migration20261226120000 extends Migration {
     );
     this.addSql(`
       CREATE TRIGGER "trg_cart_line_item_variant_guard"
-      BEFORE INSERT OR UPDATE OF "variant_id" ON "cart_line_item"
+      BEFORE INSERT OR UPDATE OF "variant_id", "deleted_at" ON "cart_line_item"
       FOR EACH ROW
       EXECUTE FUNCTION "buildkart_cart_line_item_variant_guard"();
     `);

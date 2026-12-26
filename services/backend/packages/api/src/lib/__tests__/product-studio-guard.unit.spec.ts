@@ -1,6 +1,7 @@
 import {
   cartLineRemovalError,
   importedVariantStructureMismatch,
+  isCartLineVariantUnavailableError,
   reservationRemovalError,
   sellerProvisionReasonRequired,
   variantCommitGuardError,
@@ -185,6 +186,52 @@ describe("cartLineRemovalError", () => {
       statusCode: 409,
       message: expect.stringContaining("completed cart or order"),
     });
+  });
+});
+
+describe("isCartLineVariantUnavailableError", () => {
+  const pgError = Object.assign(
+    new Error(
+      "Cannot add a cart line for a variant that is no longer available",
+    ),
+    { code: "23514" },
+  );
+
+  it("recognizes the direct PostgreSQL trigger error", () => {
+    expect(isCartLineVariantUnavailableError(pgError)).toBe(true);
+  });
+
+  it("recognizes errors wrapped by workflow/HTTP layers", () => {
+    expect(
+      isCartLineVariantUnavailableError(
+        Object.assign(new Error("Workflow failed"), {
+          cause: { originalError: pgError },
+        }),
+      ),
+    ).toBe(true);
+    expect(
+      isCartLineVariantUnavailableError({
+        errors: [{ data: { message: pgError.message } }],
+      }),
+    ).toBe(true);
+  });
+
+  it("ignores unrelated database and application errors", () => {
+    expect(isCartLineVariantUnavailableError(null)).toBe(false);
+    expect(isCartLineVariantUnavailableError(new Error("boom"))).toBe(false);
+    expect(
+      isCartLineVariantUnavailableError(
+        Object.assign(new Error("duplicate key"), { code: "23505" }),
+      ),
+    ).toBe(false);
+    expect(
+      isCartLineVariantUnavailableError(
+        Object.assign(new Error("check constraint violated"), { code: "23514" }),
+      ),
+    ).toBe(false);
+    const cyclic: Record<string, unknown> = { message: "nested" };
+    cyclic.cause = cyclic;
+    expect(isCartLineVariantUnavailableError(cyclic)).toBe(false);
   });
 });
 
