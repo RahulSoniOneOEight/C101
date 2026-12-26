@@ -1863,8 +1863,9 @@ active_changes:
     typecheck: api-tsc-pass-admin-tsc-pass
     disposable_integration: pass-blank-multipoint-default-invalid-export-create
     admin_visual: pass-single-upload-valid-invalid
-    production_candidate_image: pending
+    production_candidate_image: image-c6b4ced0-chg132qc-local-only-pass
+    candidate_image_id: sha256-5d97c62b5e52ced3d80ea5ea8687d8d7c7d8eadb985ccbe12cc53767858e0f8d
     independent_review: pending
   production_release:
-    status: not-deployed
+    status: not-deployed-pending-review-and-human-approval
     production_image: bazarbee-prod-medusa:4c8b4a39-chg131r2

@@ -88,10 +88,18 @@ Canonical operator rules: `docs/implementation/single-csv-pickup-routing-2026-12
   - No post-login console errors. Local screenshots:
     `C:\Users\LENOVO\AppData\Local\Temp\opencode\chg132-qc-single-csv-valid.png` and
     `...-invalid.png`.
+- Production-configured candidate (local only): `bazarbee-prod-medusa:c6b4ced0-chg132qc`
+  built once from commit `c6b4ced0` (image ID
+  `sha256:5d97c62b5e52ced3d80ea5ea8687d8d7c7d8eadb985ccbe12cc53767858e0f8d`).
+  Admin bundle `mercur-admin-Da3idAwj.js` (8,533,567 bytes) contains the new single-CSV help and
+  `pickup_service_pincodes`, lacks `routing-file-input` and old companion CSV help; compiled route
+  contains the product-CSV routing error and `routingProductAddresses`. Container `/health`
+  returned 200 and passed the same full disposable integration harness (`CHG132_BASE=9012`),
+  including multi-point SKU, explicit default, invalid 422, exported subset and new product
+  creation. Candidate is local-only; not uploaded/pinned/deployed.
 
 ## 4. Pending before production
 
-- Build/rehearse a production-configured candidate image (or equivalent release rehearsal).
 - Fresh independent re-review of the CHG-132 diff and tests.
 - Explicit human production authorization for this new change; deployment must follow CHG-131
   backup/rollback/pin procedure. Production remains on

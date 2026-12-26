@@ -83,8 +83,11 @@ outcome:
   - >-
     Admin Playwright visual pass - no routing upload controls, one CSV input, valid ready note,
     invalid Apply disabled, zero post-login console errors
+  - >-
+    Production-configured candidate image c6b4ced0-chg132qc built locally and passed full
+    integrated harness; admin bundle lacks routing-file-input/old companion help, route JS has
+    single-CSV error/routingProductAddresses; image ID sha256:5d97c62b5e52ced3d80ea5ea8687d8d7c7d8eadb985ccbe12cc53767858e0f8d
   pending_checks:
-  - Production-configured candidate image build and rehearsal
   - Fresh independent review of CHG-132 diff
   - Explicit human production release authorization for CHG-132
   deploy: not-deployed; production remains bazarbee-prod-medusa:4c8b4a39-chg131r2
