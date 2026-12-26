@@ -3144,26 +3144,6 @@ export async function removeStudioVariant(
     }
   }
 
-  // Seller activity is best-effort and must not turn a committed removal into an error.
-  for (const offer of summary.removedOffers ?? []) {
-    if (!offer.seller_id) continue;
-    const activity = await recordSellerProductActivity({
-      sellerId: offer.seller_id,
-      offerId: offer.id,
-      productId: summary.productId,
-      actorUserId: actorId,
-      actorRole: mode === "admin" ? "admin" : "seller",
-      source: mode === "admin" ? "admin_console" : "seller_portal",
-      before: { offer_id: offer.id, sku: offer.sku, variant_id: summary.variantId },
-      after: { removed: true },
-    });
-    if (!activity.recorded) {
-      warnings.push(
-        `Seller activity for offer ${offer.id} was not recorded${activity.error ? `: ${activity.error}` : ""}.`,
-      );
-    }
-  }
-
   return {
     ...summary.loaded,
     removed_variant: {
