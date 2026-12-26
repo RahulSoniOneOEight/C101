@@ -50,8 +50,8 @@ outcome:
     default conversion fails closed when the pickup-point register is unavailable. A typo SKU
     still follows the explicit create path; the UI labels it "Will create new product".
   local_checks:
-  - jest unit 20 suites / 212 tests pass (excluding 3 bun:test suites)
-  - bun:test 3 suites / 31 tests pass
+  - revision 1: jest unit 20 suites / 212 tests pass (excluding 3 bun:test suites); revision 2 result is 216 under qc_revision2_2026_12_27
+  - revision 1 and 2: bun:test 3 suites / 31 tests pass
   - packages/api tsc --noEmit exit 0
   - admin tsc -b + vite build exit 0 (local bundle lacks extensions and is not deployable)
   - read-only desktop master backup 108 rows / 51 columns / all pickup cells blank
