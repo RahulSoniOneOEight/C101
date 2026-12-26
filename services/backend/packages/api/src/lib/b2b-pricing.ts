@@ -6,6 +6,7 @@ import {
   updatePriceListsWorkflow,
   updateProductsWorkflow,
 } from "@medusajs/core-flows";
+import { withStudioProductLock } from "./product-studio";
 
 const B2B_GROUP_NAME = "B2B Trade Customers";
 const TITLE_PREFIX = "BuildKart B2B Studio";
@@ -252,7 +253,10 @@ export async function saveB2bPricing(
   input: B2bPricingInput,
 ): Promise<B2bPricingView> {
   validateB2bPricing(input);
-  const offer = await offerVariant(scope, offerId);
+  const initialOffer = await offerVariant(scope, offerId);
+  const execute = async (
+    offer: Awaited<ReturnType<typeof offerVariant>>,
+  ): Promise<B2bPricingView> => {
   const groupId = await b2bGroupId(scope);
   const amount = Number(input.amount);
   const amountMajor = minorToMajor(amount);
@@ -422,4 +426,13 @@ export async function saveB2bPricing(
   }
 
   return loadB2bPricing(scope, offerId);
+  };
+  if (!initialOffer.product_id) {
+    return execute(initialOffer);
+  }
+  // Coordinate with Product Studio variant removal/save so the product metadata snapshot is never
+  // written concurrently, and re-check the offer under the lock before mutating price lists.
+  return withStudioProductLock(scope, initialOffer.product_id, async () =>
+    execute(await offerVariant(scope, offerId)),
+  );
 }

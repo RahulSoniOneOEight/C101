@@ -216,6 +216,26 @@ describe("isVariantAvailabilityTriggerError", () => {
         ),
       ),
     ).toBe(true);
+    expect(
+      isVariantAvailabilityTriggerError(
+        Object.assign(
+          new Error(
+            "Cannot link an offer to an inventory item that is no longer available",
+          ),
+          { code: "23514" },
+        ),
+      ),
+    ).toBe(true);
+    expect(
+      isVariantAvailabilityTriggerError(
+        Object.assign(
+          new Error(
+            "Cannot link a variant to an inventory item that is no longer available",
+          ),
+          { code: "23514" },
+        ),
+      ),
+    ).toBe(true);
   });
 
   it("recognizes errors wrapped by workflow/HTTP layers", () => {

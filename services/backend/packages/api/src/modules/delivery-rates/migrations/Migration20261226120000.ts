@@ -119,6 +119,76 @@ export class Migration20261226120000 extends Migration {
       FOR EACH ROW
       EXECUTE FUNCTION "buildkart_offer_variant_guard"();
     `);
+
+    // Inventory links must not reference a soft-deleted inventory item. Taking FOR SHARE on the
+    // inventory_item row serializes link creation/restoration with the inventory step's FOR UPDATE
+    // lock and deletion, so a foreign link cannot appear after the inventory transaction commits.
+    this.addSql(`
+      CREATE OR REPLACE FUNCTION "buildkart_offer_inventory_link_guard"()
+      RETURNS trigger
+      LANGUAGE plpgsql
+      AS $$
+      DECLARE
+        item_deleted_at timestamptz;
+      BEGIN
+        IF NEW.inventory_item_id IS NULL OR NEW.deleted_at IS NOT NULL THEN
+          RETURN NEW;
+        END IF;
+        SELECT ii.deleted_at
+          INTO item_deleted_at
+          FROM inventory_item ii
+         WHERE ii.id = NEW.inventory_item_id
+           FOR SHARE;
+        IF NOT FOUND OR item_deleted_at IS NOT NULL THEN
+          RAISE EXCEPTION 'Cannot link an offer to an inventory item that is no longer available'
+            USING ERRCODE = 'check_violation';
+        END IF;
+        RETURN NEW;
+      END;
+      $$;
+    `);
+    this.addSql(
+      `DROP TRIGGER IF EXISTS "trg_offer_inventory_link_guard" ON "offer_inventory_item";`,
+    );
+    this.addSql(`
+      CREATE TRIGGER "trg_offer_inventory_link_guard"
+      BEFORE INSERT OR UPDATE OF "inventory_item_id", "deleted_at" ON "offer_inventory_item"
+      FOR EACH ROW
+      EXECUTE FUNCTION "buildkart_offer_inventory_link_guard"();
+    `);
+    this.addSql(`
+      CREATE OR REPLACE FUNCTION "buildkart_variant_inventory_link_guard"()
+      RETURNS trigger
+      LANGUAGE plpgsql
+      AS $$
+      DECLARE
+        item_deleted_at timestamptz;
+      BEGIN
+        IF NEW.inventory_item_id IS NULL OR NEW.deleted_at IS NOT NULL THEN
+          RETURN NEW;
+        END IF;
+        SELECT ii.deleted_at
+          INTO item_deleted_at
+          FROM inventory_item ii
+         WHERE ii.id = NEW.inventory_item_id
+           FOR SHARE;
+        IF NOT FOUND OR item_deleted_at IS NOT NULL THEN
+          RAISE EXCEPTION 'Cannot link a variant to an inventory item that is no longer available'
+            USING ERRCODE = 'check_violation';
+        END IF;
+        RETURN NEW;
+      END;
+      $$;
+    `);
+    this.addSql(
+      `DROP TRIGGER IF EXISTS "trg_variant_inventory_link_guard" ON "product_variant_inventory_item";`,
+    );
+    this.addSql(`
+      CREATE TRIGGER "trg_variant_inventory_link_guard"
+      BEFORE INSERT OR UPDATE OF "inventory_item_id", "deleted_at" ON "product_variant_inventory_item"
+      FOR EACH ROW
+      EXECUTE FUNCTION "buildkart_variant_inventory_link_guard"();
+    `);
   }
 
   override async down(): Promise<void> {
@@ -139,6 +209,18 @@ export class Migration20261226120000 extends Migration {
     );
     this.addSql(
       `DROP FUNCTION IF EXISTS "buildkart_offer_variant_guard"();`,
+    );
+    this.addSql(
+      `DROP TRIGGER IF EXISTS "trg_offer_inventory_link_guard" ON "offer_inventory_item";`,
+    );
+    this.addSql(
+      `DROP FUNCTION IF EXISTS "buildkart_offer_inventory_link_guard"();`,
+    );
+    this.addSql(
+      `DROP TRIGGER IF EXISTS "trg_variant_inventory_link_guard" ON "product_variant_inventory_item";`,
+    );
+    this.addSql(
+      `DROP FUNCTION IF EXISTS "buildkart_variant_inventory_link_guard"();`,
     );
   }
 }

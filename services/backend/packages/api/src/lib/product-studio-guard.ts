@@ -167,7 +167,7 @@ export function cartLineRemovalError(
 }
 
 const VARIANT_AVAILABILITY_TRIGGER =
-  /(?:Cannot add a cart line|Cannot reserve inventory|Cannot create an offer) for a variant that is no longer available/i;
+  /(?:(?:Cannot add a cart line|Cannot reserve inventory|Cannot create an offer) for a variant that is no longer available|Cannot link (?:an offer|a variant) to an inventory item that is no longer available)/i;
 
 /**
  * True when an error came from one of the variant-availability database triggers (cart line,
