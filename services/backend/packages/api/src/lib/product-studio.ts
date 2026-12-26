@@ -2683,6 +2683,7 @@ const removeVariantInventoryStep = createStep(
             trx,
             `SELECT id, variant_id, product_id FROM offer
               WHERE id = ANY(?::text[]) AND deleted_at IS NULL
+              ORDER BY id
               FOR UPDATE`,
             [plan.offerIds],
           )
@@ -2948,6 +2949,7 @@ const removeVariantOffersStep = createStep(
         trx,
         `SELECT id, variant_id, product_id, deleted_at FROM offer
           WHERE id = ANY(?::text[])
+          ORDER BY id
           FOR UPDATE`,
         [plan.offerIds],
       );
@@ -3066,6 +3068,7 @@ const removeVariantRecordStep = createStep(
     if (typeof pg.transaction !== "function") {
       throw new Error("Database transaction support is unavailable.");
     }
+    let variantDeletedAt: string | null = null;
     // Critical section: one transaction holds FOR UPDATE on the variant row while it runs the
     // final offer/ownership, cart/order/reservation and shared-inventory checks and soft-deletes
     // the variant. Cart-line, reservation and offer triggers take FOR SHARE on their parent row,
@@ -3086,6 +3089,7 @@ const removeVariantRecordStep = createStep(
             trx,
             `SELECT id, variant_id, product_id, deleted_at FROM offer
               WHERE id = ANY(?::text[])
+              ORDER BY id
               FOR UPDATE`,
             [plan.offerIds],
           )
@@ -3282,7 +3286,7 @@ const removeVariantRecordStep = createStep(
                 updated_at = now()
           WHERE id = ?
             AND deleted_at IS NULL
-          RETURNING id`,
+          RETURNING id, deleted_at::text AS deleted_at_text`,
         [plan.variantId],
       );
       if (updated.length === 0) {
@@ -3291,15 +3295,57 @@ const removeVariantRecordStep = createStep(
           "The variant changed while it was being removed. Retry in a moment.",
         );
       }
+      const rawDeletedAt = updated[0]?.deleted_at_text;
+      if (rawDeletedAt == null) {
+        throw new StudioError(
+          500,
+          "The variant deletion timestamp was not returned.",
+        );
+      }
+      variantDeletedAt = String(rawDeletedAt);
     });
-    return new StepResponse({ removed: plan.variantId });
+    return new StepResponse(
+      { removed: plan.variantId },
+      {
+        id: plan.variantId,
+        productId: plan.productId,
+        deletedAt: variantDeletedAt,
+      },
+    );
   },
   async (compensation, { container }) => {
-    const productService = container.resolve(Modules.PRODUCT) as unknown as {
-      restoreProductVariants: (ids: string[]) => Promise<void>;
-    };
-    if (!compensation?.removed) return;
-    await productService.restoreProductVariants([compensation.removed]);
+    if (!compensation?.id || !compensation.deletedAt) return;
+    const pg = container.resolve(
+      ContainerRegistrationKeys.PG_CONNECTION,
+    ) as PgQueryConnection;
+    const restored = await pgSelect(
+      pg,
+      `UPDATE product_variant
+          SET deleted_at = NULL,
+              updated_at = now()
+        WHERE id = ?
+          AND product_id = ?
+          AND deleted_at = ?::timestamptz
+          AND deleted_at IS NOT NULL
+        RETURNING id`,
+      [compensation.id, compensation.productId, compensation.deletedAt],
+    );
+    if (restored.length !== 1) {
+      const stuck = await pgSelect(
+        pg,
+        `SELECT id FROM product_variant
+          WHERE id = ?
+            AND product_id = ?
+            AND deleted_at = ?::timestamptz
+            AND deleted_at IS NOT NULL`,
+        [compensation.id, compensation.productId, compensation.deletedAt],
+      );
+      if (stuck.length > 0) {
+        throw new Error(
+          "Failed to restore the variant during removal compensation.",
+        );
+      }
+    }
   },
 );
 

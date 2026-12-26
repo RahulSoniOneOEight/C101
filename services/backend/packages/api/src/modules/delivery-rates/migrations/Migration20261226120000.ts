@@ -93,6 +93,7 @@ export class Migration20261226120000 extends Migration {
       AS $$
       DECLARE
         variant_deleted_at timestamptz;
+        variant_found boolean := false;
       BEGIN
         -- Reject moving a soft-deleted offer to another variant. This prevents a deleted
         -- offer from being reassigned and later restored onto a new parent.
@@ -101,26 +102,37 @@ export class Migration20261226120000 extends Migration {
           RAISE EXCEPTION 'Cannot move a deleted offer to another variant'
             USING ERRCODE = 'check_violation';
         END IF;
-        IF NEW.variant_id IS NULL OR NEW.deleted_at IS NOT NULL THEN
+        IF NEW.variant_id IS NULL THEN
           RETURN NEW;
         END IF;
-        -- New offers and active reassignments take FOR SHARE on the target variant so they
-        -- serialize with that variant's removal. Same-variant updates (including restoration)
-        -- validate without locking to avoid tuple-offer -> variant lock inversion; the removal
-        -- record step locks offer rows and revalidates them before deleting the variant.
         IF TG_OP = 'INSERT'
            OR (TG_OP = 'UPDATE' AND OLD.variant_id IS DISTINCT FROM NEW.variant_id) THEN
+          -- Lock the parent variant for every insert (including soft-deleted rows) and for active
+          -- reassignment, so a later restore serializes with the variant's removal.
           SELECT pv.deleted_at
             INTO variant_deleted_at
             FROM product_variant pv
            WHERE pv.id = NEW.variant_id
              FOR SHARE;
-        ELSE
-          SELECT pv.deleted_at
-            INTO variant_deleted_at
-            FROM product_variant pv
-           WHERE pv.id = NEW.variant_id;
+          variant_found := FOUND;
+          IF NEW.deleted_at IS NOT NULL THEN
+            RETURN NEW;
+          END IF;
+          IF NOT variant_found OR variant_deleted_at IS NOT NULL THEN
+            RAISE EXCEPTION 'Cannot create an offer for a variant that is no longer available'
+              USING ERRCODE = 'check_violation';
+          END IF;
+          RETURN NEW;
         END IF;
+        IF NEW.deleted_at IS NOT NULL THEN
+          RETURN NEW;
+        END IF;
+        -- Same-variant update/restoration validates without locking to avoid offer-tuple ->
+        -- variant lock inversion; removal locks every offer row and revalidates before deletion.
+        SELECT pv.deleted_at
+          INTO variant_deleted_at
+          FROM product_variant pv
+         WHERE pv.id = NEW.variant_id;
         IF NOT FOUND OR variant_deleted_at IS NOT NULL THEN
           RAISE EXCEPTION 'Cannot create an offer for a variant that is no longer available'
             USING ERRCODE = 'check_violation';
