@@ -93,18 +93,44 @@ export class Migration20261226120000 extends Migration {
       AS $$
       DECLARE
         variant_deleted_at timestamptz;
+        old_variant_deleted_at timestamptz;
       BEGIN
         IF NEW.variant_id IS NULL OR NEW.deleted_at IS NOT NULL THEN
           RETURN NEW;
         END IF;
-        SELECT pv.deleted_at
-          INTO variant_deleted_at
-          FROM product_variant pv
-         WHERE pv.id = NEW.variant_id
-           FOR SHARE;
-        IF NOT FOUND OR variant_deleted_at IS NOT NULL THEN
-          RAISE EXCEPTION 'Cannot create an offer for a variant that is no longer available'
-            USING ERRCODE = 'check_violation';
+        IF TG_OP = 'UPDATE' AND OLD.variant_id IS NOT NULL
+           AND OLD.variant_id IS DISTINCT FROM NEW.variant_id THEN
+          PERFORM 1
+            FROM product_variant pv
+           WHERE pv.id IN (OLD.variant_id, NEW.variant_id)
+           ORDER BY pv.id
+             FOR SHARE;
+          SELECT pv.deleted_at
+            INTO old_variant_deleted_at
+            FROM product_variant pv
+           WHERE pv.id = OLD.variant_id;
+          IF NOT FOUND OR old_variant_deleted_at IS NOT NULL THEN
+            RAISE EXCEPTION 'Cannot move an offer from a variant that is no longer available'
+              USING ERRCODE = 'check_violation';
+          END IF;
+          SELECT pv.deleted_at
+            INTO variant_deleted_at
+            FROM product_variant pv
+           WHERE pv.id = NEW.variant_id;
+          IF NOT FOUND OR variant_deleted_at IS NOT NULL THEN
+            RAISE EXCEPTION 'Cannot create an offer for a variant that is no longer available'
+              USING ERRCODE = 'check_violation';
+          END IF;
+        ELSE
+          SELECT pv.deleted_at
+            INTO variant_deleted_at
+            FROM product_variant pv
+           WHERE pv.id = NEW.variant_id
+             FOR SHARE;
+          IF NOT FOUND OR variant_deleted_at IS NOT NULL THEN
+            RAISE EXCEPTION 'Cannot create an offer for a variant that is no longer available'
+              USING ERRCODE = 'check_violation';
+          END IF;
         END IF;
         RETURN NEW;
       END;
@@ -130,12 +156,41 @@ export class Migration20261226120000 extends Migration {
       AS $$
       DECLARE
         item_deleted_at timestamptz;
+        variant_deleted_at timestamptz;
+        offer_deleted_at timestamptz;
+        initial_variant_id text;
+        locked_variant_id text;
       BEGIN
         IF NEW.inventory_item_id IS NULL OR NEW.deleted_at IS NOT NULL THEN
           RETURN NEW;
         END IF;
-        SELECT ii.deleted_at
-          INTO item_deleted_at
+        -- Consistent lock order: variant -> offer -> inventory item.
+        SELECT o.variant_id INTO initial_variant_id
+          FROM offer o WHERE o.id = NEW.offer_id;
+        IF NOT FOUND THEN
+          RAISE EXCEPTION 'Cannot link an offer to an inventory item that is no longer available'
+            USING ERRCODE = 'check_violation';
+        END IF;
+        IF initial_variant_id IS NOT NULL THEN
+          SELECT pv.deleted_at INTO variant_deleted_at
+            FROM product_variant pv
+           WHERE pv.id = initial_variant_id
+             FOR SHARE;
+          IF NOT FOUND OR variant_deleted_at IS NOT NULL THEN
+            RAISE EXCEPTION 'Cannot link an offer to an inventory item that is no longer available'
+              USING ERRCODE = 'check_violation';
+          END IF;
+        END IF;
+        SELECT o.deleted_at, o.variant_id INTO offer_deleted_at, locked_variant_id
+          FROM offer o
+         WHERE o.id = NEW.offer_id
+           FOR SHARE;
+        IF NOT FOUND OR offer_deleted_at IS NOT NULL
+           OR locked_variant_id IS DISTINCT FROM initial_variant_id THEN
+          RAISE EXCEPTION 'Cannot link an offer to an inventory item that is no longer available'
+            USING ERRCODE = 'check_violation';
+        END IF;
+        SELECT ii.deleted_at INTO item_deleted_at
           FROM inventory_item ii
          WHERE ii.id = NEW.inventory_item_id
            FOR SHARE;
@@ -163,12 +218,21 @@ export class Migration20261226120000 extends Migration {
       AS $$
       DECLARE
         item_deleted_at timestamptz;
+        variant_deleted_at timestamptz;
       BEGIN
         IF NEW.inventory_item_id IS NULL OR NEW.deleted_at IS NOT NULL THEN
           RETURN NEW;
         END IF;
-        SELECT ii.deleted_at
-          INTO item_deleted_at
+        -- Consistent lock order: variant -> inventory item.
+        SELECT pv.deleted_at INTO variant_deleted_at
+          FROM product_variant pv
+         WHERE pv.id = NEW.variant_id
+           FOR SHARE;
+        IF NOT FOUND OR variant_deleted_at IS NOT NULL THEN
+          RAISE EXCEPTION 'Cannot link a variant to an inventory item that is no longer available'
+            USING ERRCODE = 'check_violation';
+        END IF;
+        SELECT ii.deleted_at INTO item_deleted_at
           FROM inventory_item ii
          WHERE ii.id = NEW.inventory_item_id
            FOR SHARE;
@@ -234,23 +298,21 @@ export class Migration20261226120000 extends Migration {
       DECLARE
         offer_deleted_at timestamptz;
         offer_variant_id text;
+        locked_offer_variant_id text;
         variant_deleted_at timestamptz;
       BEGIN
         IF NEW.offer_id IS NULL OR NEW.deleted_at IS NOT NULL THEN
           RETURN NEW;
         END IF;
-        SELECT o.deleted_at, o.variant_id
-          INTO offer_deleted_at, offer_variant_id
-          FROM offer o
-         WHERE o.id = NEW.offer_id
-           FOR SHARE;
-        IF NOT FOUND OR offer_deleted_at IS NOT NULL THEN
+        -- Consistent lock order: variant -> offer.
+        SELECT o.variant_id INTO offer_variant_id
+          FROM offer o WHERE o.id = NEW.offer_id;
+        IF NOT FOUND THEN
           RAISE EXCEPTION 'Cannot link an order line to an offer that is no longer available'
             USING ERRCODE = 'check_violation';
         END IF;
         IF offer_variant_id IS NOT NULL THEN
-          SELECT pv.deleted_at
-            INTO variant_deleted_at
+          SELECT pv.deleted_at INTO variant_deleted_at
             FROM product_variant pv
            WHERE pv.id = offer_variant_id
              FOR SHARE;
@@ -258,6 +320,15 @@ export class Migration20261226120000 extends Migration {
             RAISE EXCEPTION 'Cannot link an order line to an offer that is no longer available'
               USING ERRCODE = 'check_violation';
           END IF;
+        END IF;
+        SELECT o.deleted_at, o.variant_id INTO offer_deleted_at, locked_offer_variant_id
+          FROM offer o
+         WHERE o.id = NEW.offer_id
+           FOR SHARE;
+        IF NOT FOUND OR offer_deleted_at IS NOT NULL
+           OR locked_offer_variant_id IS DISTINCT FROM offer_variant_id THEN
+          RAISE EXCEPTION 'Cannot link an order line to an offer that is no longer available'
+            USING ERRCODE = 'check_violation';
         END IF;
         RETURN NEW;
       END;

@@ -20,7 +20,8 @@ import {
   createProductVariantsWorkflow,
   deleteProductOptionsWorkflow,
   deleteProductVariantsWorkflow,
-  deleteProductsWorkflow,
+  deleteProductsWorkflow,
+
   updateProductVariantsWorkflow,
   updateProductsWorkflow,
 } from "@medusajs/core-flows";
@@ -33,7 +34,6 @@ import {
 } from "@mercurjs/core/workflows";
 import {
   AttributeType,
-  MercurModules,
   ProductChangeActionType,
 } from "@mercurjs/types";
 import { experienceAdminFetch } from "./experience-admin";
@@ -2639,6 +2639,47 @@ const removeVariantInventoryStep = createStep(
     // reservations either commit first (and are caught by the check below) or wait and fail once
     // the item is deleted. Raw updates avoid ORM cascade deletion of reservation rows.
     await pg.transaction(async (trx) => {
+      // Consistent lock order across removal and triggers: variant -> offer -> inventory item.
+      const lockedVariants = await pgSelect(
+        trx,
+        `SELECT id, deleted_at FROM product_variant WHERE id = ? FOR UPDATE`,
+        [plan.variantId],
+      );
+      const lockedVariant = lockedVariants[0];
+      if (!lockedVariant || lockedVariant.deleted_at != null) {
+        throw new StudioError(
+          409,
+          "The variant changed while it was being removed. Retry in a moment.",
+        );
+      }
+      const activePlannedOffers = plan.offerIds.length
+        ? await pgSelect(
+            trx,
+            `SELECT id, variant_id, product_id FROM offer
+              WHERE id = ANY(?::text[]) AND deleted_at IS NULL
+              FOR UPDATE`,
+            [plan.offerIds],
+          )
+        : [];
+      const activeVariantOffers = await pgSelect(
+        trx,
+        `SELECT id FROM offer WHERE variant_id = ? AND deleted_at IS NULL`,
+        [plan.variantId],
+      );
+      if (
+        activePlannedOffers.length !== plan.offerIds.length ||
+        activeVariantOffers.length !== plan.offerIds.length ||
+        activePlannedOffers.some(
+          (row) =>
+            String(row.variant_id ?? "") !== plan.variantId ||
+            String(row.product_id ?? "") !== plan.productId,
+        )
+      ) {
+        throw new StudioError(
+          409,
+          "This variant's seller offers changed while it was being removed. Retry the removal.",
+        );
+      }
       if (candidateIds.length > 0) {
         await pgSelect(
           trx,
@@ -2784,19 +2825,67 @@ const removeVariantOffersStep = createStep(
     const pg = container.resolve(
       ContainerRegistrationKeys.PG_CONNECTION,
     ) as PgQueryConnection;
-    // Soft-delete only offers that are still active right now and capture exactly which rows
-    // this workflow deleted; compensation restores only these ids.
-    const rows = await pgSelect(
-      pg,
-      `UPDATE offer
-          SET deleted_at = now(),
-              updated_at = now()
-        WHERE id = ANY(?::text[])
-          AND deleted_at IS NULL
-        RETURNING id`,
-      [plan.offerIds],
-    );
-    const deletedOfferIds = rows.map((row) => String(row.id));
+    if (typeof pg.transaction !== "function") {
+      throw new Error("Database transaction support is unavailable.");
+    }
+    let deletedOfferIds: string[] = [];
+    await pg.transaction(async (trx) => {
+      // Lock order: variant -> offers. Revalidate offer-to-variant/product ownership while
+      // holding the variant row so a concurrent reassignment either committed before this lock
+      // (and is rejected here) or waits and sees the offer soft-deleted.
+      const lockedVariants = await pgSelect(
+        trx,
+        `SELECT id, deleted_at FROM product_variant WHERE id = ? FOR UPDATE`,
+        [plan.variantId],
+      );
+      const lockedVariant = lockedVariants[0];
+      if (!lockedVariant || lockedVariant.deleted_at != null) {
+        throw new StudioError(
+          409,
+          "The variant changed while it was being removed. Retry in a moment.",
+        );
+      }
+      const plannedOffers = await pgSelect(
+        trx,
+        `SELECT id, variant_id, product_id, deleted_at FROM offer
+          WHERE id = ANY(?::text[])
+          FOR UPDATE`,
+        [plan.offerIds],
+      );
+      if (
+        plannedOffers.length !== plan.offerIds.length ||
+        plannedOffers.some(
+          (row) =>
+            String(row.variant_id ?? "") !== plan.variantId ||
+            String(row.product_id ?? "") !== plan.productId ||
+            row.deleted_at != null,
+        )
+      ) {
+        throw new StudioError(
+          409,
+          "This variant's seller offers changed while it was being removed. Retry the removal.",
+        );
+      }
+      const rows = await pgSelect(
+        trx,
+        `UPDATE offer
+            SET deleted_at = now(),
+                updated_at = now()
+          WHERE id = ANY(?::text[])
+            AND variant_id = ?
+            AND product_id = ?
+            AND deleted_at IS NULL
+          RETURNING id`,
+        [plan.offerIds, plan.variantId, plan.productId],
+      );
+      deletedOfferIds = rows.map((row) => String(row.id));
+      if (deletedOfferIds.length !== plan.offerIds.length) {
+        throw new StudioError(
+          409,
+          "This variant's seller offers changed while it was being removed. Retry the removal.",
+        );
+      }
+    });
     return new StepResponse(
       { removed: deletedOfferIds.length, offerIds: deletedOfferIds },
       { ids: deletedOfferIds },
@@ -2844,8 +2933,33 @@ const removeVariantRecordStep = createStep(
         [plan.variantId],
       );
       const lockedVariant = lockedRows[0];
-      // Offers planned for removal were soft-deleted in the previous step. Any active offer for
-      // this variant (new provisioning) or restored planned offer must block the removal.
+      // Offers planned for removal must still belong to this variant/product and remain
+      // soft-deleted. Reassignment or restoration after the offers step aborts the removal.
+      const plannedOfferRows = plan.offerIds.length
+        ? await pgSelect(
+            trx,
+            `SELECT id, variant_id, product_id, deleted_at FROM offer
+              WHERE id = ANY(?::text[])
+              FOR UPDATE`,
+            [plan.offerIds],
+          )
+        : [];
+      if (
+        plannedOfferRows.length !== plan.offerIds.length ||
+        plannedOfferRows.some(
+          (row) =>
+            String(row.variant_id ?? "") !== plan.variantId ||
+            String(row.product_id ?? "") !== plan.productId ||
+            row.deleted_at == null,
+        )
+      ) {
+        throw new StudioError(
+          409,
+          "This variant's seller offers changed while it was being removed. Retry the removal.",
+        );
+      }
+      // Any active offer for this variant (new provisioning) or restored planned offer must block
+      // the removal.
       const remainingOffers = await pgSelect(
         trx,
         `SELECT id FROM offer
@@ -3144,6 +3258,7 @@ const recordRemoveVariantAuditStep = createStep(
     const actuallyRemovedOffers = plan.removedOffers.filter((offer) =>
       removedOfferSet.has(offer.id),
     );
+    const actualSellerId = actuallyRemovedOffers[0]?.seller_id ?? null;
     const pg = container.resolve(
       ContainerRegistrationKeys.PG_CONNECTION,
     ) as PgQueryConnection;
@@ -3186,7 +3301,7 @@ const recordRemoveVariantAuditStep = createStep(
                     id: plan.variantId,
                     title: plan.variantTitle,
                     sku: plan.variantSku,
-                    seller_id: plan.offerSellerIds[0] ?? null,
+                    seller_id: actualSellerId,
                   },
                   removed_offers: actuallyRemovedOffers,
                   removed_inventory_items: input.removedInventoryIds,
@@ -3247,16 +3362,17 @@ const summarizeRemoveVariantStep = createStep(
         ),
       ),
     ];
+    const actualRemovedOffers = input.plan.removedOffers.filter((offer) =>
+      removedOfferSet.has(offer.id),
+    );
     return new StepResponse({
       loaded: input.loaded,
-      removedOffers: input.plan.removedOffers.filter((offer) =>
-        removedOfferSet.has(offer.id),
-      ),
+      removedOffers: actualRemovedOffers,
       productId: input.plan.productId,
       variantId: input.plan.variantId,
       variantTitle: input.plan.variantTitle,
       variantSku: input.plan.variantSku,
-      sellerId: input.plan.offerSellerIds[0] ?? null,
+      sellerId: actualRemovedOffers[0]?.seller_id ?? null,
       offerIds: actualOfferIds,
       priceIds,
       inventoryDeleteIds: input.inventory?.itemIds ?? [],
