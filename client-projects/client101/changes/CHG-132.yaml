@@ -1,6 +1,6 @@
 change_id: CHG-132
 revision: 3
-status: review-blocked-remediation-local
+status: qc-passed-pending-human-authorization
 request: >-
   Make the product master CSV the single upload for product updates and pickup routing:
   the operator uploads one product CSV containing pickup details, with no second pickup-routing
@@ -141,7 +141,14 @@ outcome:
   - Seller handle map added to product seller resolution for route-only grouping.
   - failedRoutingSourceRows marks failed plan rows; admin Results renders routing.warnings including rollback/re-apply warnings.
   - Added regression tests for delivery_only export, same-file mode transition, failed-row readiness leak, exported delivery_only validity, rollback-failure warning.
+  independent_review_revision3_2026_12_27:
+    verdict: PASS
+    prior_findings: all-revision2-findings-resolved
+    low_residuals:
+    - Deferred pickup-only readiness can downgrade a primary row after its route-only repeat was evaluated; Apply remains safe via rollback and approval dependencies
+    - Routing response totals count raw plan validity for failed product-source rows while result status is failed; no write impact
+    - Seller resolution precedence differs only on contrived name/handle collisions
+    - Experience rollback restores coverage only (orphan points remain) and refuses if a later batch touched sellers; warning now rendered
   pending_checks:
-  - Fresh independent re-review of revision-3 diff and tests
   - Explicit human production release authorization for CHG-132
   deploy: not-deployed; production remains bazarbee-prod-medusa:4c8b4a39-chg131r2

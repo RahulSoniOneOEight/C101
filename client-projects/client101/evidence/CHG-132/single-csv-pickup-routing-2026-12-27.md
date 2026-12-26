@@ -1,10 +1,10 @@
 # CHG-132 — Single product CSV with pickup routing (no companion upload)
 
 Date: 2026-12-27 · Lane E (production-bound; local iteration B) · Branch
-`feat/single-csv-pickup-routing` · Status: independent reviews revision 1 and 2 returned
-**BLOCK**; revision-3 fixes committed as `26c968d0`, unit/typechecked and revision-3
-production-configured candidate passed full disposable harness; **fresh independent re-review
-and production authorization pending; NOT deployed**.
+`feat/single-csv-pickup-routing` · Status: revisions 1 and 2 independent reviews returned
+**BLOCK**; revision-3 fixes committed as `26c968d0`, candidate `26c968d0-chg132r3` passed the
+full disposable harness, and **independent re-review returned PASS**; **explicit human production
+authorization pending; NOT deployed**.
 
 Trigger: user requested one product CSV only (with pickup details) and no separate pickup
 routing CSV upload. Follow-up answers: the product CSV drives SKU pincodes, and one SKU must
@@ -185,8 +185,25 @@ Canonical operator rules: `docs/implementation/single-csv-pickup-routing-2026-12
 - Revision-3 candidate `26c968d0-chg132r3` passed the full disposable harness; revision-2
   candidate `5b8a14a1-chg132r2` is superseded/do-not-deploy.
 
-## 6. Pending before production
+## 6. Revision-3 independent review PASS and pending authorization (27 Dec 2026)
 
-- Fresh independent re-review of the revision-3 diff and tests.
-- Explicit human production authorization for this new change; deployment must follow CHG-131
-  backup/rollback/pin procedure.
+- Independent read-only reviewer verdict on revision 3: **PASS** — all revision-2 BLOCK findings
+  fixed, regression tests pass, no new Medium/High defect. Reviewer reran full Jest **21 suites /
+  239 tests**, API `tsc --noEmit`, admin `tsc -b`; all 9 changed files within CHG-132 scope lock.
+- Low residuals recorded (non-blocking):
+  1. Deferred pickup-only readiness can downgrade a primary row after its route-only repeat was
+     evaluated; Apply remains safe via approved-row/primary dependency and batch rollback.
+  2. Routing response totals still count raw plan validity for failed product-source rows while
+     result status is failed; no write impact.
+  3. Seller resolution precedence differs only on contrived name/handle collisions.
+  4. Experience rollback restores coverage history only (orphan points remain) and refuses if a
+     later batch touched sellers; warning now rendered in UI.
+- Reviewer did not independently access production/Docker/candidate; those remain evidence-recorded
+  gates. Production remains unchanged on `bazarbee-prod-medusa:4c8b4a39-chg131r2`; superseded
+  candidates `c6b4ced0-chg132qc` and `5b8a14a1-chg132r2` must not be deployed.
+
+## 7. Pending before production
+
+- Explicit human production authorization for CHG-132 revision 3; deployment must follow CHG-131
+  backup/rollback/pin procedure, using approved source commit `26c968d0` and production-built
+  image tag.
