@@ -152,7 +152,7 @@ export class Migration20261226120000 extends Migration {
     );
     this.addSql(`
       CREATE TRIGGER "trg_offer_inventory_link_guard"
-      BEFORE INSERT OR UPDATE OF "inventory_item_id", "deleted_at" ON "offer_inventory_item"
+      BEFORE INSERT OR UPDATE OF "offer_id", "inventory_item_id", "deleted_at" ON "offer_inventory_item"
       FOR EACH ROW
       EXECUTE FUNCTION "buildkart_offer_inventory_link_guard"();
     `);
@@ -185,9 +185,92 @@ export class Migration20261226120000 extends Migration {
     );
     this.addSql(`
       CREATE TRIGGER "trg_variant_inventory_link_guard"
-      BEFORE INSERT OR UPDATE OF "inventory_item_id", "deleted_at" ON "product_variant_inventory_item"
+      BEFORE INSERT OR UPDATE OF "variant_id", "inventory_item_id", "deleted_at" ON "product_variant_inventory_item"
       FOR EACH ROW
       EXECUTE FUNCTION "buildkart_variant_inventory_link_guard"();
+    `);
+
+    // Order lines and their offer links must serialize with variant/offer removal too. A direct
+    // order writer that bypasses carts takes FOR SHARE on the referenced variant (and offer) row;
+    // removal holds FOR UPDATE on the variant row while it re-checks orders and soft-deletes it.
+    this.addSql(`
+      CREATE OR REPLACE FUNCTION "buildkart_order_line_item_variant_guard"()
+      RETURNS trigger
+      LANGUAGE plpgsql
+      AS $$
+      DECLARE
+        variant_deleted_at timestamptz;
+      BEGIN
+        IF NEW.variant_id IS NULL OR NEW.deleted_at IS NOT NULL THEN
+          RETURN NEW;
+        END IF;
+        SELECT pv.deleted_at
+          INTO variant_deleted_at
+          FROM product_variant pv
+         WHERE pv.id = NEW.variant_id
+           FOR SHARE;
+        IF NOT FOUND OR variant_deleted_at IS NOT NULL THEN
+          RAISE EXCEPTION 'Cannot add an order line for a variant that is no longer available'
+            USING ERRCODE = 'check_violation';
+        END IF;
+        RETURN NEW;
+      END;
+      $$;
+    `);
+    this.addSql(
+      `DROP TRIGGER IF EXISTS "trg_order_line_item_variant_guard" ON "order_line_item";`,
+    );
+    this.addSql(`
+      CREATE TRIGGER "trg_order_line_item_variant_guard"
+      BEFORE INSERT OR UPDATE OF "variant_id", "deleted_at" ON "order_line_item"
+      FOR EACH ROW
+      EXECUTE FUNCTION "buildkart_order_line_item_variant_guard"();
+    `);
+    this.addSql(`
+      CREATE OR REPLACE FUNCTION "buildkart_order_offer_link_guard"()
+      RETURNS trigger
+      LANGUAGE plpgsql
+      AS $$
+      DECLARE
+        offer_deleted_at timestamptz;
+        offer_variant_id text;
+        variant_deleted_at timestamptz;
+      BEGIN
+        IF NEW.offer_id IS NULL OR NEW.deleted_at IS NOT NULL THEN
+          RETURN NEW;
+        END IF;
+        SELECT o.deleted_at, o.variant_id
+          INTO offer_deleted_at, offer_variant_id
+          FROM offer o
+         WHERE o.id = NEW.offer_id
+           FOR SHARE;
+        IF NOT FOUND OR offer_deleted_at IS NOT NULL THEN
+          RAISE EXCEPTION 'Cannot link an order line to an offer that is no longer available'
+            USING ERRCODE = 'check_violation';
+        END IF;
+        IF offer_variant_id IS NOT NULL THEN
+          SELECT pv.deleted_at
+            INTO variant_deleted_at
+            FROM product_variant pv
+           WHERE pv.id = offer_variant_id
+             FOR SHARE;
+          IF NOT FOUND OR variant_deleted_at IS NOT NULL THEN
+            RAISE EXCEPTION 'Cannot link an order line to an offer that is no longer available'
+              USING ERRCODE = 'check_violation';
+          END IF;
+        END IF;
+        RETURN NEW;
+      END;
+      $$;
+    `);
+    this.addSql(
+      `DROP TRIGGER IF EXISTS "trg_order_offer_link_guard" ON "order_order_line_item_offer_offer";`,
+    );
+    this.addSql(`
+      CREATE TRIGGER "trg_order_offer_link_guard"
+      BEFORE INSERT OR UPDATE OF "offer_id", "deleted_at" ON "order_order_line_item_offer_offer"
+      FOR EACH ROW
+      EXECUTE FUNCTION "buildkart_order_offer_link_guard"();
     `);
   }
 
@@ -221,6 +304,18 @@ export class Migration20261226120000 extends Migration {
     );
     this.addSql(
       `DROP FUNCTION IF EXISTS "buildkart_variant_inventory_link_guard"();`,
+    );
+    this.addSql(
+      `DROP TRIGGER IF EXISTS "trg_order_line_item_variant_guard" ON "order_line_item";`,
+    );
+    this.addSql(
+      `DROP FUNCTION IF EXISTS "buildkart_order_line_item_variant_guard"();`,
+    );
+    this.addSql(
+      `DROP TRIGGER IF EXISTS "trg_order_offer_link_guard" ON "order_order_line_item_offer_offer";`,
+    );
+    this.addSql(
+      `DROP FUNCTION IF EXISTS "buildkart_order_offer_link_guard"();`,
     );
   }
 }

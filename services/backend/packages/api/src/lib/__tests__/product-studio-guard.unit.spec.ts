@@ -236,6 +236,26 @@ describe("isVariantAvailabilityTriggerError", () => {
         ),
       ),
     ).toBe(true);
+    expect(
+      isVariantAvailabilityTriggerError(
+        Object.assign(
+          new Error(
+            "Cannot add an order line for a variant that is no longer available",
+          ),
+          { code: "23514" },
+        ),
+      ),
+    ).toBe(true);
+    expect(
+      isVariantAvailabilityTriggerError(
+        Object.assign(
+          new Error(
+            "Cannot link an order line to an offer that is no longer available",
+          ),
+          { code: "23514" },
+        ),
+      ),
+    ).toBe(true);
   });
 
   it("recognizes errors wrapped by workflow/HTTP layers", () => {

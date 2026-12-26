@@ -2374,7 +2374,7 @@ type RemoveVariantPlan = {
   previousVariantCount: number;
   inventoryAllIds: string[];
   inventoryDeleteIds: string[];
-  priceIds: string[];
+  priceIdsByOffer: Record<string, string[]>;
 };
 
 type RemoveVariantWorkflowInput = {
@@ -2573,15 +2573,16 @@ const prepareRemoveVariantStep = createStep(
         WHERE product_id = ? AND deleted_at IS NULL`,
       [input.productId],
     );
-    const priceIds = [
-      ...new Set(
-        offers.flatMap((offer) =>
+    const priceIdsByOffer: Record<string, string[]> = {};
+    for (const offer of offers) {
+      priceIdsByOffer[offer.id] = [
+        ...new Set(
           (offer.prices ?? [])
             .map((price) => String(price?.id ?? ""))
             .filter(Boolean),
         ),
-      ),
-    ];
+      ];
+    }
 
     const plan: RemoveVariantPlan = {
       productId: input.productId,
@@ -2603,7 +2604,7 @@ const prepareRemoveVariantStep = createStep(
       previousVariantCount: variants.length,
       inventoryAllIds,
       inventoryDeleteIds,
-      priceIds,
+      priceIdsByOffer,
     };
     return new StepResponse(plan);
   },
@@ -3008,8 +3009,13 @@ const removeVariantRecordStep = createStep(
 
 const updateRemoveVariantMetadataStep = createStep(
   "update-remove-variant-metadata",
-  async (plan: RemoveVariantPlan, { container }) => {
-    if (plan.offerIds.length === 0) {
+  async (
+    input: { plan: RemoveVariantPlan; removedOfferIds: string[] },
+    { container },
+  ) => {
+    const plan = input.plan;
+    const removedOfferIds = input.removedOfferIds ?? [];
+    if (removedOfferIds.length === 0) {
       return new StepResponse(
         { changed: false },
         { productId: "", removedB2b: {} as Record<string, unknown> },
@@ -3023,8 +3029,8 @@ const updateRemoveVariantMetadataStep = createStep(
     }
     let removedB2b: Record<string, unknown> = {};
     // Targeted metadata update: lock the current product row, read the latest metadata and remove
-    // only buildkart_b2b_pricing entries for the removed offers. Other metadata keys and concurrent
-    // updates for surviving offers are preserved rather than overwritten from a prepared snapshot.
+    // only buildkart_b2b_pricing entries for the offers actually deleted by this workflow. Other
+    // metadata keys and concurrent updates for surviving offers are preserved.
     await pg.transaction(async (trx) => {
       const rows = await pgSelect(
         trx,
@@ -3038,7 +3044,7 @@ const updateRemoveVariantMetadataStep = createStep(
           ? currentMetadata.buildkart_b2b_pricing ?? {}
           : {}
       ) as Record<string, unknown>;
-      const offerSet = new Set(plan.offerIds);
+      const offerSet = new Set(removedOfferIds);
       for (const [offerId, value] of Object.entries(currentB2b)) {
         if (offerSet.has(offerId)) removedB2b[offerId] = value;
       }
@@ -3138,6 +3144,29 @@ const recordRemoveVariantAuditStep = createStep(
     const actuallyRemovedOffers = plan.removedOffers.filter((offer) =>
       removedOfferSet.has(offer.id),
     );
+    const pg = container.resolve(
+      ContainerRegistrationKeys.PG_CONNECTION,
+    ) as PgQueryConnection;
+    const activeOfferRows = await pgSelect(
+      pg,
+      `SELECT count(*)::int AS count FROM offer
+        WHERE product_id = ? AND deleted_at IS NULL`,
+      [plan.productId],
+    );
+    const activeVariantRows = await pgSelect(
+      pg,
+      `SELECT count(*)::int AS count FROM product_variant
+        WHERE product_id = ? AND deleted_at IS NULL`,
+      [plan.productId],
+    );
+    const afterOfferCount = Number(
+      activeOfferRows[0]?.count ??
+        Math.max(0, plan.totalProductOfferCount - input.removedOfferIds.length),
+    );
+    const afterVariantCount = Number(
+      activeVariantRows[0]?.count ??
+        Math.max(0, plan.previousVariantCount - 1),
+    );
     await recordProductAuditChangeWorkflow(container).run({
       input: {
         actor_id: plan.actorId,
@@ -3167,11 +3196,8 @@ const recordRemoveVariantAuditStep = createStep(
                     offer_count: plan.totalProductOfferCount,
                   },
                   after: {
-                    variant_count: plan.previousVariantCount - 1,
-                    offer_count: Math.max(
-                      0,
-                      plan.totalProductOfferCount - plan.offerIds.length,
-                    ),
+                    variant_count: afterVariantCount,
+                    offer_count: afterOfferCount,
                   },
                 },
               },
@@ -3212,7 +3238,15 @@ const summarizeRemoveVariantStep = createStep(
       offers: { removed: number; offerIds: string[] };
     },
   ) => {
-    const removedOfferSet = new Set(input.offers?.offerIds ?? []);
+    const actualOfferIds = input.offers?.offerIds ?? [];
+    const removedOfferSet = new Set(actualOfferIds);
+    const priceIds = [
+      ...new Set(
+        actualOfferIds.flatMap(
+          (offerId) => input.plan.priceIdsByOffer?.[offerId] ?? [],
+        ),
+      ),
+    ];
     return new StepResponse({
       loaded: input.loaded,
       removedOffers: input.plan.removedOffers.filter((offer) =>
@@ -3223,10 +3257,10 @@ const summarizeRemoveVariantStep = createStep(
       variantTitle: input.plan.variantTitle,
       variantSku: input.plan.variantSku,
       sellerId: input.plan.offerSellerIds[0] ?? null,
-      offerIds: input.plan.offerIds,
-      priceIds: input.plan.priceIds,
+      offerIds: actualOfferIds,
+      priceIds,
       inventoryDeleteIds: input.inventory?.itemIds ?? [],
-      offersRemoved: input.offers?.removed ?? input.offers?.offerIds?.length ?? 0,
+      offersRemoved: input.offers?.removed ?? actualOfferIds.length,
       inventoryItemsRemoved:
         input.inventory?.removed ?? input.inventory?.itemIds?.length ?? 0,
       cartLinesRemoved: 0,
@@ -3255,7 +3289,14 @@ const removeStudioVariantWorkflow = createWorkflow(
       }),
     );
     removeVariantRecordStep(recordInput as never);
-    updateRemoveVariantMetadataStep(plan);
+    const metadataInput = transform(
+      { plan, offers },
+      ({ plan, offers }) => ({
+        plan,
+        removedOfferIds: offers?.offerIds ?? [],
+      }),
+    );
+    updateRemoveVariantMetadataStep(metadataInput as never);
     const loaded = reloadRemoveVariantStep(plan);
     const auditInput = transform(
       { plan, inventory, offers },
