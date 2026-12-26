@@ -67,6 +67,9 @@ export default async function storefrontCacheRevalidateHandler({
   const secret = process.env.STOREFRONT_REVALIDATE_SECRET
 
   if (!url || !secret) {
+    console.warn(
+      "[storefront-cache-revalidate] STOREFRONT_REVALIDATE_URL/SECRET is not configured; skipping revalidation.",
+    )
     return
   }
 
@@ -83,7 +86,7 @@ export default async function storefrontCacheRevalidateHandler({
   }
 
   try {
-    await fetch(url, {
+    const response = await fetch(url, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -91,6 +94,11 @@ export default async function storefrontCacheRevalidateHandler({
       },
       body: JSON.stringify({ tags: [...tagSet] }),
     })
+    if (!response.ok) {
+      console.error(
+        `[storefront-cache-revalidate] revalidation returned HTTP ${response.status} for tags: ${[...tagSet].join(", ")}`,
+      )
+    }
   } catch (error) {
     console.error("[storefront-cache-revalidate] revalidation failed:", error)
   }

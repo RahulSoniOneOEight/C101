@@ -79,6 +79,7 @@ type Variant = {
   barcode: string;
   options: Record<string, string>;
   seller_id: string;
+  has_foreign_seller_offer?: boolean;
 };
 type OfferPrice = {
   id: string;
@@ -2757,6 +2758,13 @@ export function ProductStudioForm({
   // ---- Remove a variant from a live / offered product (audited server flow) ----
   const openRemoveVariantModal = (variant: Variant) => {
     if (!variant.id) return;
+    if (dirty || offerDirty) {
+      setNotice({
+        kind: "error",
+        text: "Save or discard your unsaved changes before removing a variant.",
+      });
+      return;
+    }
     setRemoveVariantTarget({
       id: variant.id,
       title: variant.title.trim() || "Unnamed variant",
@@ -2777,7 +2785,7 @@ export function ProductStudioForm({
     setRemoveVariantError(null);
     const removedTitle = removeVariantTarget.title;
     try {
-      const result = await request<{ product: StudioProduct }>(
+      const result = await request<{ product: StudioProduct; warnings?: string[] }>(
         `${apiBase}/${productId}/variants/${encodeURIComponent(removeVariantTarget.id)}`,
         { method: "DELETE" },
       );
@@ -2814,9 +2822,14 @@ export function ProductStudioForm({
       setRemoveVariantTarget(null);
       setDirty(false);
       setLastSaved(new Date().toLocaleTimeString());
+      const warnings = Array.isArray(result.warnings)
+        ? result.warnings.filter(Boolean)
+        : [];
       setNotice({
-        kind: "success",
-        text: `Variant “${removedTitle}” removed.`,
+        kind: warnings.length ? "error" : "success",
+        text: warnings.length
+          ? `Variant “${removedTitle}” removed, but cleanup warnings: ${warnings.join(" ")}`
+          : `Variant “${removedTitle}” removed.`,
       });
     } catch (error) {
       setRemoveVariantError(
@@ -4783,7 +4796,11 @@ export function ProductStudioForm({
                               canEdit &&
                               options.length === 0 &&
                               variants.length > 1 &&
-                              variant.id ? (
+                              variant.id &&
+                              (mode === "admin" ||
+                                (!variant.has_foreign_seller_offer &&
+                                  Boolean(variant.seller_id) &&
+                                  variant.seller_id === (studioSellerId ?? actingSellerId))) ? (
                                 <Button
                                   size="small"
                                   type="button"
@@ -4791,7 +4808,14 @@ export function ProductStudioForm({
                                   disabled={
                                     imageUploading !== null ||
                                     videoUploading !== null ||
-                                    removeVariantSaving
+                                    removeVariantSaving ||
+                                    dirty ||
+                                    offerDirty
+                                  }
+                                  title={
+                                    dirty || offerDirty
+                                      ? "Save or discard your unsaved changes before removing a variant."
+                                      : undefined
                                   }
                                   onClick={() => openRemoveVariantModal(variant)}
                                   data-testid={`variant-remove-live-${index}`}
@@ -6720,7 +6744,7 @@ export function ProductStudioForm({
                 aria-label="Close remove variant dialog"
                 data-testid="variant-remove-close"
               >
-                A-
+                Close
               </Button>
             </div>
             <div
@@ -6750,6 +6774,7 @@ export function ProductStudioForm({
                 variant="secondary"
                 onClick={closeRemoveVariantModal}
                 disabled={removeVariantSaving}
+                autoFocus
                 data-testid="variant-remove-cancel"
               >
                 Cancel

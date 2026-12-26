@@ -70,6 +70,7 @@ type Variant = {
   barcode: string;
   options: Record<string, string>;
   seller_id: string;
+  has_foreign_seller_offer?: boolean;
 };
 type OfferPrice = {
   id: string;
@@ -2678,7 +2679,7 @@ export function ProductStudioForm({
     setRemoveVariantError(null);
     const removedTitle = removeVariantTarget.title;
     try {
-      const result = await request<{ product: StudioProduct }>(
+      const result = await request<{ product: StudioProduct; warnings?: string[] }>(
         `${apiBase}/${productId}/variants/${encodeURIComponent(removeVariantTarget.id)}`,
         { method: "DELETE" },
       );
@@ -2714,9 +2715,14 @@ export function ProductStudioForm({
       setRemoveVariantTarget(null);
       setDirty(false);
       setLastSaved(new Date().toLocaleTimeString());
+      const warnings = Array.isArray(result.warnings)
+        ? result.warnings.filter(Boolean)
+        : [];
       setNotice({
-        kind: "success",
-        text: `Variant “${removedTitle}” removed.`,
+        kind: warnings.length ? "error" : "success",
+        text: warnings.length
+          ? `Variant “${removedTitle}” removed, but cleanup warnings: ${warnings.join(" ")}`
+          : `Variant “${removedTitle}” removed.`,
       });
     } catch (error) {
       setRemoveVariantError(
@@ -4716,7 +4722,8 @@ export function ProductStudioForm({
                               variants.length > 1 &&
                               variant.id &&
                               (mode === "admin" ||
-                                (Boolean(variant.seller_id) &&
+                                (!variant.has_foreign_seller_offer &&
+                                  Boolean(variant.seller_id) &&
                                   variant.seller_id === (studioSellerId ?? actingSellerId))) ? (
                                 <Button
                                   size="small"
