@@ -139,6 +139,73 @@ export function variantRemovalError(
   return null;
 }
 
+export type CartLineRemovalRow = {
+  cart_id?: string | null;
+  completed_at?: unknown;
+};
+
+/**
+ * Customer carts are never mutated. Any completed cart line is order evidence, and an open cart
+ * line would be left dangling, so both block removal with a specific explanation.
+ */
+export function cartLineRemovalError(
+  rows: CartLineRemovalRow[],
+): VariantRemovalGuardError | null {
+  if (!rows.length) return null;
+  if (rows.some((row) => row.completed_at != null)) {
+    return {
+      statusCode: 409,
+      message:
+        "Cannot remove this variant because it is referenced by a completed cart or order. Set its stock to 0 or unpublish the product instead.",
+    };
+  }
+  return {
+    statusCode: 409,
+    message:
+      "Cannot remove this variant because it is currently in an active cart. Ask the buyer to remove it or wait for the cart to expire, or set its stock to 0 or unpublish the product instead.",
+  };
+}
+
+export function reservationRemovalError(
+  sku: string | null | undefined,
+): VariantRemovalGuardError {
+  return {
+    statusCode: 409,
+    message: `Cannot remove variant: inventory for SKU ${sku || "unknown"} has reserved stock. Release reservations before removing it.`,
+  };
+}
+
+/**
+ * Final re-check run in the same transaction that locks the variant row FOR UPDATE and
+ * soft-deletes it. Cart-line inserts take FOR SHARE on the same variant row via a database
+ * trigger, so an add-to-cart that committed first is visible to the cart query below, while one
+ * that arrives later waits for the soft delete and is rejected instead of leaving a dangling line.
+ */
+export function variantCommitGuardError(input: {
+  variantAvailable: boolean;
+  cartRows: CartLineRemovalRow[];
+  orderReferenceCount: number;
+  reservationCount: number;
+  sku?: string | null;
+}): VariantRemovalGuardError | null {
+  if (!input.variantAvailable) {
+    return { statusCode: 404, message: "Variant was not found on this product." };
+  }
+  const cartError = cartLineRemovalError(input.cartRows);
+  if (cartError) return cartError;
+  if (input.orderReferenceCount > 0) {
+    return {
+      statusCode: 409,
+      message:
+        "Cannot remove this variant because it is referenced by existing orders. Set its stock to 0 or unpublish the product instead.",
+    };
+  }
+  if (input.reservationCount > 0) {
+    return reservationRemovalError(input.sku);
+  }
+  return null;
+}
+
 /** Canonical comparison of variant option mappings (axis title -> selected value). */
 export function variantOptionsEqual(
   left: Record<string, string> | null | undefined,

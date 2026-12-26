@@ -40,8 +40,11 @@ import { experienceAdminFetch } from "./experience-admin";
 import { medusaPriceToMinor } from "./offer-pricing";
 import { recordSellerProductActivity } from "./seller-activity";
 import {
+  cartLineRemovalError,
   importedVariantStructureMismatch,
+  reservationRemovalError,
   sellerProvisionReasonRequired,
+  variantCommitGuardError,
   variantNameIssue,
   variantOptionsEqual,
   variantRemovalError,
@@ -2289,6 +2292,9 @@ type PgQueryConnection = {
     sql: string,
     bindings?: unknown[],
   ) => Promise<{ rows: Array<Record<string, unknown>> }>;
+  transaction?: <T>(
+    handler: (trx: PgQueryConnection) => Promise<T>,
+  ) => Promise<T>;
 };
 
 async function pgSelect(
@@ -2480,7 +2486,7 @@ const prepareRemoveVariantStep = createStep(
     }
 
     // Open carts and completed carts block removal deterministically; customer carts are never
-    // mutated. The same checks are repeated in the record step immediately before soft delete.
+    // mutated. The same checks are repeated under the variant row lock in the record step.
     const cartRows = await pgSelect(
       pg,
       `SELECT cli.id, cli.cart_id, c.completed_at
@@ -2491,18 +2497,8 @@ const prepareRemoveVariantStep = createStep(
           AND c.deleted_at IS NULL`,
       [input.variantId],
     );
-    if (cartRows.some((row) => row.completed_at != null)) {
-      throw new StudioError(
-        409,
-        "Cannot remove this variant because it is referenced by a completed cart or order. Set its stock to 0 or unpublish the product instead.",
-      );
-    }
-    if (cartRows.length > 0) {
-      throw new StudioError(
-        409,
-        "Cannot remove this variant because it is currently in an active cart. Ask the buyer to remove it or wait for the cart to expire, or set its stock to 0 or unpublish the product instead.",
-      );
-    }
+    const cartError = cartLineRemovalError(cartRows);
+    if (cartError) throw new StudioError(cartError.statusCode, cartError.message);
 
     // Any reserved stock (including cart/order reservations) blocks removal before any mutation.
     if (inventoryAllIds.length > 0) {
@@ -2516,9 +2512,10 @@ const prepareRemoveVariantStep = createStep(
         [inventoryAllIds],
       );
       if (reservations.length > 0) {
+        const reservationError = reservationRemovalError(target.sku);
         throw new StudioError(
-          409,
-          `Cannot remove variant: inventory for SKU ${target.sku || "unknown"} has reserved stock. Release reservations before removing it.`,
+          reservationError.statusCode,
+          reservationError.message,
         );
       }
     }
@@ -2658,52 +2655,84 @@ const removeVariantRecordStep = createStep(
     const pg = container.resolve(
       ContainerRegistrationKeys.PG_CONNECTION,
     ) as PgQueryConnection;
-    const cartRows = await pgSelect(
-      pg,
-      `SELECT cli.id, cli.cart_id, c.completed_at
-         FROM cart_line_item cli
-         JOIN cart c ON c.id = cli.cart_id
-        WHERE cli.variant_id = ?
-          AND cli.deleted_at IS NULL
-          AND c.deleted_at IS NULL`,
-      [plan.variantId],
-    );
-    if (cartRows.some((row) => row.completed_at != null)) {
-      throw new StudioError(
-        409,
-        "Cannot remove this variant because it is referenced by a completed cart or order. Set its stock to 0 or unpublish the product instead.",
-      );
+    if (typeof pg.transaction !== "function") {
+      throw new Error("Database transaction support is unavailable.");
     }
-    if (cartRows.length > 0) {
-      throw new StudioError(
-        409,
-        "Cannot remove this variant because it is currently in an active cart. Ask the buyer to remove it or wait for the cart to expire, or set its stock to 0 or unpublish the product instead.",
+    // Critical section: one transaction holds FOR UPDATE on the variant row while it runs the
+    // final cart/order/reservation checks and soft-deletes the variant. The cart_line_item trigger
+    // takes FOR SHARE on this row for every new line, so a concurrent add-to-cart either commits
+    // before this lock (and is caught by the cart check below) or waits and then fails because the
+    // variant is deleted. No cart line can be created for the variant after this commit.
+    await pg.transaction(async (trx) => {
+      const lockedRows = await pgSelect(
+        trx,
+        `SELECT id, deleted_at FROM product_variant WHERE id = ? FOR UPDATE`,
+        [plan.variantId],
       );
-    }
-    const variantOrders = await pgSelect(
-      pg,
-      `SELECT 1 FROM order_line_item
-        WHERE variant_id = ? AND deleted_at IS NULL LIMIT 1`,
-      [plan.variantId],
-    );
-    const offerOrders = plan.offerIds.length
-      ? await pgSelect(
-          pg,
-          `SELECT 1 FROM order_order_line_item_offer_offer
-            WHERE offer_id = ANY(?::text[]) AND deleted_at IS NULL LIMIT 1`,
-          [plan.offerIds],
-        )
-      : [];
-    if (variantOrders.length > 0 || offerOrders.length > 0) {
-      throw new StudioError(
-        409,
-        "Cannot remove this variant because it is referenced by existing orders. Set its stock to 0 or unpublish the product instead.",
+      const lockedVariant = lockedRows[0];
+      const cartRows = await pgSelect(
+        trx,
+        `SELECT cli.id, cli.cart_id, c.completed_at
+           FROM cart_line_item cli
+           JOIN cart c ON c.id = cli.cart_id
+          WHERE cli.variant_id = ?
+            AND cli.deleted_at IS NULL
+            AND c.deleted_at IS NULL`,
+        [plan.variantId],
       );
-    }
-    const productService = container.resolve(Modules.PRODUCT) as unknown as {
-      softDeleteProductVariants: (ids: string[]) => Promise<void>;
-    };
-    await productService.softDeleteProductVariants([plan.variantId]);
+      const variantOrders = await pgSelect(
+        trx,
+        `SELECT 1 FROM order_line_item
+          WHERE variant_id = ? AND deleted_at IS NULL LIMIT 1`,
+        [plan.variantId],
+      );
+      const offerOrders = plan.offerIds.length
+        ? await pgSelect(
+            trx,
+            `SELECT 1 FROM order_order_line_item_offer_offer
+              WHERE offer_id = ANY(?::text[]) AND deleted_at IS NULL LIMIT 1`,
+            [plan.offerIds],
+          )
+        : [];
+      const reservations = plan.inventoryAllIds.length
+        ? await pgSelect(
+            trx,
+            `SELECT id FROM reservation_item
+              WHERE inventory_item_id = ANY(?::text[])
+                AND deleted_at IS NULL
+                AND quantity > 0
+              LIMIT 1`,
+            [plan.inventoryAllIds],
+          )
+        : [];
+      const guard = variantCommitGuardError({
+        variantAvailable:
+          Boolean(lockedVariant) && lockedVariant?.deleted_at == null,
+        cartRows,
+        orderReferenceCount:
+          (variantOrders.length > 0 ? 1 : 0) +
+          (offerOrders.length > 0 ? 1 : 0),
+        reservationCount: reservations.length,
+        sku: plan.variantSku,
+      });
+      if (guard) throw new StudioError(guard.statusCode, guard.message);
+      const updated = await pgSelect(
+        trx,
+        `UPDATE product_variant
+            SET deleted_at = now(),
+                updated_at = now()
+          WHERE id = ?
+            AND deleted_at IS NULL
+          RETURNING id`,
+        [plan.variantId],
+      );
+      if (updated.length === 0) {
+        throw new StudioError(
+          409,
+          "The variant changed while it was being removed. Retry in a moment.",
+        );
+      }
+    });
     return new StepResponse({ removed: plan.variantId });
   },
   async (compensation, { container }) => {
@@ -2893,11 +2922,14 @@ const removeStudioVariantWorkflow = createWorkflow(
 /**
  * Removes one variant from a studio-managed product (including published/offered products).
  *
- * The removal runs inside one compensating workflow with a unique product lock and cart locks:
+ * The removal runs inside one compensating workflow with a unique product lock:
  * - Prepare performs every refusal check before any mutation (permissions, order links — including
- *   Mercur order-line↔offer links — completed carts, reservations not owned by removable open-cart
- *   lines, shared inventory by link id, vendor ownership, variant count/options/imported product).
- * - Carts/inventory/offers/variant/metadata each have module-level compensation.
+ *   Mercur order-line↔offer links — any open or completed cart line, reserved stock, shared
+ *   inventory by link id, vendor ownership, variant count/options/imported product).
+ * - Inventory/offers/variant/metadata each have module-level compensation.
+ * - The record step re-checks cart/order/reservation state while holding FOR UPDATE on the variant
+ *   row and soft-deletes it in the same transaction. A database trigger makes new cart lines take
+ *   FOR SHARE on that row, so concurrent add-to-cart cannot create a dangling cart line.
  * - The product is reloaded inside the workflow before the audit entry; a reload or audit failure
  *   rolls the removal back. Storefront events and price/link cleanup run only after commit and
  *   their failures are returned as warnings (shown in the Product Studio notice).

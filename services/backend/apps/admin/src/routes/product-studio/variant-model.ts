@@ -91,7 +91,7 @@ export function variantLockInfo(input: {
         ? " Unpublishing does not remove seller offers, so existing SKUs stay locked."
         : "";
     lockMessage = directVariants
-      ? `${reason} Use Add variant to create a new SKU and seller offer, or Remove variant to delete an unwanted variant (blocked when orders or reservations exist). Existing SKUs and options stay locked to inline edits; names, details and images remain editable.${unpublishNote}`
+      ? `${reason} Use Add variant to create a new SKU and seller offer, or Remove variant to delete an unwanted variant (blocked when it is in an active cart, has existing orders or reserved stock). Existing SKUs and options stay locked to inline edits; names, details and images remain editable.${unpublishNote}`
       : `${reason} Variant options and SKUs are locked; names, details and images remain editable.${unpublishNote}`;
   }
 

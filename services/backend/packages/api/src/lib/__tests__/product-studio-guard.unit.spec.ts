@@ -1,6 +1,9 @@
 import {
+  cartLineRemovalError,
   importedVariantStructureMismatch,
+  reservationRemovalError,
   sellerProvisionReasonRequired,
+  variantCommitGuardError,
   variantNameIssue,
   variantOptionsEqual,
   variantRemovalError,
@@ -152,6 +155,109 @@ describe("variantRemovalError", () => {
     expect(
       variantRemovalError({ ...base, offerSellerIds: ["sel_1", "sel_other"] }),
     ).toBeNull();
+  });
+});
+
+describe("cartLineRemovalError", () => {
+  it("allows removal when no cart line references the variant", () => {
+    expect(cartLineRemovalError([])).toBeNull();
+  });
+
+  it("blocks an active cart line", () => {
+    expect(
+      cartLineRemovalError([
+        { cart_id: "cart_1", completed_at: null },
+        { cart_id: "cart_2", completed_at: null },
+      ]),
+    ).toMatchObject({
+      statusCode: 409,
+      message: expect.stringContaining("currently in an active cart"),
+    });
+  });
+
+  it("blocks completed carts with the order-specific message", () => {
+    expect(
+      cartLineRemovalError([
+        { cart_id: "cart_1", completed_at: null },
+        { cart_id: "cart_2", completed_at: "2026-12-26T00:00:00Z" },
+      ]),
+    ).toMatchObject({
+      statusCode: 409,
+      message: expect.stringContaining("completed cart or order"),
+    });
+  });
+});
+
+describe("reservationRemovalError", () => {
+  it("names the SKU and tells the operator to release reservations", () => {
+    expect(reservationRemovalError("SKU-1")).toEqual({
+      statusCode: 409,
+      message: expect.stringContaining("inventory for SKU SKU-1 has reserved stock"),
+    });
+    expect(reservationRemovalError("")).toEqual({
+      statusCode: 409,
+      message: expect.stringContaining("inventory for SKU unknown has reserved stock"),
+    });
+  });
+});
+
+describe("variantCommitGuardError", () => {
+  const ok = {
+    variantAvailable: true,
+    cartRows: [],
+    orderReferenceCount: 0,
+    reservationCount: 0,
+    sku: "SKU-1",
+  };
+
+  it("allows the soft delete when the final re-check is clean", () => {
+    expect(variantCommitGuardError(ok)).toBeNull();
+  });
+
+  it("rejects a variant that was removed concurrently", () => {
+    expect(
+      variantCommitGuardError({ ...ok, variantAvailable: false }),
+    ).toMatchObject({ statusCode: 404 });
+  });
+
+  it("rejects a cart line that committed after preflight", () => {
+    expect(
+      variantCommitGuardError({
+        ...ok,
+        cartRows: [{ cart_id: "cart_race", completed_at: null }],
+      }),
+    ).toMatchObject({
+      statusCode: 409,
+      message: expect.stringContaining("currently in an active cart"),
+    });
+  });
+
+  it("rejects orders and reservations created after preflight", () => {
+    expect(
+      variantCommitGuardError({ ...ok, orderReferenceCount: 1 }),
+    ).toMatchObject({
+      statusCode: 409,
+      message: expect.stringContaining("existing orders"),
+    });
+    expect(
+      variantCommitGuardError({ ...ok, reservationCount: 1 }),
+    ).toMatchObject({
+      statusCode: 409,
+      message: expect.stringContaining("SKU-1 has reserved stock"),
+    });
+  });
+
+  it("checks cart lines before orders/reservations", () => {
+    expect(
+      variantCommitGuardError({
+        ...ok,
+        cartRows: [{ cart_id: "cart_race", completed_at: null }],
+        orderReferenceCount: 1,
+        reservationCount: 1,
+      }),
+    ).toMatchObject({
+      message: expect.stringContaining("currently in an active cart"),
+    });
   });
 });
 

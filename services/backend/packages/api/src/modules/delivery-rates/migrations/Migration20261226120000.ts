@@ -1,0 +1,58 @@
+import { Migration } from "@medusajs/framework/mikro-orm/migrations";
+
+/**
+ * Serializes cart line creation with Product Studio variant removal.
+ *
+ * Removing a studio variant takes FOR UPDATE on the product_variant row in the same transaction
+ * that runs its final cart/order/reservation checks and soft-deletes the variant. This trigger
+ * makes every new cart line take FOR SHARE on that variant row and rejects lines for a missing or
+ * soft-deleted variant. A concurrent add-to-cart therefore either commits before the removal locks
+ * the row (and its line is seen by the removal's cart check) or waits for the removal and fails
+ * instead of leaving a dangling cart line.
+ */
+export class Migration20261226120000 extends Migration {
+  override async up(): Promise<void> {
+    this.addSql(`
+      CREATE OR REPLACE FUNCTION "buildkart_cart_line_item_variant_guard"()
+      RETURNS trigger
+      LANGUAGE plpgsql
+      AS $$
+      DECLARE
+        variant_deleted_at timestamptz;
+      BEGIN
+        IF NEW.variant_id IS NULL OR NEW.deleted_at IS NOT NULL THEN
+          RETURN NEW;
+        END IF;
+        SELECT pv.deleted_at
+          INTO variant_deleted_at
+          FROM product_variant pv
+         WHERE pv.id = NEW.variant_id
+           FOR SHARE;
+        IF NOT FOUND OR variant_deleted_at IS NOT NULL THEN
+          RAISE EXCEPTION 'Cannot add a cart line for a variant that is no longer available'
+            USING ERRCODE = 'check_violation';
+        END IF;
+        RETURN NEW;
+      END;
+      $$;
+    `);
+    this.addSql(
+      `DROP TRIGGER IF EXISTS "trg_cart_line_item_variant_guard" ON "cart_line_item";`,
+    );
+    this.addSql(`
+      CREATE TRIGGER "trg_cart_line_item_variant_guard"
+      BEFORE INSERT OR UPDATE OF "variant_id" ON "cart_line_item"
+      FOR EACH ROW
+      EXECUTE FUNCTION "buildkart_cart_line_item_variant_guard"();
+    `);
+  }
+
+  override async down(): Promise<void> {
+    this.addSql(
+      `DROP TRIGGER IF EXISTS "trg_cart_line_item_variant_guard" ON "cart_line_item";`,
+    );
+    this.addSql(
+      `DROP FUNCTION IF EXISTS "buildkart_cart_line_item_variant_guard"();`,
+    );
+  }
+}
