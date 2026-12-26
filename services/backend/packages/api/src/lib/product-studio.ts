@@ -2118,6 +2118,7 @@ export async function addStudioVariant(
   productId: string,
   input: StudioVariantInput,
 ): Promise<Awaited<ReturnType<typeof loadStudioProduct>>> {
+  return withStudioProductLock(scope, productId, async () => {
   const current = await loadStudioProduct(scope, mode, sellerId, productId);
   if (!current.product.can_edit) {
     throw new StudioError(403, "You do not have permission to edit this product.");
@@ -2285,6 +2286,57 @@ export async function addStudioVariant(
   });
 
   return loadStudioProduct(scope, mode, sellerId, productId);
+  });
+}
+
+const STUDIO_PRODUCT_LOCK_PREFIX = "product-studio:product:";
+
+/**
+ * Shared advisory lock for Product Studio writers on one product (save, add variant, remove
+ * variant). Removal uses the same key through acquireLockStep, so structural edits, offer
+ * provisioning and variant removal execute one at a time per product.
+ */
+async function withStudioProductLock<T>(
+  scope: MedusaContainer,
+  productId: string,
+  handler: () => Promise<T>,
+): Promise<T> {
+  const locking = scope.resolve(Modules.LOCKING) as unknown as {
+    acquire: (
+      key: string,
+      options?: { expire?: number; ownerId?: string },
+    ) => Promise<unknown>;
+    release: (key: string, options?: { ownerId?: string }) => Promise<unknown>;
+  };
+  const key = `${STUDIO_PRODUCT_LOCK_PREFIX}${productId}`;
+  const ownerId = randomUUID();
+  const deadline = Date.now() + 10_000;
+  for (;;) {
+    try {
+      await locking.acquire(key, { expire: 900, ownerId });
+      break;
+    } catch {
+      if (Date.now() >= deadline) {
+        throw new StudioError(
+          409,
+          "Another product update is in progress for this product. Retry in a moment.",
+        );
+      }
+      await new Promise((resolve) => setTimeout(resolve, 300));
+    }
+  }
+  try {
+    return await handler();
+  } finally {
+    try {
+      await locking.release(key, { ownerId });
+    } catch (error) {
+      console.warn(
+        "[product-studio] failed to release product lock:",
+        (error as Error).message,
+      );
+    }
+  }
 }
 
 type PgQueryConnection = {
@@ -2507,8 +2559,7 @@ const prepareRemoveVariantStep = createStep(
         `SELECT id, inventory_item_id, line_item_id
            FROM reservation_item
           WHERE inventory_item_id = ANY(?::text[])
-            AND deleted_at IS NULL
-            AND quantity > 0`,
+            AND deleted_at IS NULL`,
         [inventoryAllIds],
       );
       if (reservations.length > 0) {
@@ -2587,11 +2638,16 @@ const prepareRemoveVariantStep = createStep(
 const removeVariantInventoryStep = createStep(
   "remove-variant-inventory",
   async (plan: RemoveVariantPlan, { container }) => {
+    const emptyResult = {
+      removed: 0,
+      itemIds: [] as string[],
+      levelIds: [] as string[],
+    };
     if (plan.inventoryAllIds.length === 0) {
-      return new StepResponse(
-        { removed: 0 },
-        { itemIds: [] as string[], levelIds: [] as string[] },
-      );
+      return new StepResponse(emptyResult, {
+        itemIds: [] as string[],
+        levelIds: [] as string[],
+      });
     }
     const pg = container.resolve(
       ContainerRegistrationKeys.PG_CONNECTION,
@@ -2599,23 +2655,23 @@ const removeVariantInventoryStep = createStep(
     if (typeof pg.transaction !== "function") {
       throw new Error("Database transaction support is unavailable.");
     }
-    const deleteIds = [...plan.inventoryDeleteIds].sort();
+    const candidateIds = [...plan.inventoryDeleteIds].sort();
     let deletedItemIds: string[] = [];
     let deletedLevelIds: string[] = [];
-    // One transaction locks the inventory items FOR UPDATE, repeats the reservation check, and
-    // soft-deletes only the item and level rows owned by this removal. The reservation_item trigger
-    // takes FOR SHARE on the inventory item row, so concurrent reservations either commit first
-    // (and are caught by the check below) or wait and fail once the item is deleted. Raw updates
-    // avoid ORM cascade deletion of reservation rows.
+    // One transaction locks the candidate inventory items FOR UPDATE, re-checks reservations and
+    // sharing, and soft-deletes only item/level rows still owned solely by this removal. The
+    // reservation_item trigger takes FOR SHARE on the inventory item row, so concurrent
+    // reservations either commit first (and are caught by the check below) or wait and fail once
+    // the item is deleted. Raw updates avoid ORM cascade deletion of reservation rows.
     await pg.transaction(async (trx) => {
-      if (deleteIds.length > 0) {
+      if (candidateIds.length > 0) {
         await pgSelect(
           trx,
           `SELECT id FROM inventory_item
             WHERE id = ANY(?::text[])
             ORDER BY id
             FOR UPDATE`,
-          [deleteIds],
+          [candidateIds],
         );
       }
       const reservations = await pgSelect(
@@ -2623,7 +2679,6 @@ const removeVariantInventoryStep = createStep(
         `SELECT id FROM reservation_item
           WHERE inventory_item_id = ANY(?::text[])
             AND deleted_at IS NULL
-            AND quantity > 0
           LIMIT 1`,
         [plan.inventoryAllIds],
       );
@@ -2633,6 +2688,40 @@ const removeVariantInventoryStep = createStep(
           reservationError.statusCode,
           reservationError.message,
         );
+      }
+      let deleteIds = candidateIds;
+      if (candidateIds.length > 0) {
+        // Recompute sharing inside the lock: if another offer or variant linked one of these
+        // inventory items after preparation, keep that item intact instead of deleting shared stock.
+        const offerLinks = await pgSelect(
+          trx,
+          `SELECT inventory_item_id, offer_id
+             FROM offer_inventory_item
+            WHERE inventory_item_id = ANY(?::text[])
+              AND deleted_at IS NULL`,
+          [candidateIds],
+        );
+        const variantLinks = await pgSelect(
+          trx,
+          `SELECT inventory_item_id, variant_id
+             FROM product_variant_inventory_item
+            WHERE inventory_item_id = ANY(?::text[])
+              AND deleted_at IS NULL`,
+          [candidateIds],
+        );
+        const plannedOffers = new Set(plan.offerIds);
+        const sharedNow = new Set<string>();
+        for (const row of offerLinks) {
+          if (!plannedOffers.has(String(row.offer_id ?? ""))) {
+            sharedNow.add(String(row.inventory_item_id ?? ""));
+          }
+        }
+        for (const row of variantLinks) {
+          if (String(row.variant_id ?? "") !== plan.variantId) {
+            sharedNow.add(String(row.inventory_item_id ?? ""));
+          }
+        }
+        deleteIds = candidateIds.filter((id) => !sharedNow.has(id));
       }
       if (deleteIds.length > 0) {
         const levelRows = await pgSelect(
@@ -2660,7 +2749,11 @@ const removeVariantInventoryStep = createStep(
       }
     });
     return new StepResponse(
-      { removed: deletedItemIds.length },
+      {
+        removed: deletedItemIds.length,
+        itemIds: deletedItemIds,
+        levelIds: deletedLevelIds,
+      },
       { itemIds: deletedItemIds, levelIds: deletedLevelIds },
     );
   },
@@ -2671,28 +2764,36 @@ const removeVariantInventoryStep = createStep(
     const pg = container.resolve(
       ContainerRegistrationKeys.PG_CONNECTION,
     ) as PgQueryConnection;
-    // Targeted restore only reverses rows this step soft-deleted. Unlike restoreInventoryItems,
-    // it never cascades to reservation_item, so historically deleted reservations stay deleted.
-    if (compensation.levelIds?.length) {
-      await pg.raw(
-        `UPDATE inventory_level
-            SET deleted_at = NULL,
-                updated_at = now()
-          WHERE id = ANY(?::text[])
-            AND deleted_at IS NOT NULL`,
-        [compensation.levelIds],
-      );
+    if (typeof pg.transaction !== "function") {
+      throw new Error("Database transaction support is unavailable.");
     }
-    if (compensation.itemIds?.length) {
-      await pg.raw(
-        `UPDATE inventory_item
-            SET deleted_at = NULL,
-                updated_at = now()
-          WHERE id = ANY(?::text[])
-            AND deleted_at IS NOT NULL`,
-        [compensation.itemIds],
-      );
-    }
+    // Targeted restore only reverses rows this step soft-deleted, atomically. Unlike
+    // restoreInventoryItems, it never cascades to reservation_item, so historically deleted
+    // reservations stay deleted.
+    await pg.transaction(async (trx) => {
+      if (compensation.levelIds?.length) {
+        await pgSelect(
+          trx,
+          `UPDATE inventory_level
+              SET deleted_at = NULL,
+                  updated_at = now()
+            WHERE id = ANY(?::text[])
+              AND deleted_at IS NOT NULL`,
+          [compensation.levelIds],
+        );
+      }
+      if (compensation.itemIds?.length) {
+        await pgSelect(
+          trx,
+          `UPDATE inventory_item
+              SET deleted_at = NULL,
+                  updated_at = now()
+            WHERE id = ANY(?::text[])
+              AND deleted_at IS NOT NULL`,
+          [compensation.itemIds],
+        );
+      }
+    });
   },
 );
 
@@ -2721,7 +2822,11 @@ const removeVariantOffersStep = createStep(
 
 const removeVariantRecordStep = createStep(
   "remove-variant-record",
-  async (plan: RemoveVariantPlan, { container }) => {
+  async (
+    input: { plan: RemoveVariantPlan; removedInventoryIds: string[] },
+    { container },
+  ) => {
+    const plan = input.plan;
     const pg = container.resolve(
       ContainerRegistrationKeys.PG_CONNECTION,
     ) as PgQueryConnection;
@@ -2729,10 +2834,11 @@ const removeVariantRecordStep = createStep(
       throw new Error("Database transaction support is unavailable.");
     }
     // Critical section: one transaction holds FOR UPDATE on the variant row while it runs the
-    // final cart/order/reservation checks and soft-deletes the variant. The cart_line_item trigger
-    // takes FOR SHARE on this row for every new line, so a concurrent add-to-cart either commits
-    // before this lock (and is caught by the cart check below) or waits and then fails because the
-    // variant is deleted. No cart line can be created for the variant after this commit.
+    // final offer/ownership, cart/order/reservation and shared-inventory checks and soft-deletes
+    // the variant. Cart-line, reservation and offer triggers take FOR SHARE on their parent row,
+    // so concurrent writers either commit before this lock (and are caught by the checks below) or
+    // wait and then fail once the parent is unavailable. Nothing can reference the removed variant
+    // after this commit.
     await pg.transaction(async (trx) => {
       const lockedRows = await pgSelect(
         trx,
@@ -2740,6 +2846,96 @@ const removeVariantRecordStep = createStep(
         [plan.variantId],
       );
       const lockedVariant = lockedRows[0];
+      // Offers planned for removal were soft-deleted in the previous step. Any active offer for
+      // this variant (new provisioning) or restored planned offer must block the removal.
+      const remainingOffers = await pgSelect(
+        trx,
+        `SELECT id FROM offer
+          WHERE variant_id = ? AND deleted_at IS NULL
+          LIMIT 1`,
+        [plan.variantId],
+      );
+      const restoredPlannedOffers = plan.offerIds.length
+        ? await pgSelect(
+            trx,
+            `SELECT id FROM offer
+              WHERE id = ANY(?::text[])
+                AND deleted_at IS NULL
+              LIMIT 1`,
+            [plan.offerIds],
+          )
+        : [];
+      if (remainingOffers.length > 0 || restoredPlannedOffers.length > 0) {
+        throw new StudioError(
+          409,
+          "This variant's seller offers changed while it was being removed. Retry the removal.",
+        );
+      }
+      if (plan.mode === "vendor") {
+        const actorSellerId = String(plan.sellerId ?? "").trim();
+        const offerSellers = plan.offerIds.length
+          ? await pgSelect(
+              trx,
+              `SELECT seller_id FROM offer WHERE id = ANY(?::text[])`,
+              [plan.offerIds],
+            )
+          : [];
+        if (
+          !actorSellerId ||
+          offerSellers.some(
+            (row) => String(row.seller_id ?? "").trim() !== actorSellerId,
+          )
+        ) {
+          throw new StudioError(
+            403,
+            "You can only remove variants offered by your own seller account.",
+          );
+        }
+        if (offerSellers.length !== plan.offerIds.length) {
+          throw new StudioError(
+            409,
+            "This variant's seller offers changed while it was being removed. Retry the removal.",
+          );
+        }
+      }
+      const activeVariantRows = await pgSelect(
+        trx,
+        `SELECT count(*)::int AS count FROM product_variant
+          WHERE product_id = ? AND deleted_at IS NULL`,
+        [plan.productId],
+      );
+      if (Number(activeVariantRows[0]?.count ?? 0) <= 1) {
+        throw new StudioError(
+          409,
+          "At least one variant must remain on the product. Delete the whole product instead.",
+        );
+      }
+      if (input.removedInventoryIds.length > 0) {
+        const foreignOfferLinks = await pgSelect(
+          trx,
+          `SELECT inventory_item_id FROM offer_inventory_item
+            WHERE inventory_item_id = ANY(?::text[])
+              AND deleted_at IS NULL
+              AND NOT (offer_id = ANY(?::text[]))
+            LIMIT 1`,
+          [input.removedInventoryIds, plan.offerIds],
+        );
+        const foreignVariantLinks = await pgSelect(
+          trx,
+          `SELECT inventory_item_id FROM product_variant_inventory_item
+            WHERE inventory_item_id = ANY(?::text[])
+              AND deleted_at IS NULL
+              AND variant_id <> ?
+            LIMIT 1`,
+          [input.removedInventoryIds, plan.variantId],
+        );
+        if (foreignOfferLinks.length > 0 || foreignVariantLinks.length > 0) {
+          throw new StudioError(
+            409,
+            "This variant's inventory is now shared with another offer or variant. Retry the removal.",
+          );
+        }
+      }
       const cartRows = await pgSelect(
         trx,
         `SELECT cli.id, cli.cart_id, c.completed_at
@@ -2770,7 +2966,6 @@ const removeVariantRecordStep = createStep(
             `SELECT id FROM reservation_item
               WHERE inventory_item_id = ANY(?::text[])
                 AND deleted_at IS NULL
-                AND quantity > 0
               LIMIT 1`,
             [plan.inventoryAllIds],
           )
@@ -2867,7 +3062,11 @@ const reloadRemoveVariantStep = createStep(
 
 const recordRemoveVariantAuditStep = createStep(
   "record-remove-variant-audit",
-  async (plan: RemoveVariantPlan, { container }) => {
+  async (
+    input: { plan: RemoveVariantPlan; removedInventoryIds: string[] },
+    { container },
+  ) => {
+    const plan = input.plan;
     await recordProductAuditChangeWorkflow(container).run({
       input: {
         actor_id: plan.actorId,
@@ -2890,7 +3089,7 @@ const recordRemoveVariantAuditStep = createStep(
                     seller_id: plan.offerSellerIds[0] ?? null,
                   },
                   removed_offers: plan.removedOffers,
-                  removed_inventory_items: plan.inventoryDeleteIds,
+                  removed_inventory_items: input.removedInventoryIds,
                   cart_lines_removed: 0,
                   before: {
                     variant_count: plan.previousVariantCount,
@@ -2938,6 +3137,7 @@ const summarizeRemoveVariantStep = createStep(
     input: {
       plan: RemoveVariantPlan;
       loaded: Awaited<ReturnType<typeof loadStudioProduct>>;
+      inventory: { removed: number; itemIds: string[]; levelIds: string[] };
     },
   ) =>
     new StepResponse({
@@ -2950,9 +3150,10 @@ const summarizeRemoveVariantStep = createStep(
       sellerId: input.plan.offerSellerIds[0] ?? null,
       offerIds: input.plan.offerIds,
       priceIds: input.plan.priceIds,
-      inventoryDeleteIds: input.plan.inventoryDeleteIds,
+      inventoryDeleteIds: input.inventory?.itemIds ?? [],
       offersRemoved: input.plan.offerIds.length,
-      inventoryItemsRemoved: input.plan.inventoryDeleteIds.length,
+      inventoryItemsRemoved:
+        input.inventory?.removed ?? input.inventory?.itemIds?.length ?? 0,
       cartLinesRemoved: 0,
     }),
 );
@@ -2961,28 +3162,42 @@ const removeStudioVariantWorkflow = createWorkflow(
   "remove-studio-variant",
   (input: RemoveVariantWorkflowInput) => {
     const lockKey = transform({ input }, ({ input }) => ({
-      key: `product-studio:remove-variant:${input.productId}`,
+      key: `product-studio:product:${input.productId}`,
       timeout: 10,
       ttl: 900,
       ownerId: input.lockOwnerId,
     }));
     acquireLockStep(lockKey as never);
     const plan = prepareRemoveVariantStep(input);
-    removeVariantInventoryStep(plan);
+    const inventory = removeVariantInventoryStep(plan);
     removeVariantOffersStep(plan);
-    removeVariantRecordStep(plan);
+    const recordInput = transform(
+      { plan, inventory },
+      ({ plan, inventory }) => ({
+        plan,
+        removedInventoryIds: inventory?.itemIds ?? [],
+      }),
+    );
+    removeVariantRecordStep(recordInput as never);
     updateRemoveVariantMetadataStep(plan);
     const loaded = reloadRemoveVariantStep(plan);
-    recordRemoveVariantAuditStep(plan);
+    const auditInput = transform(
+      { plan, inventory },
+      ({ plan, inventory }) => ({
+        plan,
+        removedInventoryIds: inventory?.itemIds ?? [],
+      }),
+    );
+    recordRemoveVariantAuditStep(auditInput as never);
     releaseRemoveVariantLockStep(
       transform({ input }, ({ input }) => ({
-        key: `product-studio:remove-variant:${input.productId}`,
+        key: `product-studio:product:${input.productId}`,
         ownerId: input.lockOwnerId,
       })) as never,
     );
     const summaryInput = transform(
-      { plan, loaded },
-      ({ plan, loaded }) => ({ plan, loaded }),
+      { plan, loaded, inventory },
+      ({ plan, loaded, inventory }) => ({ plan, loaded, inventory }),
     );
     const summary = summarizeRemoveVariantStep(summaryInput as never);
     return new WorkflowResponse(summary);
@@ -2992,17 +3207,24 @@ const removeStudioVariantWorkflow = createWorkflow(
 /**
  * Removes one variant from a studio-managed product (including published/offered products).
  *
- * The removal runs inside one compensating workflow with a unique product lock:
+ * The removal runs inside one compensating workflow under the shared Product Studio product lock
+ * (`product-studio:product:<id>`, also acquired by Studio save and add-variant writers):
  * - Prepare performs every refusal check before any mutation (permissions, order links — including
- *   Mercur order-line↔offer links — any open or completed cart line, reserved stock, shared
+ *   Mercur order-line↔offer links — any open or completed cart line, any active reservation, shared
  *   inventory by link id, vendor ownership, variant count/options/imported product).
- * - Inventory/offers/variant/metadata each have module-level compensation.
- * - The record step re-checks cart/order/reservation state while holding FOR UPDATE on the variant
- *   row and soft-deletes it in the same transaction. A database trigger makes new cart lines take
- *   FOR SHARE on that row, so concurrent add-to-cart cannot create a dangling cart line.
+ * - Inventory/offers/variant/metadata each have module-level compensation. Inventory deletion and
+ *   its compensation touch only the exact inventory_item/inventory_level rows changed by this
+ *   workflow (raw SQL, never the ORM cascade), so reservations are never cascade-deleted or
+ *   historically resurrected.
+ * - Inventory deletion locks inventory items, re-checks reservations and recomputes sharing.
+ *   Database triggers make new cart lines, reservations and offers take FOR SHARE on their parent
+ *   row. The record step holds FOR UPDATE on the variant row while re-validating offers, vendor
+ *   ownership, shared inventory, cart/order/reservation state, variant count and soft-deleting the
+ *   variant in one transaction, serializing every concurrent writer against the removal.
  * - The product is reloaded inside the workflow before the audit entry; a reload or audit failure
- *   rolls the removal back. Storefront events and price/link cleanup run only after commit and
- *   their failures are returned as warnings (shown in the Product Studio notice).
+ *   rolls the removal back. Audit and response report the actual inventory rows deleted. Storefront
+ *   events and price/link cleanup run only after commit and their failures are returned as warnings
+ *   (shown in the Product Studio notice).
  */
 export async function removeStudioVariant(
   scope: MedusaContainer,
@@ -3709,6 +3931,7 @@ export async function saveStudioProduct(
     }
   }
 
+  return withStudioProductLock(scope, productId, async () => {
   const q = query(scope);
   const { data: products } = await q.graph({
     entity: "product",
@@ -4112,6 +4335,7 @@ export async function saveStudioProduct(
     }
   }
   return result;
+  });
 }
 
 export function studioErrorResponse(error: unknown): {

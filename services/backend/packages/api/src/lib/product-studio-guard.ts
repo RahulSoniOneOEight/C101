@@ -167,17 +167,19 @@ export function cartLineRemovalError(
 }
 
 const VARIANT_AVAILABILITY_TRIGGER =
-  /(?:Cannot add a cart line|Cannot reserve inventory) for a variant that is no longer available/i;
+  /(?:Cannot add a cart line|Cannot reserve inventory|Cannot create an offer) for a variant that is no longer available/i;
 
 /**
- * True when an error came from one of the variant-availability database triggers (cart line or
- * inventory reservation). The database error may be wrapped by a workflow or HTTP layer, so walk
- * common error nesting fields. An explicit SQLSTATE other than check_violation (23514) is a
- * conflicting error and is never matched by message alone.
+ * True when an error came from one of the variant-availability database triggers (cart line,
+ * inventory reservation or offer creation). The database error may be wrapped by a workflow or
+ * HTTP layer, so walk common error nesting fields. Any explicit SQLSTATE other than
+ * check_violation (23514) anywhere in the error graph is a conflicting error and prevents a
+ * message-only match, even when an outer wrapper omitted the code.
  */
 export function isVariantAvailabilityTriggerError(error: unknown): boolean {
   const seen = new Set<unknown>();
   const queue: unknown[] = [error];
+  let sawTriggerMatch = false;
   while (queue.length > 0) {
     const current = queue.shift();
     if (!current || typeof current !== "object" || seen.has(current)) continue;
@@ -185,10 +187,12 @@ export function isVariantAvailabilityTriggerError(error: unknown): boolean {
     const record = current as Record<string, unknown>;
     const rawCode = String(record.code ?? record.errno ?? "").trim();
     const isSqlState = /^[0-9A-Z]{5}$/.test(rawCode);
-    if (isSqlState && rawCode !== "23514") continue;
     const message = String(record.message ?? "");
-    if (VARIANT_AVAILABILITY_TRIGGER.test(message)) {
-      return true;
+    if (isSqlState) {
+      if (rawCode !== "23514") return false;
+      if (VARIANT_AVAILABILITY_TRIGGER.test(message)) sawTriggerMatch = true;
+    } else if (VARIANT_AVAILABILITY_TRIGGER.test(message)) {
+      sawTriggerMatch = true;
     }
     for (const key of [
       "cause",
@@ -207,7 +211,7 @@ export function isVariantAvailabilityTriggerError(error: unknown): boolean {
       }
     }
   }
-  return false;
+  return sawTriggerMatch;
 }
 
 export function reservationRemovalError(

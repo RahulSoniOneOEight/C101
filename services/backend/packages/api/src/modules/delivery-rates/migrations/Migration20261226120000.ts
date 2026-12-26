@@ -79,9 +79,45 @@ export class Migration20261226120000 extends Migration {
     );
     this.addSql(`
       CREATE TRIGGER "trg_reservation_item_inventory_guard"
-      BEFORE INSERT OR UPDATE OF "inventory_item_id", "deleted_at" ON "reservation_item"
+      BEFORE INSERT OR UPDATE OF "inventory_item_id", "quantity", "deleted_at" ON "reservation_item"
       FOR EACH ROW
       EXECUTE FUNCTION "buildkart_reservation_item_inventory_guard"();
+    `);
+
+    // Offer provisioning must not create or restore an active offer for a variant that has been
+    // removed. Taking FOR SHARE on the variant row serializes with the removal's FOR UPDATE lock.
+    this.addSql(`
+      CREATE OR REPLACE FUNCTION "buildkart_offer_variant_guard"()
+      RETURNS trigger
+      LANGUAGE plpgsql
+      AS $$
+      DECLARE
+        variant_deleted_at timestamptz;
+      BEGIN
+        IF NEW.variant_id IS NULL OR NEW.deleted_at IS NOT NULL THEN
+          RETURN NEW;
+        END IF;
+        SELECT pv.deleted_at
+          INTO variant_deleted_at
+          FROM product_variant pv
+         WHERE pv.id = NEW.variant_id
+           FOR SHARE;
+        IF NOT FOUND OR variant_deleted_at IS NOT NULL THEN
+          RAISE EXCEPTION 'Cannot create an offer for a variant that is no longer available'
+            USING ERRCODE = 'check_violation';
+        END IF;
+        RETURN NEW;
+      END;
+      $$;
+    `);
+    this.addSql(
+      `DROP TRIGGER IF EXISTS "trg_offer_variant_guard" ON "offer";`,
+    );
+    this.addSql(`
+      CREATE TRIGGER "trg_offer_variant_guard"
+      BEFORE INSERT OR UPDATE OF "variant_id", "deleted_at" ON "offer"
+      FOR EACH ROW
+      EXECUTE FUNCTION "buildkart_offer_variant_guard"();
     `);
   }
 
@@ -97,6 +133,12 @@ export class Migration20261226120000 extends Migration {
     );
     this.addSql(
       `DROP FUNCTION IF EXISTS "buildkart_reservation_item_inventory_guard"();`,
+    );
+    this.addSql(
+      `DROP TRIGGER IF EXISTS "trg_offer_variant_guard" ON "offer";`,
+    );
+    this.addSql(
+      `DROP FUNCTION IF EXISTS "buildkart_offer_variant_guard"();`,
     );
   }
 }

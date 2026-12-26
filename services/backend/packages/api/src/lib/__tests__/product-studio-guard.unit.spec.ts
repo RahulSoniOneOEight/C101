@@ -206,6 +206,16 @@ describe("isVariantAvailabilityTriggerError", () => {
   it("recognizes direct PostgreSQL trigger errors", () => {
     expect(isVariantAvailabilityTriggerError(cartError)).toBe(true);
     expect(isVariantAvailabilityTriggerError(reservationError)).toBe(true);
+    expect(
+      isVariantAvailabilityTriggerError(
+        Object.assign(
+          new Error(
+            "Cannot create an offer for a variant that is no longer available",
+          ),
+          { code: "23514" },
+        ),
+      ),
+    ).toBe(true);
   });
 
   it("recognizes errors wrapped by workflow/HTTP layers", () => {
@@ -252,6 +262,13 @@ describe("isVariantAvailabilityTriggerError", () => {
         cause: Object.assign(new Error(reservationError.message), {
           code: "42P01",
         }),
+      }),
+    ).toBe(false);
+    // A code-free wrapper message must not win when a nested cause has a conflicting SQLSTATE.
+    expect(
+      isVariantAvailabilityTriggerError({
+        message: cartError.message,
+        cause: Object.assign(new Error("duplicate key"), { code: "23505" }),
       }),
     ).toBe(false);
     const cyclic: Record<string, unknown> = { message: "nested" };
