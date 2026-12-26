@@ -166,14 +166,16 @@ export function cartLineRemovalError(
   };
 }
 
-const CART_LINE_VARIANT_UNAVAILABLE =
-  /Cannot add a cart line for a variant that is no longer available/i;
+const VARIANT_AVAILABILITY_TRIGGER =
+  /(?:Cannot add a cart line|Cannot reserve inventory) for a variant that is no longer available/i;
 
 /**
- * True when an error came from the cart_line_item variant-availability trigger. The database
- * error may be wrapped by the cart workflow or HTTP layer, so walk common error nesting fields.
+ * True when an error came from one of the variant-availability database triggers (cart line or
+ * inventory reservation). The database error may be wrapped by a workflow or HTTP layer, so walk
+ * common error nesting fields. An explicit SQLSTATE other than check_violation (23514) is a
+ * conflicting error and is never matched by message alone.
  */
-export function isCartLineVariantUnavailableError(error: unknown): boolean {
+export function isVariantAvailabilityTriggerError(error: unknown): boolean {
   const seen = new Set<unknown>();
   const queue: unknown[] = [error];
   while (queue.length > 0) {
@@ -181,8 +183,11 @@ export function isCartLineVariantUnavailableError(error: unknown): boolean {
     if (!current || typeof current !== "object" || seen.has(current)) continue;
     seen.add(current);
     const record = current as Record<string, unknown>;
+    const rawCode = String(record.code ?? record.errno ?? "").trim();
+    const isSqlState = /^[0-9A-Z]{5}$/.test(rawCode);
+    if (isSqlState && rawCode !== "23514") continue;
     const message = String(record.message ?? "");
-    if (CART_LINE_VARIANT_UNAVAILABLE.test(message)) {
+    if (VARIANT_AVAILABILITY_TRIGGER.test(message)) {
       return true;
     }
     for (const key of [

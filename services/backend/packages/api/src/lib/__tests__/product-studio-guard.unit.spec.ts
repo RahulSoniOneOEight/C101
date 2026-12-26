@@ -1,7 +1,7 @@
 import {
   cartLineRemovalError,
   importedVariantStructureMismatch,
-  isCartLineVariantUnavailableError,
+  isVariantAvailabilityTriggerError,
   reservationRemovalError,
   sellerProvisionReasonRequired,
   variantCommitGuardError,
@@ -189,49 +189,74 @@ describe("cartLineRemovalError", () => {
   });
 });
 
-describe("isCartLineVariantUnavailableError", () => {
-  const pgError = Object.assign(
+describe("isVariantAvailabilityTriggerError", () => {
+  const cartError = Object.assign(
     new Error(
       "Cannot add a cart line for a variant that is no longer available",
     ),
     { code: "23514" },
   );
+  const reservationError = Object.assign(
+    new Error(
+      "Cannot reserve inventory for a variant that is no longer available",
+    ),
+    { code: "23514" },
+  );
 
-  it("recognizes the direct PostgreSQL trigger error", () => {
-    expect(isCartLineVariantUnavailableError(pgError)).toBe(true);
+  it("recognizes direct PostgreSQL trigger errors", () => {
+    expect(isVariantAvailabilityTriggerError(cartError)).toBe(true);
+    expect(isVariantAvailabilityTriggerError(reservationError)).toBe(true);
   });
 
   it("recognizes errors wrapped by workflow/HTTP layers", () => {
     expect(
-      isCartLineVariantUnavailableError(
+      isVariantAvailabilityTriggerError(
         Object.assign(new Error("Workflow failed"), {
-          cause: { originalError: pgError },
+          cause: { originalError: cartError },
         }),
       ),
     ).toBe(true);
     expect(
-      isCartLineVariantUnavailableError({
-        errors: [{ data: { message: pgError.message } }],
+      isVariantAvailabilityTriggerError({
+        errors: [{ data: { message: reservationError.message } }],
       }),
+    ).toBe(true);
+    expect(
+      isVariantAvailabilityTriggerError(
+        Object.assign(new Error(cartError.message), { code: "ERR_WORKFLOW" }),
+      ),
     ).toBe(true);
   });
 
-  it("ignores unrelated database and application errors", () => {
-    expect(isCartLineVariantUnavailableError(null)).toBe(false);
-    expect(isCartLineVariantUnavailableError(new Error("boom"))).toBe(false);
+  it("ignores unrelated errors and conflicting SQLSTATEs", () => {
+    expect(isVariantAvailabilityTriggerError(null)).toBe(false);
+    expect(isVariantAvailabilityTriggerError(new Error("boom"))).toBe(false);
     expect(
-      isCartLineVariantUnavailableError(
+      isVariantAvailabilityTriggerError(
         Object.assign(new Error("duplicate key"), { code: "23505" }),
       ),
     ).toBe(false);
     expect(
-      isCartLineVariantUnavailableError(
+      isVariantAvailabilityTriggerError(
         Object.assign(new Error("check constraint violated"), { code: "23514" }),
       ),
     ).toBe(false);
+    // A conflicting SQLSTATE must not be overridden by message text alone.
+    expect(
+      isVariantAvailabilityTriggerError(
+        Object.assign(new Error(cartError.message), { code: "23505" }),
+      ),
+    ).toBe(false);
+    expect(
+      isVariantAvailabilityTriggerError({
+        cause: Object.assign(new Error(reservationError.message), {
+          code: "42P01",
+        }),
+      }),
+    ).toBe(false);
     const cyclic: Record<string, unknown> = { message: "nested" };
     cyclic.cause = cyclic;
-    expect(isCartLineVariantUnavailableError(cyclic)).toBe(false);
+    expect(isVariantAvailabilityTriggerError(cyclic)).toBe(false);
   });
 });
 

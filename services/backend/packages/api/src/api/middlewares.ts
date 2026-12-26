@@ -23,7 +23,7 @@ import {
   categoryDeleteGuard,
   categoryUpdateGuard,
 } from "../lib/category-write-middleware";
-import { isCartLineVariantUnavailableError } from "../lib/product-studio-guard";
+import { isVariantAvailabilityTriggerError } from "../lib/product-studio-guard";
 
 const routes = [
   {
@@ -282,13 +282,13 @@ const routes = [
 // A variant can be removed while a buyer is adding it to a cart. The database trigger rejects
 // the late cart-line insert; translate that specific error into an actionable 409 instead of the
 // framework's generic 500, and leave every other error on Medusa's default handler.
-const cartLineVariantUnavailableHandler: MedusaErrorHandlerFunction = (
+const variantUnavailableErrorHandler: MedusaErrorHandlerFunction = (
   error,
   req,
   res,
   next,
 ) => {
-  if (isCartLineVariantUnavailableError(error)) {
+  if (isVariantAvailabilityTriggerError(error)) {
     res.status(409).json({
       type: "conflict",
       code: "variant_unavailable",
@@ -302,5 +302,5 @@ const cartLineVariantUnavailableHandler: MedusaErrorHandlerFunction = (
 
 export default defineMiddlewares({
   routes: routes as never,
-  errorHandler: cartLineVariantUnavailableHandler,
+  errorHandler: variantUnavailableErrorHandler,
 });

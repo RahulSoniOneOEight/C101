@@ -2587,11 +2587,39 @@ const prepareRemoveVariantStep = createStep(
 const removeVariantInventoryStep = createStep(
   "remove-variant-inventory",
   async (plan: RemoveVariantPlan, { container }) => {
-    if (plan.inventoryAllIds.length > 0) {
-      const pg = container.resolve(
-        ContainerRegistrationKeys.PG_CONNECTION,
-      ) as PgQueryConnection;
-      const remaining = await pgSelect(pg, 
+    if (plan.inventoryAllIds.length === 0) {
+      return new StepResponse(
+        { removed: 0 },
+        { itemIds: [] as string[], levelIds: [] as string[] },
+      );
+    }
+    const pg = container.resolve(
+      ContainerRegistrationKeys.PG_CONNECTION,
+    ) as PgQueryConnection;
+    if (typeof pg.transaction !== "function") {
+      throw new Error("Database transaction support is unavailable.");
+    }
+    const deleteIds = [...plan.inventoryDeleteIds].sort();
+    let deletedItemIds: string[] = [];
+    let deletedLevelIds: string[] = [];
+    // One transaction locks the inventory items FOR UPDATE, repeats the reservation check, and
+    // soft-deletes only the item and level rows owned by this removal. The reservation_item trigger
+    // takes FOR SHARE on the inventory item row, so concurrent reservations either commit first
+    // (and are caught by the check below) or wait and fail once the item is deleted. Raw updates
+    // avoid ORM cascade deletion of reservation rows.
+    await pg.transaction(async (trx) => {
+      if (deleteIds.length > 0) {
+        await pgSelect(
+          trx,
+          `SELECT id FROM inventory_item
+            WHERE id = ANY(?::text[])
+            ORDER BY id
+            FOR UPDATE`,
+          [deleteIds],
+        );
+      }
+      const reservations = await pgSelect(
+        trx,
         `SELECT id FROM reservation_item
           WHERE inventory_item_id = ANY(?::text[])
             AND deleted_at IS NULL
@@ -2599,30 +2627,72 @@ const removeVariantInventoryStep = createStep(
           LIMIT 1`,
         [plan.inventoryAllIds],
       );
-      if (remaining.length > 0) {
+      if (reservations.length > 0) {
+        const reservationError = reservationRemovalError(plan.variantSku);
         throw new StudioError(
-          409,
-          `Cannot remove variant: inventory for SKU ${plan.variantSku || "unknown"} has reserved stock. Release reservations before removing it.`,
+          reservationError.statusCode,
+          reservationError.message,
         );
       }
-    }
-    if (plan.inventoryDeleteIds.length > 0) {
-      const inventoryService = container.resolve(Modules.INVENTORY) as unknown as {
-        softDeleteInventoryItems: (ids: string[]) => Promise<void>;
-      };
-      await inventoryService.softDeleteInventoryItems(plan.inventoryDeleteIds);
-    }
+      if (deleteIds.length > 0) {
+        const levelRows = await pgSelect(
+          trx,
+          `UPDATE inventory_level
+              SET deleted_at = now(),
+                  updated_at = now()
+            WHERE inventory_item_id = ANY(?::text[])
+              AND deleted_at IS NULL
+            RETURNING id`,
+          [deleteIds],
+        );
+        const itemRows = await pgSelect(
+          trx,
+          `UPDATE inventory_item
+              SET deleted_at = now(),
+                  updated_at = now()
+            WHERE id = ANY(?::text[])
+              AND deleted_at IS NULL
+            RETURNING id`,
+          [deleteIds],
+        );
+        deletedLevelIds = levelRows.map((row) => String(row.id));
+        deletedItemIds = itemRows.map((row) => String(row.id));
+      }
+    });
     return new StepResponse(
-      { removed: plan.inventoryDeleteIds.length },
-      { ids: plan.inventoryDeleteIds },
+      { removed: deletedItemIds.length },
+      { itemIds: deletedItemIds, levelIds: deletedLevelIds },
     );
   },
   async (compensation, { container }) => {
-    if (!compensation?.ids?.length) return;
-    const inventoryService = container.resolve(Modules.INVENTORY) as unknown as {
-      restoreInventoryItems: (ids: string[]) => Promise<void>;
-    };
-    await inventoryService.restoreInventoryItems(compensation.ids);
+    if (!compensation?.itemIds?.length && !compensation?.levelIds?.length) {
+      return;
+    }
+    const pg = container.resolve(
+      ContainerRegistrationKeys.PG_CONNECTION,
+    ) as PgQueryConnection;
+    // Targeted restore only reverses rows this step soft-deleted. Unlike restoreInventoryItems,
+    // it never cascades to reservation_item, so historically deleted reservations stay deleted.
+    if (compensation.levelIds?.length) {
+      await pg.raw(
+        `UPDATE inventory_level
+            SET deleted_at = NULL,
+                updated_at = now()
+          WHERE id = ANY(?::text[])
+            AND deleted_at IS NOT NULL`,
+        [compensation.levelIds],
+      );
+    }
+    if (compensation.itemIds?.length) {
+      await pg.raw(
+        `UPDATE inventory_item
+            SET deleted_at = NULL,
+                updated_at = now()
+          WHERE id = ANY(?::text[])
+            AND deleted_at IS NOT NULL`,
+        [compensation.itemIds],
+      );
+    }
   },
 );
 

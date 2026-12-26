@@ -45,6 +45,44 @@ export class Migration20261226120000 extends Migration {
       FOR EACH ROW
       EXECUTE FUNCTION "buildkart_cart_line_item_variant_guard"();
     `);
+
+    // Reservations are created by add-to-cart before the cart line is inserted. Serialize active
+    // reservation rows with inventory-item soft deletion the same way, so a reservation committed
+    // just before removal is visible to the inventory step's final check instead of being
+    // cascade-deleted with the item.
+    this.addSql(`
+      CREATE OR REPLACE FUNCTION "buildkart_reservation_item_inventory_guard"()
+      RETURNS trigger
+      LANGUAGE plpgsql
+      AS $$
+      DECLARE
+        item_deleted_at timestamptz;
+      BEGIN
+        IF NEW.inventory_item_id IS NULL OR NEW.deleted_at IS NOT NULL THEN
+          RETURN NEW;
+        END IF;
+        SELECT ii.deleted_at
+          INTO item_deleted_at
+          FROM inventory_item ii
+         WHERE ii.id = NEW.inventory_item_id
+           FOR SHARE;
+        IF NOT FOUND OR item_deleted_at IS NOT NULL THEN
+          RAISE EXCEPTION 'Cannot reserve inventory for a variant that is no longer available'
+            USING ERRCODE = 'check_violation';
+        END IF;
+        RETURN NEW;
+      END;
+      $$;
+    `);
+    this.addSql(
+      `DROP TRIGGER IF EXISTS "trg_reservation_item_inventory_guard" ON "reservation_item";`,
+    );
+    this.addSql(`
+      CREATE TRIGGER "trg_reservation_item_inventory_guard"
+      BEFORE INSERT OR UPDATE OF "inventory_item_id", "deleted_at" ON "reservation_item"
+      FOR EACH ROW
+      EXECUTE FUNCTION "buildkart_reservation_item_inventory_guard"();
+    `);
   }
 
   override async down(): Promise<void> {
@@ -53,6 +91,12 @@ export class Migration20261226120000 extends Migration {
     );
     this.addSql(
       `DROP FUNCTION IF EXISTS "buildkart_cart_line_item_variant_guard"();`,
+    );
+    this.addSql(
+      `DROP TRIGGER IF EXISTS "trg_reservation_item_inventory_guard" ON "reservation_item";`,
+    );
+    this.addSql(
+      `DROP FUNCTION IF EXISTS "buildkart_reservation_item_inventory_guard"();`,
     );
   }
 }
