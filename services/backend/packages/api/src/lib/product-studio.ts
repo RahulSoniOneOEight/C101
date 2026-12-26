@@ -2495,14 +2495,14 @@ const prepareRemoveVariantStep = createStep(
 
     // Order history: every order line tied to this variant or to any of its offers blocks removal.
     let orderReferenceCount = 0;
-    const variantOrders = await pgSelect(pg, 
+    const variantOrders = await pgSelect(pg,
       `SELECT 1 FROM order_line_item
         WHERE variant_id = ? AND deleted_at IS NULL LIMIT 1`,
       [input.variantId],
     );
     if (variantOrders.length > 0) orderReferenceCount += 1;
     if (offerIds.length > 0) {
-      const offerOrders = await pgSelect(pg, 
+      const offerOrders = await pgSelect(pg,
         `SELECT 1 FROM order_order_line_item_offer_offer
           WHERE offer_id = ANY(?::text[]) AND deleted_at IS NULL LIMIT 1`,
         [offerIds],
@@ -2524,7 +2524,7 @@ const prepareRemoveVariantStep = createStep(
     const target = variant as { id?: string; title?: string; sku?: string };
 
     // Inventory candidates include inventory linked through offers and through the variant.
-    const variantInventory = await pgSelect(pg, 
+    const variantInventory = await pgSelect(pg,
       `SELECT inventory_item_id FROM product_variant_inventory_item
         WHERE variant_id = ? AND deleted_at IS NULL`,
       [input.variantId],
@@ -2546,7 +2546,7 @@ const prepareRemoveVariantStep = createStep(
     let inventoryDeleteIds = inventoryAllIds;
     if (inventoryAllIds.length > 0) {
       const parentOfferIds = new Set(offerIds);
-      const offerLinks = await pgSelect(pg, 
+      const offerLinks = await pgSelect(pg,
         `SELECT inventory_item_id, offer_id FROM offer_inventory_item
           WHERE inventory_item_id = ANY(?::text[]) AND deleted_at IS NULL`,
         [inventoryAllIds],
@@ -2556,7 +2556,7 @@ const prepareRemoveVariantStep = createStep(
           sharedInventory.add(String(row.inventory_item_id ?? ""));
         }
       }
-      const variantLinks = await pgSelect(pg, 
+      const variantLinks = await pgSelect(pg,
         `SELECT inventory_item_id, variant_id FROM product_variant_inventory_item
           WHERE inventory_item_id = ANY(?::text[]) AND deleted_at IS NULL`,
         [inventoryAllIds],
@@ -2603,7 +2603,7 @@ const prepareRemoveVariantStep = createStep(
       }
     }
 
-    const totalOfferRows = await pgSelect(pg, 
+    const totalOfferRows = await pgSelect(pg,
       `SELECT count(*)::int AS count FROM offer
         WHERE product_id = ? AND deleted_at IS NULL`,
       [input.productId],
