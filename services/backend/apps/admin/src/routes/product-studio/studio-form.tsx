@@ -202,6 +202,7 @@ type StudioProduct = {
   options: Option[];
   variants: Variant[];
   offers: Offer[];
+  total_offer_count?: number;
   fulfilment?: {
     mode?: string;
     pickup_point_by_seller?: Record<string, string>;
@@ -1730,6 +1731,7 @@ export function ProductStudioForm({
   const [options, setOptions] = useState<Option[]>([]);
   const [variants, setVariants] = useState<Variant[]>([emptyVariant()]);
   const [offers, setOffers] = useState<Offer[]>([]);
+  const [totalOfferCount, setTotalOfferCount] = useState(0);
   const [inventory, setInventory] = useState<InventoryItem[]>([]);
   const [inventoryLoading, setInventoryLoading] = useState(false);
   const [inventoryError, setInventoryError] = useState<string | null>(null);
@@ -1941,6 +1943,8 @@ export function ProductStudioForm({
             : [emptyVariant()],
         );
         setOffers(product.offers ?? []);
+
+        setTotalOfferCount(Number(product.total_offer_count ?? product.offers?.length ?? 0));
         if (
           !appliedPricingFocus.current &&
           typeof window !== "undefined" &&
@@ -2193,7 +2197,7 @@ export function ProductStudioForm({
 
   const lockInfo = variantLockInfo({
     status,
-    offerCount: offers.length,
+    offerCount: Math.max(offers.length, totalOfferCount),
     studioManaged,
     optionsEditable,
     optionsCount: options.length,
@@ -2716,6 +2720,8 @@ export function ProductStudioForm({
         : [emptyVariant()];
       setVariants(nextVariants);
       setOffers(product.offers ?? []);
+
+      setTotalOfferCount(Number(product.total_offer_count ?? product.offers?.length ?? 0));
       setStatus(product.status);
       setLifecycleState(product.lifecycle_state ?? null);
       setCanEdit(product.can_edit);
@@ -2788,6 +2794,8 @@ export function ProductStudioForm({
           : [emptyVariant()],
       );
       setOffers(product.offers ?? []);
+
+      setTotalOfferCount(Number(product.total_offer_count ?? product.offers?.length ?? 0));
       setStatus(product.status);
       setLifecycleState(product.lifecycle_state ?? null);
       setCanEdit(product.can_edit);
@@ -3262,6 +3270,8 @@ export function ProductStudioForm({
           : [emptyVariant()],
       );
       setOffers(result.product.offers ?? []);
+
+      setTotalOfferCount(Number(result.product.total_offer_count ?? result.product.offers?.length ?? 0));
       setFulfilment(fulfilmentFromProduct(result.product));
       setFulfilmentConfigError(
         result.product.fulfilment?.configuration_error ?? null,
@@ -3334,6 +3344,8 @@ export function ProductStudioForm({
       );
       setStatus(product.status);
       setOffers(product.offers ?? []);
+
+      setTotalOfferCount(Number(product.total_offer_count ?? product.offers?.length ?? 0));
       setOptions(
         (product.options ?? []).filter((option) => option.name !== "__default__"),
       );

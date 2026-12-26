@@ -128,7 +128,27 @@ describe("variantRemovalError", () => {
       statusCode: 403,
       message: expect.stringContaining("own seller account"),
     });
-    // Admin may remove a variant whose offers belong to multiple sellers.
+    expect(
+      variantRemovalError({
+        ...base,
+        mode: "vendor",
+        actorSellerId: "sel_1",
+        offerSellerIds: [],
+      }),
+    ).toMatchObject({
+      statusCode: 403,
+      message: expect.stringContaining("active seller offer"),
+    });
+    expect(
+      variantRemovalError({
+        ...base,
+        mode: "vendor",
+        actorSellerId: "",
+        offerSellerIds: ["sel_1"],
+      }),
+    ).toMatchObject({ statusCode: 403, message: "Seller authentication required." });
+    // Admin may remove an unoffered variant or one whose offers span sellers.
+    expect(variantRemovalError({ ...base, offerSellerIds: [] })).toBeNull();
     expect(
       variantRemovalError({ ...base, offerSellerIds: ["sel_1", "sel_other"] }),
     ).toBeNull();

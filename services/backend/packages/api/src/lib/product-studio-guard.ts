@@ -105,19 +105,29 @@ export function variantRemovalError(
         "At least one variant must remain on the product. Delete the whole product instead.",
     };
   }
-  const actorSellerId = String(input.actorSellerId ?? "").trim();
-  if (
-    input.mode === "vendor" &&
-    actorSellerId &&
-    input.offerSellerIds.some(
-      (sellerId) => Boolean(sellerId) && sellerId.trim() !== actorSellerId,
-    )
-  ) {
-    return {
-      statusCode: 403,
-      message:
-        "You can only remove variants offered by your own seller account.",
-    };
+  if (input.mode === "vendor") {
+    const actorSellerId = String(input.actorSellerId ?? "").trim();
+    if (!actorSellerId) {
+      return { statusCode: 403, message: "Seller authentication required." };
+    }
+    if (!input.offerSellerIds.length) {
+      return {
+        statusCode: 403,
+        message:
+          "Only variants with an active seller offer can be removed from the seller portal.",
+      };
+    }
+    if (
+      input.offerSellerIds.some(
+        (sellerId) => !String(sellerId ?? "").trim() || String(sellerId).trim() !== actorSellerId,
+      )
+    ) {
+      return {
+        statusCode: 403,
+        message:
+          "You can only remove variants offered by your own seller account.",
+      };
+    }
   }
   if (input.orderReferenceCount > 0) {
     return {

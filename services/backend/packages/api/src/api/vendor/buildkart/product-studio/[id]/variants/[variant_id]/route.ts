@@ -22,10 +22,13 @@ export async function DELETE(
       res.status(401).json({ message: "Seller authentication required." } as never);
       return;
     }
+    const actorId =
+      (req.auth_context as { actor_id?: string } | undefined)?.actor_id ??
+      sellerId;
     const result = await removeStudioVariant(
       req.scope,
       "vendor",
-      sellerId,
+      actorId,
       sellerId,
       req.params.id,
       req.params.variant_id,
