@@ -2359,6 +2359,20 @@ async function pgSelect(
   return Array.isArray(result?.rows) ? result.rows : [];
 }
 
+async function withReadCommittedTransaction<T>(
+  pg: PgQueryConnection,
+  handler: (trx: PgQueryConnection) => Promise<T>,
+): Promise<T> {
+  if (typeof pg.transaction !== "function") {
+    throw new Error("Database transaction support is unavailable.");
+  }
+  return pg.transaction(async (trx) => {
+    // Removal invariants rely on each statement seeing the latest committed references.
+    await trx.raw("SET TRANSACTION ISOLATION LEVEL READ COMMITTED");
+    return handler(trx);
+  });
+}
+
 function isRetryableDbConflict(error: unknown): boolean {
   const seen = new Set<unknown>();
   const queue: unknown[] = [error];
@@ -2501,11 +2515,24 @@ const prepareRemoveVariantStep = createStep(
       [input.variantId],
     );
     if (variantOrders.length > 0) orderReferenceCount += 1;
-    if (offerIds.length > 0) {
+    const historicalOfferRows = await pgSelect(
+      pg,
+      `SELECT id FROM offer WHERE variant_id = ?`,
+      [input.variantId],
+    );
+    const orderOfferIds = [
+      ...new Set([
+        ...offerIds,
+        ...historicalOfferRows
+          .map((row) => String(row.id ?? ""))
+          .filter(Boolean),
+      ]),
+    ];
+    if (orderOfferIds.length > 0) {
       const offerOrders = await pgSelect(pg,
         `SELECT 1 FROM order_order_line_item_offer_offer
           WHERE offer_id = ANY(?::text[]) AND deleted_at IS NULL LIMIT 1`,
-        [offerIds],
+        [orderOfferIds],
       );
       if (offerOrders.length > 0) orderReferenceCount += 1;
     }
@@ -2651,9 +2678,6 @@ const removeVariantInventoryStep = createStep(
     const pg = container.resolve(
       ContainerRegistrationKeys.PG_CONNECTION,
     ) as PgQueryConnection;
-    if (typeof pg.transaction !== "function") {
-      throw new Error("Database transaction support is unavailable.");
-    }
     const candidateIds = [...plan.inventoryDeleteIds].sort();
     let deletedItemIds: string[] = [];
     let deletedLevelIds: string[] = [];
@@ -2664,7 +2688,7 @@ const removeVariantInventoryStep = createStep(
     // reservation_item trigger takes FOR SHARE on the inventory item row, so concurrent
     // reservations either commit first (and are caught by the check below) or wait and fail once
     // the item is deleted. Raw updates avoid ORM cascade deletion of reservation rows.
-    await pg.transaction(async (trx) => {
+    await withReadCommittedTransaction(pg, async (trx) => {
       // Consistent lock order across removal and triggers: variant -> offer -> inventory item.
       const lockedVariants = await pgSelect(
         trx,
@@ -2835,13 +2859,10 @@ const removeVariantInventoryStep = createStep(
     const pg = container.resolve(
       ContainerRegistrationKeys.PG_CONNECTION,
     ) as PgQueryConnection;
-    if (typeof pg.transaction !== "function") {
-      throw new Error("Database transaction support is unavailable.");
-    }
     // Targeted restore only reverses rows this step soft-deleted, atomically. Unlike
     // restoreInventoryItems, it never cascades to reservation_item, so historically deleted
     // reservations stay deleted.
-    await pg.transaction(async (trx) => {
+    await withReadCommittedTransaction(pg, async (trx) => {
       if (compensation.levelIds?.length) {
         if (!compensation.levelDeletedAt) {
           throw new Error(
@@ -2924,12 +2945,9 @@ const removeVariantOffersStep = createStep(
     const pg = container.resolve(
       ContainerRegistrationKeys.PG_CONNECTION,
     ) as PgQueryConnection;
-    if (typeof pg.transaction !== "function") {
-      throw new Error("Database transaction support is unavailable.");
-    }
     let deletedOffers: Array<{ id: string; seller_id: string | null; sku: string }> = [];
     let deletedAt: string | null = null;
-    await pg.transaction(async (trx) => {
+    await withReadCommittedTransaction(pg, async (trx) => {
       // Lock order: variant -> offers. Revalidate offer-to-variant/product ownership while
       // holding the variant row so a concurrent reassignment either committed before this lock
       // (and is rejected here) or waits and sees the offer soft-deleted.
@@ -3065,9 +3083,6 @@ const removeVariantRecordStep = createStep(
     const pg = container.resolve(
       ContainerRegistrationKeys.PG_CONNECTION,
     ) as PgQueryConnection;
-    if (typeof pg.transaction !== "function") {
-      throw new Error("Database transaction support is unavailable.");
-    }
     let variantDeletedAt: string | null = null;
     // Critical section: one transaction holds FOR UPDATE on the variant row while it runs the
     // final offer/ownership, cart/order/reservation and shared-inventory checks and soft-deletes
@@ -3075,7 +3090,7 @@ const removeVariantRecordStep = createStep(
     // so concurrent writers either commit before this lock (and are caught by the checks below) or
     // wait and then fail once the parent is unavailable. Nothing can reference the removed variant
     // after this commit.
-    await pg.transaction(async (trx) => {
+    await withReadCommittedTransaction(pg, async (trx) => {
       const lockedRows = await pgSelect(
         trx,
         `SELECT id, deleted_at FROM product_variant WHERE id = ? FOR UPDATE`,
@@ -3114,6 +3129,7 @@ const removeVariantRecordStep = createStep(
       const allVariantOffers = variantOfferRows.filter(
         (row) => String(row.variant_id ?? "") === plan.variantId,
       );
+      const allVariantOfferIds = allVariantOffers.map((row) => String(row.id));
       const remainingOffers = allVariantOffers.filter(
         (row) => row.deleted_at == null,
       );
@@ -3236,12 +3252,12 @@ const removeVariantRecordStep = createStep(
           WHERE variant_id = ? AND deleted_at IS NULL LIMIT 1`,
         [plan.variantId],
       );
-      const offerOrders = plan.offerIds.length
+      const offerOrders = allVariantOfferIds.length
         ? await pgSelect(
             trx,
             `SELECT 1 FROM order_order_line_item_offer_offer
               WHERE offer_id = ANY(?::text[]) AND deleted_at IS NULL LIMIT 1`,
-            [plan.offerIds],
+            [allVariantOfferIds],
           )
         : [];
       const reservations = plan.inventoryAllIds.length
@@ -3352,14 +3368,11 @@ const updateRemoveVariantMetadataStep = createStep(
     const pg = container.resolve(
       ContainerRegistrationKeys.PG_CONNECTION,
     ) as PgQueryConnection;
-    if (typeof pg.transaction !== "function") {
-      throw new Error("Database transaction support is unavailable.");
-    }
     let removedB2b: Record<string, unknown> = {};
     // Targeted metadata update: lock the current product row, read the latest metadata and remove
     // only buildkart_b2b_pricing entries for the offers actually deleted by this workflow. Other
     // metadata keys and concurrent updates for surviving offers are preserved.
-    await pg.transaction(async (trx) => {
+    await withReadCommittedTransaction(pg, async (trx) => {
       const rows = await pgSelect(
         trx,
         `SELECT metadata FROM product WHERE id = ? FOR UPDATE`,
@@ -3411,10 +3424,7 @@ const updateRemoveVariantMetadataStep = createStep(
     const pg = container.resolve(
       ContainerRegistrationKeys.PG_CONNECTION,
     ) as PgQueryConnection;
-    if (typeof pg.transaction !== "function") {
-      throw new Error("Database transaction support is unavailable.");
-    }
-    await pg.transaction(async (trx) => {
+    await withReadCommittedTransaction(pg, async (trx) => {
       const rows = await pgSelect(
         trx,
         `SELECT metadata FROM product WHERE id = ? FOR UPDATE`,
@@ -3451,6 +3461,14 @@ const updateRemoveVariantMetadataStep = createStep(
 
 const reloadRemoveVariantStep = createStep(
   "reload-remove-variant-product",
+  async (plan: RemoveVariantPlan, { container }) =>
+    new StepResponse(
+      await loadStudioProduct(container, plan.mode, plan.sellerId, plan.productId),
+    ),
+);
+
+const reloadRemoveVariantAfterAuditStep = createStep(
+  "reload-remove-variant-product-after-audit",
   async (plan: RemoveVariantPlan, { container }) =>
     new StepResponse(
       await loadStudioProduct(container, plan.mode, plan.sellerId, plan.productId),
@@ -3629,7 +3647,7 @@ const removeStudioVariantWorkflow = createWorkflow(
       }),
     );
     updateRemoveVariantMetadataStep(metadataInput as never);
-    const loaded = reloadRemoveVariantStep(plan);
+    reloadRemoveVariantStep(plan);
     const auditInput = transform(
       { plan, inventory, offers },
       ({ plan, inventory, offers }) => ({
@@ -3639,6 +3657,7 @@ const removeStudioVariantWorkflow = createWorkflow(
       }),
     );
     recordRemoveVariantAuditStep(auditInput as never);
+    const loaded = reloadRemoveVariantAfterAuditStep(plan);
     releaseRemoveVariantLockStep(
       transform({ input }, ({ input }) => ({
         key: `product-studio:product:${input.productId}`,
