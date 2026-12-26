@@ -63,8 +63,7 @@ outcome:
     Earlier planner in-container (temp module, removed after): covered accepted, uncovered
     rejected, blank informational; not evidence of the final resolver or end-to-end Apply
   pending_checks:
-  - Re-run independent diff review after revision-2 fixes
-  - Re-run disposable integrated Validate/Apply with coverage-entry assertions after fixes
+  - Fresh independent diff review after revision-2 fixes
   - Hosted-staging release rehearsal if required by the production gate
   - Pre-switch production DB and env backups and post-release Validate-only checks
   qc_2026_12_27:
@@ -73,6 +72,14 @@ outcome:
   - 20 Jest suites / 212 tests and 3 Bun suites / 31 tests pass before review fixes
   - Disposable commerce and Experience pg_dump/pg_restore count parity pass
   - Unauthenticated import 401, internal coverage 403
+  qc_revision2_2026_12_27:
+  - commit 4c8b4a39; 20 Jest suites / 216 tests pass; 3 Bun suites / 31 tests pass; API/admin tsc pass
+  - Disposable dev and production-image candidate 4c8b4a39-chg131r2 integrated Validate/Apply pass
+  - Companion replace writes 1 explicit route and 0 synthesized SKU defaults; 0 default routes
+  - Pickup-point lookup outage covered by route test returning 502 in both modes with zero writes
+  - Active-pin carry-forward covered by route test only when point register confirms it active
+  - Admin visual pass with updated no-coverage banner; no post-login console errors
+  - Candidate image sha256:1f3eff0689928985d848e9998f59ef50163dface68533b64fb573367f8b6ac13 (local only)
   independent_review_2026_12_27:
     verdict: BLOCK
     findings:

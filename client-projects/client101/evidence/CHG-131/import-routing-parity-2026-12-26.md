@@ -2,7 +2,8 @@
 
 Date: 2026-12-26 · Revision-2 QC updated 2026-12-27 · Lane E (production-bound; local iteration lane B) · Branch
 `feat/import-routing-parity` · Status: independent review returned **BLOCK**; revision-2 fixes
-implemented and locally verified; **independent re-review pending; not deployed**.
+committed as `4c8b4a39` and locally verified including production-configured candidate image;
+**independent re-review pending; not deployed**.
 
 ## 1. Trigger
 
@@ -194,7 +195,7 @@ rehearsal is not a hosted-staging release.
     and clear pins without the intended preserved default.
   - **P2 residual:** typo SKU remains an explicit create path; UI says “Will create new product”.
     Creates under routing never pin or add coverage.
-- **Revision-2 fixes (local, not yet committed/deployed at time of writing):**
+- **Revision-2 fixes (committed locally as `4c8b4a39`; not deployed):**
   - Removed product-row → SKU-default synthesis from `product-import/route.ts`. Product-row
     pickup addresses only feed explicit-default conflict validation in
     `product-import-routing.ts` (`productPickupAddresses`), never coverage writes.
@@ -218,6 +219,14 @@ rehearsal is not a hosted-staging release.
   - Admin Playwright preview at 1440×900 re-run against the fixed page: uncovered and covered
     result screens visually inspected; banner now reads “…never create single pins and never
     add coverage”; no post-login console errors. Local screenshots refreshed at the same path.
-- **Remaining:** fresh independent re-review of the revision-2 diff; rebuild/rehearse exact
-  revision-2 production candidate; production backups and post-release Validate-only checks.
-  Production was read-only checked and remains on the old image; no production writes.
+  - Production-configured Docker candidate `bazarbee-prod-medusa:4c8b4a39-chg131r2` built once
+    from commit `4c8b4a39` (`image ID sha256:1f3eff0689928985d848e9998f59ef50163dface68533b64fb573367f8b6ac13`).
+    Bundled `mercur-admin-DyPbdC3E.js` (8,543,261 bytes) contains `routing_governed` and the
+    updated “never add coverage” help/banner text and lacks the old “becomes its SKU default”
+    help string; compiled route JS contains `routingProductAddresses` and not the old
+    `routingProductDefaults`. Container `/health` returned 200 and passed the same integrated
+    harness with `coverage_upserted: 1`, `coverage_removed: 1`, zero synthesized SKU defaults and
+    zero default routes. Candidate is **local only**—not uploaded, pinned, or deployed.
+- **Remaining:** fresh independent re-review of the revision-2 diff; production image handoff,
+  backups and post-release Validate-only checks. Production was read-only checked and remains
+  on the old image; no production writes.
