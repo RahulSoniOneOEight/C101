@@ -415,7 +415,9 @@ export async function POST(
   };
 
   // ---- Optional pickup pincode routing import (companion CSV) ----
-  const routingProductDefaults = new Map<string, PickupAddressInput>();
+  // Product-row pickup addresses validate conflicts with explicit routing defaults.
+  // They are never written as coverage on their own (CHG-131 R2/R5).
+  const routingProductAddresses = new Map<string, PickupAddressInput>();
   let routingPlan: RoutingPlanResult | null = null;
   const routingScopes = new Set<string>();
   const sellerWideRoutingSellers = new Set<string>();
@@ -498,7 +500,8 @@ export async function POST(
   };
 
   if (routingProvided) {
-    // Product CSV pickup addresses become SKU defaults when the SKU has pincode routing.
+    // Product-row pickup addresses only feed conflict validation against explicit
+    // routing default rows. They must never synthesize SKU-default coverage.
     for (const row of rows) {
       const modeCell = parseFulfilmentModeCell(row.fulfilment_mode);
       if (modeCell.value === "delivery_only") continue;
@@ -517,7 +520,7 @@ export async function POST(
         hours: row.pickup_hours,
       });
       if (!validated.value) continue;
-      routingProductDefaults.set(
+      routingProductAddresses.set(
         routingScopeKey(sellerId, sku),
         validated.value,
       );
@@ -557,7 +560,7 @@ export async function POST(
         })),
         ...productRowOffers,
       ],
-      productDefaults: routingProductDefaults,
+      productPickupAddresses: routingProductAddresses,
     });
 
     if (mode === "apply" && routingPlan.errors.length > 0) {
@@ -619,19 +622,9 @@ export async function POST(
         address: row.address as PickupAddressInput,
       });
     }
-    for (const [scopeKey, address] of routingProductDefaults) {
-      const separator = scopeKey.indexOf("|");
-      const sellerId = scopeKey.slice(0, separator);
-      const sku = scopeKey.slice(separator + 1);
-      if (
-        !routingScopes.has(scopeKey) &&
-        !sellerWideRoutingSellers.has(sellerId)
-      ) {
-        continue;
-      }
-      if (defaults.has(`${sellerId}|${sku}`)) continue;
-      defaults.set(`${sellerId}|${sku}`, { active: true, address });
-    }
+    // Carry an existing active product pin into an explicit default only when
+    // companion routing starts governing this offer and names no default itself.
+    // This preserves current serviceability instead of dropping it at pin-clear.
     for (const offer of routingAffectedOffers) {
       const scopeKey = routingScopeKey(offer.sellerId, offer.sku);
       if (defaults.has(scopeKey)) continue;
@@ -641,18 +634,23 @@ export async function POST(
         ? parsed.config.pickup_point_by_seller[offer.sellerId]
         : undefined;
       if (!pinId) continue;
-      let pinActive = false;
+      let register: Awaited<ReturnType<typeof pickupPointsForSeller>>;
       try {
-        const register = await pickupPointsForSeller(offer.sellerId);
-        pinActive = register.points.some(
-          (point) =>
-            point.id === pinId &&
-            point.active === true &&
-            point.seller_id === offer.sellerId,
-        );
-      } catch {
-        pinActive = false;
+        register = await pickupPointsForSeller(offer.sellerId);
+      } catch (error) {
+        // A lookup outage must not look like an inactive pin: that would drop
+        // the preserved default while still writing routes and clearing the pin.
+        res.status(502).json({
+          message: `Pickup routing register unavailable: ${(error as Error).message}. Run Validate again before importing.`,
+        } as never);
+        return;
       }
+      const pinActive = register.points.some(
+        (point) =>
+          point.id === pinId &&
+          point.active === true &&
+          point.seller_id === offer.sellerId,
+      );
       if (pinActive) {
         defaults.set(scopeKey, { active: true, pointId: pinId });
       }

@@ -1,6 +1,6 @@
 # Product master CSV as the primary update path — resolution flow
 
-Date: 2026-12-26 · Status: local implementation and route-mock verification; staging/visual QC and release approval pending · Lane E (production-bound; local iteration lane B, UI + API, no schema)
+Date: 2026-12-26 · Revision 2 review-fix QC 2026-12-27 · Status: local remediation after independent review BLOCK; independent re-review and production release pending · Lane E (production-bound; local iteration lane B, UI + API, no schema)
 Trigger: live import of two tyre rows failed at Apply with
 `"Pickup pincode routing is configured for this seller. Update pickup routing through the bulk
 import Pickup pincode routing CSV instead of assigning a single pickup point."`
@@ -61,18 +61,24 @@ Hard operator rules:
 
 - **R1 — one routing truth:** Validate and Apply derive `routingActive` from existing coverage
   plus the companion CSV's planned merge/replace effect. Coverage lookup failures block both
-  modes before any routing write (the old implementation treated them as no routing).
+  modes before any routing write. Companion routing that carries an existing product pin into a
+  SKU default also fails closed when the pickup-point register cannot confirm that pin is active;
+  an outage is never treated as an inactive pin.
 - **R2 — matching address is informational:** routing-governed row whose pickup address matches an
-  active covered seller point → row stays `ready`, product saved with **no single pin** and **no
-  new coverage** (serviceability keeps coming from the routing table). Master-style rows and new
-  products both work.
+  active covered seller point or a point planned by the companion CSV → row stays `ready`, product
+  saved with **no single pin** and **no new coverage**. Product-row pickup cells never synthesize a
+  SKU-default routing row, even alongside a seller-wide companion route (serviceability keeps
+  coming from the explicit routing table). Master-style rows and new products both work.
 - **R3 — non-matching address fails fast:** routing-governed row whose pickup cells do not match a
   covered point → row **error at Validate** (same message family as Apply 4108) naming the routing
   CSV as the fix. No more ready-at-validate / failed-at-apply.
 - **R4 — blank stays blank:** routing-governed row with blank fulfilment/pickup cells → no-op
   (existing behaviour, master round-trip).
 - **R5 — creates never pin:** new products under routing are created with `pickup_point_by_seller`
-  empty; SKU-default coverage only appears when a routing CSV row is uploaded.
+  empty; SKU-default coverage only appears from a routing CSV default row (blank
+  `pickup_service_pincodes`). When companion routing first governs an existing offer that has no
+  explicit routing default, an existing **active** product pin is carried into a SKU-default
+  `point_id` entry to preserve current serviceability; an inactive pin is not carried.
 - **R6 — non-routing sellers unchanged:** point reuse/creation and `delivery_only` clearing keep
   today's semantics.
 
@@ -121,9 +127,9 @@ Surfaces:
 Rollout: single medusa image + admin bundle, pin-guard, env backup, rollback = previous image.
 No schema change; experience API untouched (read-only coverage lookups).
 
-## 6. Implementation record (26 Dec 2026, local)
+## 6. Implementation record (26 Dec 2026, local; revision 2 review fixes 27 Dec 2026)
 
-Changed files (worktree `bk-bazarbee-brand`, uncommitted pending QC + deploy approval):
+Revision 1 changes:
 
 - `packages/api/src/lib/product-import-fulfilment.ts`
   - new planner input `coveredPoints` (active pickup points covered by the seller's routing);
@@ -168,12 +174,37 @@ Verification (local):
   An earlier temporary planner harness checked the *previous local planner* against live coverage;
   it did **not** exercise the final route, companion CSV, or Apply.
 
+Revision 2 — independent review blockers and local fixes (27 Dec 2026):
+
+- Independent reviewer verdict: **BLOCK**. Findings:
+  1. **P0 — synthesized SKU default widened serviceability.** A product-row pickup address plus a
+     companion seller-wide routing CSV still generated a SKU-default coverage entry. The local
+     companion replace preview had shown `coverage_upserted: 2` for one explicit route row.
+  2. **P1 — pickup-point outage was swallowed.** Existing-pin conversion caught a failed pickup
+     point lookup as "inactive", allowing Apply to write routing and clear pins without the
+     preserved default.
+  3. **P2 — residual operator risk.** A typo SKU that does not exist follows the explicit create
+     path; the UI labels it "Will create new product". Creates under routing never pin and add
+     no coverage.
+- Fixes:
+  - `product-import/route.ts`: removed the product-row → SKU-default synthesis loop. Product-row
+    pickup addresses are now passed only to routing conflict validation. Existing active pin
+    carry-forward remains for companion routing that starts governing an offer without an explicit
+    default, and its pickup-point lookup is fail-closed (502 before routing/product writes).
+  - `product-import-routing.ts`: renamed the validation input to `productPickupAddresses` and
+    corrected the conflict message; no product pickup address is written as coverage.
+  - `apps/admin/src/routes/products/import/page.tsx`: help text and governance banner now state
+    that product pickup cells never add coverage; an explicit routing default row is required for
+    a fallback.
+  - Route tests now assert exact routing-write entries (only explicit rows; no synthesized SKU
+    default), verify an explicit routing default is still written, and verify a pickup-point
+    outage returns 502 with no routing/product writes in both modes.
+- Disposable preview and re-review results are recorded in the CHG-131 evidence file.
+
 Remaining before deploy:
 
-1. Full preview/staging journey with a disposable preview database, including API + admin visual
-   review. The local Docker daemon is unavailable; mocked handler tests do not substitute for
-   an integrated preview.
-2. Independent QC review of the final diff.
-3. Human-approved production release (lane E) with pin guard + env backup; only **after** release,
+1. Pass independent re-review of the final revision-2 diff and rerun disposable integrated/visual
+   QC with the fixes.
+2. Human-approved production release (lane E) with pin guard + env backup; only **after** release,
    run production Validate-only checks for the two corrected SKUs and 108-row master. No production
    Apply is authorized by this implementation.

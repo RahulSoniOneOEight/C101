@@ -1793,10 +1793,25 @@ active_changes:
     doc: docs/implementation/mg44-price-test-2026-12-22.md
 
 - change_id: CHG-131
-  status: implemented-local
+  revision: 2
+  status: review-blocked-remediation-local
   implementation_authorized: true
   production_release_authorized: false
-  scope: implementation-local-only-deploy-pending
+  scope: review-fixes-local-verify-pending-re-review
   lane: E
   proposal: client-projects/client101/changes/CHG-131.yaml
   evidence: client-projects/client101/evidence/CHG-131/import-routing-parity-2026-12-26.md
+  qc:
+    revision1_local_preview: pass-pre-review
+    revision1_production_image_preview: image-9b3e6033-chg131qc-local-only-pass-pre-review
+    revision2_local_preview: real-medusa-experience-validate-apply-pass-no-synthesized-default
+    revision2_admin_visual: pass-covered-uncovered-updated-banner
+    revision2_tests: jest-216-pass-bun-31-pass
+    revision2_checks: api-tsc-pass-admin-tsc-pass
+    backup_restore: disposable-commerce-and-experience-count-parity-pass
+    independent_diff_review_rev1: BLOCK-P0-P1-P2
+    independent_diff_review_rev2: pending
+    hosted_staging_release: pending
+  production_release:
+    status: blocked-pending-revision2-re-review-and-release-gates
+    production_image: bazarbee-prod-medusa:1f8496c3-removevariant20

@@ -65,8 +65,11 @@ export type RoutingPlanInput = {
   rows: RoutingImportRow[];
   sellers: RoutingSellerLookup[];
   offers: RoutingCatalogOffer[];
-  /** Pickup address supplied by a product CSV row for the same seller + SKU. */
-  productDefaults?: Map<string, PickupAddressInput>;
+  /**
+   * Pickup addresses supplied by product CSV rows, used only to detect conflicts
+   * with explicit routing default rows. Never written as coverage.
+   */
+  productPickupAddresses?: Map<string, PickupAddressInput>;
 };
 
 export type RoutingPlanResult = {
@@ -236,8 +239,9 @@ function resolveSeller(
  * - same seller + SKU + pincode mapped to two different addresses is rejected.
  * - more than one blank-service-pincodes default for the same seller + SKU with
  *   different addresses is rejected (ambiguous default).
- * - a product CSV pickup address and a routing default for the same seller + SKU
- *   must match when both are present.
+ * - an explicit routing default for a seller + SKU and a product CSV pickup
+ *   address for the same seller + SKU must match when both are present. The
+ *   product address is only a conflict check and never becomes coverage.
  */
 export function validateRoutingRows(input: RoutingPlanInput): RoutingPlanResult {
   const sellers = input.sellers ?? [];
@@ -309,9 +313,9 @@ export function validateRoutingRows(input: RoutingPlanInput): RoutingPlanResult 
     }
   }
 
-  // Product CSV pickup address (SKU default) vs routing default conflict.
-  if (input.productDefaults) {
-    for (const [scopeKey, address] of input.productDefaults) {
+  // Product CSV pickup address vs explicit SKU routing-default conflict.
+  if (input.productPickupAddresses) {
+    for (const [scopeKey, address] of input.productPickupAddresses) {
       const separator = scopeKey.indexOf("|");
       if (separator <= 0) continue;
       const sellerId = scopeKey.slice(0, separator);
@@ -326,7 +330,7 @@ export function validateRoutingRows(input: RoutingPlanInput): RoutingPlanResult 
         pushError(
           conflicting.row,
           "pickup_service_pincodes",
-          `Pickup default conflicts with the product row pickup address for ${sku}. Use the same address, or keep the product row address as the SKU default and add only pincode rows here.`,
+          `Pickup default conflicts with the product row pickup address for ${sku}. Use the same address in both files, or remove the routing default row if no SKU default is intended.`,
         );
       }
     }

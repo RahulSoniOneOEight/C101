@@ -156,7 +156,10 @@ describe("POST product import: route-level Validate/Apply pickup parity", () => 
     update.mockResolvedValue({ productId: "prod_1" });
   });
 
-  const invoke = async (body: Record<string, unknown>) => {
+  const invoke = async (
+    body: Record<string, unknown>,
+    options: { products?: Array<Record<string, unknown>> } = {},
+  ) => {
     const graph = jest.fn(
       async ({
         entity,
@@ -178,7 +181,7 @@ describe("POST product import: route-level Validate/Apply pickup parity", () => 
           };
         if (entity === "product_category" || entity === "sales_channel")
           return { data: [] };
-        if (entity === "product") return { data: [] };
+        if (entity === "product") return { data: options.products ?? [] };
         if (entity === "variant")
           return {
             data: filters?.sku
@@ -243,6 +246,11 @@ describe("POST product import: route-level Validate/Apply pickup parity", () => 
           routing_note?: string;
         }>;
         message?: string;
+        routing?: {
+          provided: boolean;
+          totals: { valid: number; invalid: number };
+          applied: { coverage_upserted: number } | null;
+        };
       },
     };
   };
@@ -332,6 +340,7 @@ describe("POST product import: route-level Validate/Apply pickup parity", () => 
         pickup_service_pincodes: "302001",
         pickup_point_name: "New",
         pickup_address_1: address,
+        pickup_address_2: "Near Bus Stand",
         pickup_city: "Basanwada",
         pickup_state: "Rajasthan",
         pickup_pincode: "303302",
@@ -352,7 +361,185 @@ describe("POST product import: route-level Validate/Apply pickup parity", () => 
       });
     }
     expect(routingWrite).toHaveBeenCalledTimes(1);
+    expect(routingWrite.mock.calls[0][0].entries).toEqual([
+      expect.objectContaining({
+        seller_id: sellerId,
+        sku: null,
+        pincodes: ["302001"],
+        active: true,
+        address: expect.objectContaining({ address_1: address }),
+      }),
+    ]);
     expect(update).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not synthesize a SKU default from a product row alongside a seller-wide route", async () => {
+    const rows = [row(skus[0], point.address_1)];
+    const routing_rows = [
+      {
+        seller: "Arihant Trader",
+        variant_sku: "",
+        pickup_service_pincodes: "302001",
+        pickup_point_name: "New",
+        pickup_address_1: "55 New Street",
+        pickup_city: "Basanwada",
+        pickup_state: "Rajasthan",
+        pickup_pincode: "303302",
+        active: "yes",
+      },
+    ];
+    for (const mode of ["validate", "apply"]) {
+      const result = await invoke({ mode, rows, routing_rows });
+      expect(result.status).toBe(200);
+      expect(result.response.results?.[0]).toMatchObject({
+        status: mode === "apply" ? "updated" : "ready",
+        routing_governed: true,
+        errors: [],
+      });
+    }
+    expect(routingWrite).toHaveBeenCalledTimes(1);
+    const entries = routingWrite.mock.calls[0][0].entries;
+    expect(entries).toHaveLength(1);
+    expect(entries[0]).toMatchObject({
+      seller_id: sellerId,
+      sku: null,
+      pincodes: ["302001"],
+      active: true,
+    });
+    expect(
+      entries.some(
+        (entry) => entry.sku === skus[0] && entry.pincodes.length === 0,
+      ),
+    ).toBe(false);
+  });
+
+  it("writes an explicit SKU default only when the routing CSV supplies one", async () => {
+    const rows = [row(skus[0], point.address_1)];
+    const routing_rows = [
+      {
+        seller: "Arihant Trader",
+        variant_sku: skus[0],
+        pickup_service_pincodes: "",
+        pickup_point_name: "Arihant Basanwada",
+        pickup_address_1: point.address_1,
+        pickup_address_2: point.address_2 ?? "",
+        pickup_city: point.city,
+        pickup_state: point.state,
+        pickup_pincode: point.pincode,
+        active: "yes",
+      },
+    ];
+    for (const mode of ["validate", "apply"]) {
+      const result = await invoke({ mode, rows, routing_rows });
+      expect(result.status).toBe(200);
+      expect(result.response.results?.[0]).toMatchObject({
+        status: mode === "apply" ? "updated" : "ready",
+        errors: [],
+      });
+    }
+    expect(routingWrite).toHaveBeenCalledTimes(1);
+    expect(routingWrite.mock.calls[0][0].entries).toEqual([
+      expect.objectContaining({
+        seller_id: sellerId,
+        sku: skus[0].toUpperCase(),
+        pincodes: [],
+        active: true,
+        address: expect.objectContaining({ address_1: point.address_1 }),
+      }),
+    ]);
+  });
+
+  it("fails closed when pickup points are unavailable during pin preservation", async () => {
+    jest
+      .mocked(pickup.fetchPickupPointsForSeller)
+      .mockRejectedValue(new Error("points register timed out"));
+    const rows = [row(skus[0])];
+    const routing_rows = [
+      {
+        seller: "Arihant Trader",
+        variant_sku: "",
+        pickup_service_pincodes: "302001",
+        pickup_point_name: "New",
+        pickup_address_1: "55 New Street",
+        pickup_city: "Basanwada",
+        pickup_state: "Rajasthan",
+        pickup_pincode: "303302",
+        active: "yes",
+      },
+    ];
+    const products = [
+      {
+        id: "prod_1",
+        metadata: {
+          buildkart_fulfilment: {
+            version: 1,
+            mode: "both",
+            pickup_point_by_seller: { [sellerId]: point.id },
+          },
+        },
+      },
+    ];
+    for (const mode of ["validate", "apply"]) {
+      const result = await invoke({ mode, rows, routing_rows }, { products });
+      expect(result.status).toBe(502);
+      expect(result.response.message).toContain("points register timed out");
+    }
+    expect(routingWrite).not.toHaveBeenCalled();
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  it("carries an existing active pin into a SKU default only after confirming it is active", async () => {
+    const rows = [row(skus[0])];
+    const routing_rows = [
+      {
+        seller: "Arihant Trader",
+        variant_sku: "",
+        pickup_service_pincodes: "302001",
+        pickup_point_name: "New",
+        pickup_address_1: "55 New Street",
+        pickup_city: "Basanwada",
+        pickup_state: "Rajasthan",
+        pickup_pincode: "303302",
+        active: "yes",
+      },
+    ];
+    const products = [
+      {
+        id: "prod_1",
+        metadata: {
+          buildkart_fulfilment: {
+            version: 1,
+            mode: "both",
+            pickup_point_by_seller: { [sellerId]: point.id },
+          },
+        },
+      },
+    ];
+    const validated = await invoke(
+      { mode: "validate", rows, routing_rows },
+      { products },
+    );
+    const applied = await invoke(
+      { mode: "apply", rows, routing_rows },
+      { products },
+    );
+    expect(validated.response.totals).toMatchObject({ ready: 1, failed: 0 });
+    expect(applied.response.totals).toMatchObject({ updated: 1, failed: 0 });
+    expect(routingWrite).toHaveBeenCalledTimes(1);
+    expect(routingWrite.mock.calls[0][0].entries).toEqual([
+      expect.objectContaining({
+        seller_id: sellerId,
+        sku: null,
+        pincodes: ["302001"],
+      }),
+      expect.objectContaining({
+        seller_id: sellerId,
+        sku: skus[0].toUpperCase(),
+        pincodes: [],
+        point_id: point.id,
+        active: true,
+      }),
+    ]);
   });
 
   it("does not promise pickup-only when replace would leave only inactive coverage", async () => {
@@ -392,6 +579,7 @@ describe("POST product import: route-level Validate/Apply pickup parity", () => 
         pickup_service_pincodes: "302001",
         pickup_point_name: "New",
         pickup_address_1: address,
+        pickup_address_2: "Near Bus Stand",
         pickup_city: "Basanwada",
         pickup_state: "Rajasthan",
         pickup_pincode: "303302",

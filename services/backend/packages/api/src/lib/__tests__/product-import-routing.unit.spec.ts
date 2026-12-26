@@ -203,7 +203,7 @@ describe("validateRoutingRows", () => {
       rows: [row({ pickup_service_pincodes: "" })],
       sellers,
       offers,
-      productDefaults: new Map([
+      productPickupAddresses: new Map([
         [
           "sel_1|ANKUR-CEMENT-SHEET-2-0MTR",
           {
@@ -229,7 +229,7 @@ describe("validateRoutingRows", () => {
       rows: [row({ pickup_service_pincodes: "" })],
       sellers,
       offers,
-      productDefaults: new Map([
+      productPickupAddresses: new Map([
         [
           "sel_1|ANKUR-CEMENT-SHEET-2-0MTR",
           {

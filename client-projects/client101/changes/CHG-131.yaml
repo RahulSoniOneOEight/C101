@@ -1,6 +1,6 @@
 change_id: CHG-131
-revision: 1
-status: implemented-local
+revision: 2
+status: review-blocked-remediation-local
 request: >-
   Fix the bulk-import pickup-routing failure seen on 26 Dec (two Minigold tyre rows failed at
   Apply with "Pickup pincode routing is configured for this seller...") and close the CHG-124 P0
@@ -25,10 +25,13 @@ scope_lock:
   - docs/implementation/product-master-update-flow-2026-12-26.md
   - client-projects/client101/changes/CHG-131.yaml
   - client-projects/client101/evidence/CHG-131/import-routing-parity-2026-12-26.md
+  - client-projects/client101/workflow/workflow-state.yaml
   - services/backend/packages/api/src/lib/product-import-fulfilment.ts
+  - services/backend/packages/api/src/lib/product-import-routing.ts
   - services/backend/packages/api/src/lib/product-import-routing-context.ts
   - services/backend/packages/api/src/lib/product-bulk-update.ts
   - services/backend/packages/api/src/lib/__tests__/product-import-fulfilment.unit.spec.ts
+  - services/backend/packages/api/src/lib/__tests__/product-import-routing.unit.spec.ts
   - services/backend/packages/api/src/lib/__tests__/product-import-routing-context.unit.spec.ts
   - services/backend/packages/api/src/lib/__tests__/product-import-route-parity.unit.spec.ts
   - services/backend/packages/api/src/lib/__tests__/product-fulfilment.unit.spec.ts
@@ -39,10 +42,13 @@ outcome:
   summary: >-
     Validate and Apply now derive routing governance identically from the pickup register and
     planned companion routing changes; register lookup failures block both modes
-    (R1); covered-address rows are accepted pin-free (R2); non-covered addresses fail at
-    Validate (R3); blank pickup cells stay informational (R4); creates never pin (R5);
-    non-routing sellers unchanged (R6). Admin import page shows a governance banner and
-    per-row notes.
+    (R1); covered-address rows are accepted pin-free and add no coverage (R2); non-covered
+    addresses fail at Validate (R3); blank pickup cells stay informational (R4); creates never
+    pin (R5); non-routing sellers unchanged (R6). Admin import page shows a governance banner
+    and per-row notes. Revision 2 closes independent review findings: product-row pickup
+    addresses never synthesize SKU-default coverage alongside a companion CSV, and pin-to-
+    default conversion fails closed when the pickup-point register is unavailable. A typo SKU
+    still follows the explicit create path; the UI labels it "Will create new product".
   local_checks:
   - jest unit 20 suites / 212 tests pass (excluding 3 bun:test suites)
   - bun:test 3 suites / 31 tests pass
@@ -57,6 +63,21 @@ outcome:
     Earlier planner in-container (temp module, removed after): covered accepted, uncovered
     rejected, blank informational; not evidence of the final resolver or end-to-end Apply
   pending_checks:
-  - Integrated preview/staging Validate and Apply on a disposable database (local Docker daemon unavailable)
-  - Admin visual QC and independent diff review
-  deploy: pending human approval
+  - Re-run independent diff review after revision-2 fixes
+  - Re-run disposable integrated Validate/Apply with coverage-entry assertions after fixes
+  - Hosted-staging release rehearsal if required by the production gate
+  - Pre-switch production DB and env backups and post-release Validate-only checks
+  qc_2026_12_27:
+  - Disposable dev and production-configured candidate-image Validate/Apply cases pass before review fixes
+  - Admin Playwright visual QC pass for covered and uncovered rows; no post-login console errors
+  - 20 Jest suites / 212 tests and 3 Bun suites / 31 tests pass before review fixes
+  - Disposable commerce and Experience pg_dump/pg_restore count parity pass
+  - Unauthenticated import 401, internal coverage 403
+  independent_review_2026_12_27:
+    verdict: BLOCK
+    findings:
+    - P0: product-row pickup address synthesized a SKU-default coverage row next to a companion seller-wide route, widening serviceability; route tests did not assert routing-write entries
+    - P1: existing-pin conversion swallowed pickup-point register failures and allowed Apply to write routes and clear pins without the preserved default
+    - P2: typo SKU remains an explicit create path with covered pickup address; residual operator risk, not a blocker
+  conditional_production_request: chat-qc-first-then-production-2026-12-27
+  deploy: blocked pending remediation verification and independent re-review; production unchanged

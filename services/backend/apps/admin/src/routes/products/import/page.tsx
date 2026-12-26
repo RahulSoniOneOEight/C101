@@ -686,10 +686,12 @@ export default function ProductImportPage() {
               <code>pickup_state</code>, <code>pickup_pincode</code> (the pickup
               location&apos;s own PIN, separate from service pincodes),{" "}
               <code>pickup_phone</code>, <code>pickup_hours</code>, <code>active</code>.
-              When a seller/SKU has pincode routing, the product row&apos;s pickup address
-              becomes its SKU default and the single product pin is cleared. Precedence:
-              SKU+buyer pincode, seller+buyer pincode, SKU default, seller default, then
-              product pin only for SKUs without routing.
+              When a seller/SKU has pincode routing, pickup cells on the product row must
+              match an active covered point, never create single pins, and never add
+              coverage. To add a fallback for that seller/SKU, include a routing row here
+              with <code>pickup_service_pincodes</code> blank. Precedence: SKU+buyer
+              pincode, seller+buyer pincode, SKU default, seller default, then product pin
+              only for SKUs without routing.
             </Text>
             <div className="mt-3 flex flex-wrap gap-2">
               <Button
@@ -1135,9 +1137,9 @@ export default function ProductImportPage() {
               {result.results.some((row) => row.routing_governed) ? (
                 <div className="mt-3 rounded-lg border border-ui-border-base bg-ui-bg-subtle px-3 py-2 text-xs text-ui-fg-subtle">
                   Pickup pincode routing governs one or more rows in this file. Pickup columns on
-                  those rows are checked against the seller&apos;s covered pickup points and never
-                  create single pins; change pickup serviceability through the Pickup pincode
-                  routing CSV.
+                  those rows are checked against the seller&apos;s covered pickup points, never
+                  create single pins and never add coverage; change pickup serviceability
+                  through the Pickup pincode routing CSV.
                 </div>
               ) : null}
               <div className="mt-3 overflow-x-auto rounded-lg border border-ui-border-base">
