@@ -2692,11 +2692,15 @@ const removeVariantInventoryStep = createStep(
       // Consistent lock order across removal and triggers: variant -> offer -> inventory item.
       const lockedVariants = await pgSelect(
         trx,
-        `SELECT id, deleted_at FROM product_variant WHERE id = ? FOR UPDATE`,
+        `SELECT id, product_id, deleted_at FROM product_variant WHERE id = ? FOR UPDATE`,
         [plan.variantId],
       );
       const lockedVariant = lockedVariants[0];
-      if (!lockedVariant || lockedVariant.deleted_at != null) {
+      if (
+        !lockedVariant ||
+        lockedVariant.deleted_at != null ||
+        String(lockedVariant.product_id ?? "") !== plan.productId
+      ) {
         throw new StudioError(
           409,
           "The variant changed while it was being removed. Retry in a moment.",
@@ -2953,11 +2957,15 @@ const removeVariantOffersStep = createStep(
       // (and is rejected here) or waits and sees the offer soft-deleted.
       const lockedVariants = await pgSelect(
         trx,
-        `SELECT id, deleted_at FROM product_variant WHERE id = ? FOR UPDATE`,
+        `SELECT id, product_id, deleted_at FROM product_variant WHERE id = ? FOR UPDATE`,
         [plan.variantId],
       );
       const lockedVariant = lockedVariants[0];
-      if (!lockedVariant || lockedVariant.deleted_at != null) {
+      if (
+        !lockedVariant ||
+        lockedVariant.deleted_at != null ||
+        String(lockedVariant.product_id ?? "") !== plan.productId
+      ) {
         throw new StudioError(
           409,
           "The variant changed while it was being removed. Retry in a moment.",
@@ -3093,10 +3101,19 @@ const removeVariantRecordStep = createStep(
     await withReadCommittedTransaction(pg, async (trx) => {
       const lockedRows = await pgSelect(
         trx,
-        `SELECT id, deleted_at FROM product_variant WHERE id = ? FOR UPDATE`,
+        `SELECT id, product_id, deleted_at FROM product_variant WHERE id = ? FOR UPDATE`,
         [plan.variantId],
       );
       const lockedVariant = lockedRows[0];
+      if (
+        lockedVariant &&
+        String(lockedVariant.product_id ?? "") !== plan.productId
+      ) {
+        throw new StudioError(
+          409,
+          "The variant changed while it was being removed. Retry in a moment.",
+        );
+      }
       // Lock the union of planned offers and every existing offer row for this variant,
       // including previously soft-deleted rows, in one id-ordered query. Reassignment or
       // restoration after the offers step aborts the removal.
@@ -3287,9 +3304,10 @@ const removeVariantRecordStep = createStep(
             SET deleted_at = now(),
                 updated_at = now()
           WHERE id = ?
+            AND product_id = ?
             AND deleted_at IS NULL
           RETURNING id, deleted_at::text AS deleted_at_text`,
-        [plan.variantId],
+        [plan.variantId, plan.productId],
       );
       if (updated.length === 0) {
         throw new StudioError(
