@@ -20,8 +20,7 @@ import {
   createProductVariantsWorkflow,
   deleteProductOptionsWorkflow,
   deleteProductVariantsWorkflow,
-  deleteProductsWorkflow,
-  refreshCartItemsWorkflow,
+  deleteProductsWorkflow,
   updateProductVariantsWorkflow,
   updateProductsWorkflow,
 } from "@medusajs/core-flows";
@@ -2317,8 +2316,6 @@ type RemoveVariantPlan = {
   previousVariantCount: number;
   inventoryAllIds: string[];
   inventoryDeleteIds: string[];
-  cartLines: Array<{ cart_id: string; line_ids: string[] }>;
-  cartLineIds: string[];
   metadataChanged: boolean;
   previousMetadata: Record<string, unknown>;
   nextMetadata: Record<string, unknown>;
@@ -2347,7 +2344,7 @@ async function graphAllRows(
       entity,
       fields,
       filters,
-      pagination: { take: pageSize, skip: page * pageSize },
+      pagination: { take: pageSize, skip: page * pageSize, order: { id: "ASC" } },
     });
     const batch = data ?? [];
     rows.push(...batch);
@@ -2482,8 +2479,10 @@ const prepareRemoveVariantStep = createStep(
       inventoryDeleteIds = inventoryAllIds.filter((id) => !sharedInventory.has(id));
     }
 
-    // Cart lines: remove open-cart lines; completed carts must not silently lose lines.
-    const cartRows = await pgSelect(pg, 
+    // Open carts and completed carts block removal deterministically; customer carts are never
+    // mutated. The same checks are repeated in the record step immediately before soft delete.
+    const cartRows = await pgSelect(
+      pg,
       `SELECT cli.id, cli.cart_id, c.completed_at
          FROM cart_line_item cli
          JOIN cart c ON c.id = cli.cart_id
@@ -2498,25 +2497,17 @@ const prepareRemoveVariantStep = createStep(
         "Cannot remove this variant because it is referenced by a completed cart or order. Set its stock to 0 or unpublish the product instead.",
       );
     }
-    const linesByCart = new Map<string, string[]>();
-    for (const row of cartRows) {
-      const cartId = String(row.cart_id ?? "");
-      const lineId = String(row.id ?? "");
-      if (!cartId || !lineId) continue;
-      const list = linesByCart.get(cartId) ?? [];
-      list.push(lineId);
-      linesByCart.set(cartId, list);
+    if (cartRows.length > 0) {
+      throw new StudioError(
+        409,
+        "Cannot remove this variant because it is currently in an active cart. Ask the buyer to remove it or wait for the cart to expire, or set its stock to 0 or unpublish the product instead.",
+      );
     }
-    const cartLines = [...linesByCart.entries()].map(([cart_id, line_ids]) => ({
-      cart_id,
-      line_ids,
-    }));
-    const cartLineIds = cartLines.flatMap((entry) => entry.line_ids);
 
-    // Reservation preflight before any mutation: only reservations owned by cart lines that
-    // this operation will remove are allowed. Any other reservation blocks the request.
+    // Any reserved stock (including cart/order reservations) blocks removal before any mutation.
     if (inventoryAllIds.length > 0) {
-      const reservations = await pgSelect(pg, 
+      const reservations = await pgSelect(
+        pg,
         `SELECT id, inventory_item_id, line_item_id
            FROM reservation_item
           WHERE inventory_item_id = ANY(?::text[])
@@ -2524,12 +2515,7 @@ const prepareRemoveVariantStep = createStep(
             AND quantity > 0`,
         [inventoryAllIds],
       );
-      const removableLines = new Set(cartLineIds);
-      const blocking = reservations.find(
-        (row) =>
-          !row.line_item_id || !removableLines.has(String(row.line_item_id)),
-      );
-      if (blocking) {
+      if (reservations.length > 0) {
         throw new StudioError(
           409,
           `Cannot remove variant: inventory for SKU ${target.sku || "unknown"} has reserved stock. Release reservations before removing it.`,
@@ -2592,156 +2578,12 @@ const prepareRemoveVariantStep = createStep(
       previousVariantCount: variants.length,
       inventoryAllIds,
       inventoryDeleteIds,
-      cartLines,
-      cartLineIds,
       metadataChanged,
       previousMetadata,
       nextMetadata,
       priceIds,
     };
     return new StepResponse(plan);
-  },
-);
-
-const removeVariantCartLinesStep = createStep(
-  "remove-variant-cart-lines",
-  async (plan: RemoveVariantPlan, { container }) => {
-    if (plan.cartLineIds.length === 0) {
-      return new StepResponse(
-        { removed: 0 },
-        { cartLines: plan.cartLines, lineIds: plan.cartLineIds },
-      );
-    }
-    const locking = container.resolve(Modules.LOCKING) as unknown as {
-      acquire: (
-        keys: string[],
-        options?: Record<string, unknown>,
-      ) => Promise<unknown>;
-      release: (
-        keys: string[],
-        options?: Record<string, unknown>,
-      ) => Promise<unknown>;
-    };
-    const cartKeys = plan.cartLines.map((entry) => entry.cart_id).sort();
-    for (const key of cartKeys) {
-      let acquired = false;
-      for (let attempt = 0; attempt < 40 && !acquired; attempt += 1) {
-        try {
-          await locking.acquire([key], { expire: 120, ownerId: plan.lockOwnerId });
-          acquired = true;
-        } catch {
-          await new Promise((resolve) => setTimeout(resolve, 250));
-        }
-      }
-      if (!acquired) {
-        throw new StudioError(
-          409,
-          "A cart containing this variant is being updated right now. Retry in a moment.",
-        );
-      }
-    }
-    const cartService = container.resolve(Modules.CART) as unknown as {
-      softDeleteLineItems: (ids: string[]) => Promise<void>;
-      restoreLineItems: (ids: string[]) => Promise<void>;
-    };
-    try {
-      // Re-check completion and links while holding the same cart locks checkout uses.
-      const pg = container.resolve(
-        ContainerRegistrationKeys.PG_CONNECTION,
-      ) as PgQueryConnection;
-      const completed = await pgSelect(
-        pg,
-        `SELECT id FROM cart
-          WHERE id = ANY(?::text[]) AND deleted_at IS NULL AND completed_at IS NOT NULL
-          LIMIT 1`,
-        [cartKeys],
-      );
-      if (completed.length > 0) {
-        throw new StudioError(
-          409,
-          "Cannot remove this variant because it is referenced by a completed cart or order. Set its stock to 0 or unpublish the product instead.",
-        );
-      }
-      const orderRefs = await pgSelect(
-        pg,
-        `SELECT 1 FROM order_line_item
-          WHERE variant_id = ? AND deleted_at IS NULL LIMIT 1`,
-        [plan.variantId],
-      );
-      const offerRefs = plan.offerIds.length
-        ? await pgSelect(
-            pg,
-            `SELECT 1 FROM order_order_line_item_offer_offer
-              WHERE offer_id = ANY(?::text[]) AND deleted_at IS NULL LIMIT 1`,
-            [plan.offerIds],
-          )
-        : [];
-      if (orderRefs.length > 0 || offerRefs.length > 0) {
-        throw new StudioError(
-          409,
-          "Cannot remove this variant because it is referenced by existing orders. Set its stock to 0 or unpublish the product instead.",
-        );
-      }
-      await cartService.softDeleteLineItems(plan.cartLineIds);
-      try {
-        for (const entry of plan.cartLines) {
-          await refreshCartItemsWorkflow(container).run({
-            input: { cart_id: entry.cart_id } as never,
-          });
-        }
-      } catch (error) {
-        // Restore the cart lines before failing so this step never leaves a partial cart edit.
-        try {
-          await cartService.restoreLineItems(plan.cartLineIds);
-          for (const entry of plan.cartLines) {
-            await refreshCartItemsWorkflow(container).run({
-              input: { cart_id: entry.cart_id } as never,
-            });
-          }
-        } catch {
-          // The workflow error below remains the primary failure.
-        }
-        throw new StudioError(
-          502,
-          `Could not refresh a cart after removing the variant: ${(error as Error).message}`,
-        );
-      }
-    } finally {
-      for (const key of [...cartKeys].reverse()) {
-        try {
-          await locking.release([key], { ownerId: plan.lockOwnerId });
-        } catch (error) {
-          console.warn(
-            "[product-studio] failed to release cart lock:",
-            (error as Error).message,
-          );
-        }
-      }
-    }
-    return new StepResponse(
-      { removed: plan.cartLineIds.length },
-      { cartLines: plan.cartLines, lineIds: plan.cartLineIds },
-    );
-  },
-  async (compensation, { container }) => {
-    if (!compensation?.lineIds?.length) return;
-    const cartService = container.resolve(Modules.CART) as unknown as {
-      restoreLineItems: (ids: string[]) => Promise<void>;
-    };
-    try {
-      await cartService.restoreLineItems(compensation.lineIds);
-      for (const entry of compensation.cartLines ?? []) {
-        await refreshCartItemsWorkflow(container).run({
-          input: { cart_id: entry.cart_id } as never,
-        });
-      }
-    } catch (error) {
-      console.warn(
-        "[product-studio] cart restore during variant-removal compensation failed:",
-        (error as Error).message,
-      );
-      throw error;
-    }
   },
 );
 
@@ -2813,6 +2655,51 @@ const removeVariantOffersStep = createStep(
 const removeVariantRecordStep = createStep(
   "remove-variant-record",
   async (plan: RemoveVariantPlan, { container }) => {
+    const pg = container.resolve(
+      ContainerRegistrationKeys.PG_CONNECTION,
+    ) as PgQueryConnection;
+    const cartRows = await pgSelect(
+      pg,
+      `SELECT cli.id, cli.cart_id, c.completed_at
+         FROM cart_line_item cli
+         JOIN cart c ON c.id = cli.cart_id
+        WHERE cli.variant_id = ?
+          AND cli.deleted_at IS NULL
+          AND c.deleted_at IS NULL`,
+      [plan.variantId],
+    );
+    if (cartRows.some((row) => row.completed_at != null)) {
+      throw new StudioError(
+        409,
+        "Cannot remove this variant because it is referenced by a completed cart or order. Set its stock to 0 or unpublish the product instead.",
+      );
+    }
+    if (cartRows.length > 0) {
+      throw new StudioError(
+        409,
+        "Cannot remove this variant because it is currently in an active cart. Ask the buyer to remove it or wait for the cart to expire, or set its stock to 0 or unpublish the product instead.",
+      );
+    }
+    const variantOrders = await pgSelect(
+      pg,
+      `SELECT 1 FROM order_line_item
+        WHERE variant_id = ? AND deleted_at IS NULL LIMIT 1`,
+      [plan.variantId],
+    );
+    const offerOrders = plan.offerIds.length
+      ? await pgSelect(
+          pg,
+          `SELECT 1 FROM order_order_line_item_offer_offer
+            WHERE offer_id = ANY(?::text[]) AND deleted_at IS NULL LIMIT 1`,
+          [plan.offerIds],
+        )
+      : [];
+    if (variantOrders.length > 0 || offerOrders.length > 0) {
+      throw new StudioError(
+        409,
+        "Cannot remove this variant because it is referenced by existing orders. Set its stock to 0 or unpublish the product instead.",
+      );
+    }
     const productService = container.resolve(Modules.PRODUCT) as unknown as {
       softDeleteProductVariants: (ids: string[]) => Promise<void>;
     };
@@ -2905,7 +2792,7 @@ const recordRemoveVariantAuditStep = createStep(
                   },
                   removed_offers: plan.removedOffers,
                   removed_inventory_items: plan.inventoryDeleteIds,
-                  cart_lines_removed: plan.cartLineIds.length,
+                  cart_lines_removed: 0,
                   before: {
                     variant_count: plan.previousVariantCount,
                     offer_count: plan.totalProductOfferCount,
@@ -2965,10 +2852,9 @@ const summarizeRemoveVariantStep = createStep(
       offerIds: input.plan.offerIds,
       priceIds: input.plan.priceIds,
       inventoryDeleteIds: input.plan.inventoryDeleteIds,
-      cartLineIds: input.plan.cartLineIds,
       offersRemoved: input.plan.offerIds.length,
       inventoryItemsRemoved: input.plan.inventoryDeleteIds.length,
-      cartLinesRemoved: input.plan.cartLineIds.length,
+      cartLinesRemoved: 0,
     }),
 );
 
@@ -2983,7 +2869,6 @@ const removeStudioVariantWorkflow = createWorkflow(
     }));
     acquireLockStep(lockKey as never);
     const plan = prepareRemoveVariantStep(input);
-    removeVariantCartLinesStep(plan);
     removeVariantInventoryStep(plan);
     removeVariantOffersStep(plan);
     removeVariantRecordStep(plan);
@@ -3071,7 +2956,6 @@ export async function removeStudioVariant(
     offerIds: string[];
     priceIds: string[];
     inventoryDeleteIds: string[];
-    cartLineIds: string[];
     offersRemoved: number;
     inventoryItemsRemoved: number;
     cartLinesRemoved: number;
@@ -3122,13 +3006,6 @@ export async function removeStudioVariant(
       `UPDATE offer_inventory_item SET deleted_at = now()
         WHERE offer_id = ANY(?::text[]) AND deleted_at IS NULL`,
       [summary.offerIds],
-    ]);
-  }
-  if (summary.cartLineIds.length > 0) {
-    cleanupQueries.push([
-      `UPDATE cart_line_item_offer_offer SET deleted_at = now()
-        WHERE line_item_id = ANY(?::text[]) AND deleted_at IS NULL`,
-      [summary.cartLineIds],
     ]);
   }
   cleanupQueries.push([

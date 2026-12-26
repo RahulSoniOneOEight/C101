@@ -6752,10 +6752,7 @@ export function ProductStudioForm({
               data-testid="variant-remove-warning"
             >
               <Text size="small" className="text-ui-fg-subtle">
-                This removes the variant’s seller offer and inventory setup and
-                removes it from open carts. It is blocked if the variant appears
-                in existing orders or has reserved stock. This cannot be undone
-                from Product Studio.
+                This removes the variant’s seller offer and inventory setup. It is blocked if the variant is in an active cart, appears in existing orders or has reserved stock. This cannot be undone from Product Studio.
               </Text>
             </div>
             {removeVariantError ? (
