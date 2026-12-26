@@ -266,6 +266,13 @@ describe("isVariantAvailabilityTriggerError", () => {
         ),
       ),
     ).toBe(true);
+    expect(
+      isVariantAvailabilityTriggerError(
+        Object.assign(new Error("Cannot move a deleted offer to another variant"), {
+          code: "23514",
+        }),
+      ),
+    ).toBe(true);
   });
 
   it("recognizes errors wrapped by workflow/HTTP layers", () => {
