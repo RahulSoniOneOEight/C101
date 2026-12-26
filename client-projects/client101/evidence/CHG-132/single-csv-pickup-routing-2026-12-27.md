@@ -1,10 +1,10 @@
 # CHG-132 — Single product CSV with pickup routing (no companion upload)
 
-Date: 2026-12-27 · Lane E (production-bound; local iteration B) · Branch
-`feat/single-csv-pickup-routing` · Status: revisions 1 and 2 independent reviews returned
-**BLOCK**; revision-3 fixes committed as `26c968d0`, candidate `26c968d0-chg132r3` passed the
-full disposable harness, and **independent re-review returned PASS**; **explicit human production
-authorization pending; NOT deployed**.
+Date: 2026-12-27 · Lane E · Branch `feat/single-csv-pickup-routing` ·
+Status: **deployed and verified in production** as
+`bazarbee-prod-medusa:26c968d0-chg132r3` (source commit `26c968d0`). Revisions 1 and 2
+independent reviews returned BLOCK; revision-3 fixes passed independent re-review **PASS**;
+post-deploy production **Validate-only** checks passed. No production Apply was performed.
 
 Trigger: user requested one product CSV only (with pickup details) and no separate pickup
 routing CSV upload. Follow-up answers: the product CSV drives SKU pincodes, and one SKU must
@@ -202,8 +202,66 @@ Canonical operator rules: `docs/implementation/single-csv-pickup-routing-2026-12
   gates. Production remains unchanged on `bazarbee-prod-medusa:4c8b4a39-chg131r2`; superseded
   candidates `c6b4ced0-chg132qc` and `5b8a14a1-chg132r2` must not be deployed.
 
-## 7. Pending before production
+## 7. Pending before production (cleared by §8)
 
-- Explicit human production authorization for CHG-132 revision 3; deployment must follow CHG-131
-  backup/rollback/pin procedure, using approved source commit `26c968d0` and production-built
-  image tag.
+- Explicit human production authorization for CHG-132 revision 3 — received 2026-12-27 via chat
+  confirmation; deployed per §8.
+
+## 8. Production release — 27 Dec 2026
+
+- **Authorization:** human answered **“Yes, deploy to production (Recommended)”** to the CHG-132
+  deployment question after local QC and independent PASS. No production Apply authorized.
+- **Source/build:** branch `feat/single-csv-pickup-routing` pushed to `origin`; production worktree
+  `/opt/bazarbee-production/release-26c968d0` at
+  `26c968d0f3bddaec259d04116a3978abb483c4ef`. Server-built image
+  `bazarbee-prod-medusa:26c968d0-chg132r3`, server image ID
+  `sha256:5b1f168f346f8733fccbd6e7c61ebd6d780e1fb25a1abe8b58c2817ef97c1efb`
+  (build log `artifacts/build-26c968d0-chg132r3.log`, 21:03:17Z–21:08:33Z). Server image statics:
+  admin bundle `mercur-admin-CbNkxv_E.js` 8,533,881 bytes with new help, warnings rendering and
+  no routing upload; compiled route has approved_rows guard, replace rejection, pending Validate
+  readiness and failed-source-row tracking.
+- **Pre-switch backups (verified):**
+  - `.env.bak-chg132-20261226T210842Z` (1,339 bytes, identical to `.env`); plus
+    `.env.bak-chg132-preswitch-20261226T210852Z`.
+  - `artifacts/buildkart-before-chg132-20261226T210842Z.dump` (2,583,547 bytes; `PGDMP`;
+    `pg_restore --list` 1,433 lines).
+  - `artifacts/buildkart_experience-before-chg132-20261226T210842Z.dump` (862,112 bytes;
+    `PGDMP`; `pg_restore --list` 351 lines).
+- **Controlled switch:** `.env` pin changed to
+  `PROD_MEDUSA_IMAGE=bazarbee-prod-medusa:26c968d0-chg132r3`; compose recreated only
+  `medusa-api` and `medusa-worker` together (`--no-deps`), API healthy and worker running by
+  21:09:07Z. Experience API/event workers, web, Flutter, Postgres, CMS, Tryton and Workspace were
+  not recreated; no schema migration.
+- **Post-deploy Validate-only (live production, applied=false):**
+  - A (backward compatible) — two corrected Minigold SKUs with Basanwada pickup details and blank
+    `pickup_service_pincodes`: HTTP 200 `ready 2/2`, `routing_governed 2`.
+  - B — same SKUs with uncovered Mumbai address: HTTP 200 `failed 2/2`, `routing_governed 2`,
+    error directs adding `pickup_service_pincodes` / active covered point.
+  - C — live master export **53 columns, 108 rows**: HTTP 200 `ready 108/108`, `failed 0`;
+    routing plan totals 14 valid default rows (explicit cement SKU defaults), applied null.
+  - D — single-CSV multi-point Validate-only for Minigold MG44: two rows (primary + routing-only
+    repeat with blank `fulfilment_mode`) at two pickup points/pincodes: `ready 2/2`, actions
+    `update,route`, routing totals `rows 2 / valid 2 / route_rows 2 / pincodes 2`, applied null.
+  - E — single-CSV inactive explicit route (`pickup_routing_active=no`): `ready 1/1`, routing
+    valid 1, applied null.
+  - Initial D harness invocation accidentally spread `fulfilment_mode: "both"` onto the repeat row
+    and correctly produced a duplicate error; script fixed to leave it blank and re-run passed.
+    No writes occurred in any Validate-only call (`applied:false`).
+- **Post-deploy health/integrity:**
+  - Public: API `/health` 200; storefront 200; app 200; ops 302 (Cloudflare Access).
+    Unauthenticated import 401; internal coverage 403.
+  - Logs since deploy: `medusa-api` 0 error lines, `medusa-worker` 0 error lines.
+  - DB counts unchanged: commerce products 674 / variants 679 / sellers 1 / offers 1,902;
+    Experience pickup points 3 / coverage rows 3,350 / upload batches 8; 0 batches and 0 coverage
+    rows created since deploy.
+  - Containers: `medusa-api` healthy, `medusa-worker` running on new image; prior services
+    unchanged and healthy.
+- **Residual / not claimed:** no production Apply was run; actual pickup routing/product writes
+  remain operator action after reviewing their file. Low residuals from revision-3 review remain
+  documented (deferred primary downgrade vs route-only repeat, raw routing plan total counting,
+  contrived seller name/handle collision precedence, Experience coverage-only rollback). Superseded
+  candidate tags `c6b4ced0-chg132qc` and `5b8a14a1-chg132r2` were not deployed.
+- **Rollback:** in `/opt/bazarbee-production`, restore `.env.bak-chg132-20261226T210842Z` to `.env`
+  (or set `PROD_MEDUSA_IMAGE=bazarbee-prod-medusa:4c8b4a39-chg131r2`) and run
+  `docker compose -f docker-compose.production.yml --env-file .env up -d --no-deps medusa-api medusa-worker`.
+  No schema change shipped; no DB restore required for code rollback.

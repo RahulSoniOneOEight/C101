@@ -1,7 +1,9 @@
 # Single product CSV for product updates and pickup routing
 
-Date: 2026-12-27 · Change: CHG-132 · Lane: E (production-bound; local iteration B) ·
-Status: implemented locally and under QC; production release not authorized.
+Date: 2026-12-27 · Change: CHG-132 · Lane: E ·
+Status: **deployed and verified in production** as `bazarbee-prod-medusa:26c968d0-chg132r3`
+(source commit `26c968d0`, server image ID `sha256:5b1f168f...`); independent review PASS;
+post-deploy Validate-only checks passed. Production Apply was not run.
 
 ## 1. Decision
 

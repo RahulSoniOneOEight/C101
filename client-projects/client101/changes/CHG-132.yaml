@@ -1,6 +1,6 @@
 change_id: CHG-132
 revision: 3
-status: qc-passed-production-authorized
+status: deployed-verified
 request: >-
   Make the product master CSV the single upload for product updates and pickup routing:
   the operator uploads one product CSV containing pickup details, with no second pickup-routing
@@ -150,6 +150,48 @@ outcome:
     - Routing response totals count raw plan validity for failed product-source rows while result status is failed; no write impact
     - Seller resolution precedence differs only on contrived name/handle collisions
     - Experience rollback restores coverage only (orphan points remain) and refuses if a later batch touched sellers; warning now rendered
-  pending_checks:
-  - Explicit human production release authorization for CHG-132
-  deploy: not-deployed; production remains bazarbee-prod-medusa:4c8b4a39-chg131r2
+  pending_checks: []
+  production_release:
+    status: deployed-verified
+    authorization: chat-yes-deploy-chg132-2026-12-27
+    deployed_at_utc: '2026-12-26T21:08:52Z'
+    verified_at_utc: '2026-12-26T21:09:07Z'
+    image: bazarbee-prod-medusa:26c968d0-chg132r3
+    source_commit: 26c968d0f3bddaec259d04116a3978abb483c4ef
+    release_worktree: /opt/bazarbee-production/release-26c968d0
+    build_log: artifacts/build-26c968d0-chg132r3.log
+    server_image_id: sha256:5b1f168f346f8733fccbd6e7c61ebd6d780e1fb25a1abe8b58c2817ef97c1efb
+    env_backup: .env.bak-chg132-20261226T210842Z
+    commerce_backup: artifacts/buildkart-before-chg132-20261226T210842Z.dump
+    experience_backup: artifacts/buildkart_experience-before-chg132-20261226T210842Z.dump
+    rollback_image: bazarbee-prod-medusa:4c8b4a39-chg131r2
+    services_recreated: [medusa-api, medusa-worker]
+    unchanged_images: [experience-api, event-workers, web, flutter]
+    post_deploy_validate:
+      covered_two_minigold_blank_routing: ready-2-failed-0-routing-governed-2
+      uncovered_two_minigold: ready-0-failed-2-routing-governed-2
+      full_master_53_cols: rows-108-ready-108-failed-0-routing-default-rows-14
+      single_csv_multi_point_validate: rows-2-ready-2-actions-update-route-routing-2-route-rows
+      single_csv_inactive_route_validate: ready-1-routing-valid-1
+      applied: false
+    health:
+      public_api: 200
+      storefront: 200
+      app: 200
+      ops: 302
+      unauth_import: 401
+      unauth_coverage: 403
+      medusa_api_error_lines: 0
+      medusa_worker_error_lines: 0
+    db_counts_after:
+      commerce_products: 674
+      commerce_variants: 679
+      commerce_sellers: 1
+      commerce_offers: 1902
+      pickup_points: 3
+      pickup_coverage_rows: 3350
+      pickup_upload_batches: 8
+      new_batches_since_deploy: 0
+      new_coverage_since_deploy: 0
+    production_modified: true
+  deploy: deployed-verified; no production Apply performed

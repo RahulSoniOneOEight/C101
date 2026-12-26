@@ -1849,10 +1849,11 @@ active_changes:
 
 - change_id: CHG-132
   revision: 3
-  status: qc-passed-pending-human-authorization
+  status: deployed-verified
   implementation_authorized: true
-  production_release_authorized: false
-  scope: single-csv-pickup-routing-revision3-qc-passed-pending-human-release-authorization
+  production_release_authorized: true
+  production_approval_source: chat-yes-deploy-chg132-2026-12-27
+  scope: single-csv-pickup-routing-production-released-validate-only-verified
   lane: E
   local_iteration_lane: B
   proposal: client-projects/client101/changes/CHG-132.yaml
@@ -1875,5 +1876,35 @@ active_changes:
     revision3_production_candidate_image: image-26c968d0-chg132r3-local-only-pass
     revision3_candidate_image_id: sha256-86f22b5dccbed8ff8b0bff8983df43fdded90a929800f5fc5ffef940060201d3
   production_release:
-    status: not-deployed-pending-human-authorization
-    production_image: bazarbee-prod-medusa:4c8b4a39-chg131r2
+    status: deployed-verified
+    authorization: chat-yes-deploy-chg132-2026-12-27
+    deployed_at_utc: '2026-12-26T21:08:52Z'
+    verified_at_utc: '2026-12-26T21:09:07Z'
+    production_image: bazarbee-prod-medusa:26c968d0-chg132r3
+    source_commit: 26c968d0f3bddaec259d04116a3978abb483c4ef
+    release_worktree: /opt/bazarbee-production/release-26c968d0
+    server_image_id: sha256:5b1f168f346f8733fccbd6e7c61ebd6d780e1fb25a1abe8b58c2817ef97c1efb
+    rollback_image: bazarbee-prod-medusa:4c8b4a39-chg131r2
+    env_backup: .env.bak-chg132-20261226T210842Z
+    commerce_backup: artifacts/buildkart-before-chg132-20261226T210842Z.dump
+    experience_backup: artifacts/buildkart_experience-before-chg132-20261226T210842Z.dump
+    services_recreated: [medusa-api, medusa-worker]
+    unchanged_images: [experience-api, event-workers, web, flutter]
+    post_deploy_validate:
+      covered_two_minigold_blank_routing: ready-2-failed-0-routing-governed-2
+      uncovered_two_minigold: ready-0-failed-2-routing-governed-2
+      full_master_53_cols: rows-108-ready-108-failed-0-routing-default-rows-14
+      single_csv_multi_point_validate: rows-2-ready-2-actions-update-route-routing-2
+      single_csv_inactive_route_validate: ready-1-routing-valid-1
+      applied: false
+    health:
+      public_api: 200
+      storefront: 200
+      app: 200
+      ops: 302
+      unauth_import: 401
+      unauth_coverage: 403
+      medusa_api_error_lines: 0
+      medusa_worker_error_lines: 0
+    production_modified: true
+    doc: client-projects/client101/evidence/CHG-132/single-csv-pickup-routing-2026-12-27.md
