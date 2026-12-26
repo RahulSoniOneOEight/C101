@@ -1,0 +1,111 @@
+# Single product CSV for product updates and pickup routing
+
+Date: 2026-12-27 · Change: CHG-132 · Lane: E (production-bound; local iteration B) ·
+Status: implemented locally and under QC; production release not authorized.
+
+## 1. Decision
+
+The **product master CSV is the only upload**. There is no companion pickup-routing CSV
+upload on Admin → Import products. Pickup details and buyer-pincode routing live in the same
+product CSV and can be updated in the same Validate → Apply run as prices, stock, titles, etc.
+
+One SKU can have **multiple pickup points** for different buyer-pincode groups.
+
+## 2. New columns
+
+Added to the product import template and product master export:
+
+| Column | Meaning |
+|---|---|
+| `pickup_service_pincodes` | Buyer pincodes served by the pickup address on this row. Comma/pipe-separated six-digit pincodes or ranges (`302001-302020`), max 500 expanded per row. `ALL` or `*` = SKU default fallback route. **Blank = keep current serviceability** (no routing change). |
+| `pickup_routing_active` | `yes`/`no` (or true/false/1/0/active/inactive). Applies only when `pickup_service_pincodes` is filled; blank defaults to `yes`. Exported as `yes`/`no`. |
+
+`pickup_pincode` remains the **pickup location's own PIN**, not the buyer service pincodes.
+
+## 3. Row rules
+
+### Standard product row
+
+- A row with `variant_sku` + `seller` creates (new SKU) or updates (existing SKU) the product.
+- If **`pickup_service_pincodes` is blank**:
+  - For a seller without routing: pickup address cells create/reuse a seller pickup point and pin
+    it as before.
+  - For a routing-governed seller/SKU: pickup cells must match an active covered point (or a
+    point covered by planned routing rows in this file). Matching is informational; non-matching
+    fails Validate. No coverage is added or removed.
+- If **`pickup_service_pincodes` is filled**:
+  - Pickup address cells are required and follow the existing pickup-address validation and
+    seller-point reuse rules (same normalised address reuses the seller point; otherwise a new
+    seller-scoped point is created).
+  - The row upserts SKU-specific routing for those buyer pincodes (or the SKU default when
+    `ALL`/`*`) to that pickup point. Blank product/commerce cells keep current values.
+  - No single product pin is written for a routed SKU.
+  - Existing seller-wide routes are **not removed**; SKU-specific routes take precedence for
+    the listed pincodes. Other pincodes continue to use existing seller-wide/default routing.
+  - `ALL` is an explicit fallback for every pincode not matched by a more specific route. Only use
+    it when the operator intends an all-pincode default fallback.
+
+### Multiple pickup points for one SKU
+
+Repeat the same `variant_sku` + `seller` on additional rows:
+
+1. **First row** for the SKU + seller is the product row. It may carry commerce fields and/or
+   one pickup-routing group.
+2. **Additional rows** for the same SKU + seller are allowed only as **pickup-routing-only rows**:
+   - Leave all product/commerce columns blank (`product_title`, prices, stock, images, etc.).
+   - Keep `variant_sku` and `seller` filled.
+   - Fill `pickup_*` address columns + `pickup_service_pincodes` for that pickup point.
+   - These rows update routing only; they do not write the product.
+3. A repeat row carrying product/commerce fields, or missing pickup routing details, fails with
+   the existing duplicate-SKU error.
+
+Example (one SKU, two pickup points):
+
+```csv
+variant_sku,seller,product_title,b2c_selling_price,pickup_point_name,pickup_address_1,pickup_city,pickup_state,pickup_pincode,pickup_service_pincodes,pickup_routing_active
+TYRE-1,Arihant Trader,Tyre 1,1499,Main Store,12 Main Road,Banswara,Rajasthan,303302,"302001-302020",yes
+TYRE-1,Arihant Trader,,,,Depot,55 Depot Road,Banswara,Rajasthan,303302,327001,yes
+```
+
+The same file can also update prices on row 1 and routing on both rows in one Apply.
+
+## 4. Validate / Apply invariants
+
+- Routing rows derived from the product CSV use the existing routing validator/batch:
+  pincode/range syntax, duplicate SKU/seller/pincode conflicts, ambiguous defaults, seller/SKU
+  existence and pickup-address validation are checked in **Validate** and repeated in **Apply**.
+- Any invalid routing row fails its product CSV row at Validate; Apply is blocked before any
+  routing batch or product write (HTTP 422). The admin page also disables Apply while routing
+  totals show invalid rows.
+- Routing writes happen in the same `bulkUpsertPickupRouting` batch before product rows
+  (mode `merge`), so existing seller-wide routes stay intact and SKU-specific routes override
+  only their listed pincodes.
+- Coverage/point register lookup failure returns 502 before any write (CHG-131 fail-closed rule).
+- Active product pin carry-forward remains when routing first begins governing an existing SKU
+  without an explicit default (preserves existing serviceability; fail-closed on point lookup).
+- `delivery_only` + `pickup_service_pincodes` is rejected as contradictory.
+- Product master export includes explicit SKU-specific routes (including SKU defaults as `ALL`)
+  and repeats extra points as routing-only rows with blank commerce cells. Inherited seller-wide
+  routes are not duplicated onto every SKU row; leaving them blank keeps the current seller-wide
+  routing untouched on re-import.
+
+## 5. Operator flow
+
+1. Admin → Import products → **Download master** (freshest file; 53 columns including new pickup
+   routing columns).
+2. Edit commerce cells and/or pickup details in the same CSV:
+   - Commerce only: leave pickup cells and `pickup_service_pincodes` blank.
+   - One pickup point: fill pickup address cells + `pickup_service_pincodes`.
+   - Multiple points for one SKU: add repeat rows per point with blank product/commerce cells.
+3. Select **one file** and click **Validate**. Fix any failed rows.
+4. Review and **Import / update**. Routing-only repeat rows show as routing updates, not new
+   products.
+5. Re-download master and diff for price/stock/pickup QC.
+
+## 6. Out of scope
+
+- Deleting an existing route by clearing the CSV (blank keeps current). Deactivation is possible
+  by repeating the same pincode/address with `pickup_routing_active=no`; route deletion/cleanup
+  remains an ops-console/database operation for now.
+- Editing inherited seller-wide route rows from the product CSV; the product CSV manages
+  SKU-specific routes/defaults and leaves existing seller-wide routes intact.

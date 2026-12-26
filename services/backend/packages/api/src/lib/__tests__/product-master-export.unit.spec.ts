@@ -10,6 +10,10 @@ import {
   tiersCell,
   type MasterBulkData,
 } from "../product-master-export";
+import type {
+  PickupCoverageRowRecord,
+  PickupPointRecord,
+} from "../pickup-points";
 
 describe("product master export formatting", () => {
   it("has the import data columns plus status columns", () => {
@@ -35,6 +39,8 @@ describe("product master export formatting", () => {
         "image_url_2",
         "image_url_3",
         "video_url",
+        "pickup_service_pincodes",
+        "pickup_routing_active",
         "image_file_1",
         "image_file_2",
         "image_file_3",
@@ -315,6 +321,124 @@ describe("product master export formatting", () => {
       image_count: "0",
       has_video: "no",
     });
+  });
+
+  it("exports explicit SKU pickup routes, including multiple points and defaults", () => {
+    const point = (
+      id: string,
+      address: string,
+      pincode: string,
+    ): PickupPointRecord => ({
+      id,
+      seller_id: "sel_1",
+      code: id,
+      name: id,
+      address_1: address,
+      address_2: null,
+      city: "Banswara",
+      state: "Rajasthan",
+      pincode,
+      phone: null,
+      hours: "10:00-19:00",
+      active: true,
+    });
+    const pointA = point("pp_a", "12 Main Road", "303302");
+    const pointB = point("pp_b", "55 New Street", "302001");
+    const coverage = (
+      id: string,
+      pointRecord: PickupPointRecord,
+      sku: string | null,
+      pincode: string | null,
+      active = true,
+    ): PickupCoverageRowRecord => ({
+      id,
+      seller_id: "sel_1",
+      sku,
+      customer_pincode: pincode,
+      pickup_point_id: pointRecord.id,
+      active,
+      batch_id: null,
+      point: pointRecord,
+    });
+    const data: MasterBulkData = {
+      products: [
+        {
+          id: "prod_1",
+          title: "Multi-point Item",
+          status: "published",
+          metadata: {},
+          categories: [{ id: "cat_1", name: "Electrical" }],
+          sales_channels: [{ id: "ch_1", name: "Default Sales Channel" }],
+        },
+      ],
+      attributes: [],
+      variants: [
+        {
+          id: "v_1",
+          product_id: "prod_1",
+          title: "Default",
+          sku: "SKU-MULTI",
+          metadata: { buildkart_variant_details: "Details" },
+        },
+      ],
+      offers: [
+        {
+          id: "offer_1",
+          seller_id: "sel_1",
+          variant_id: "v_1",
+          product_id: "prod_1",
+          sku: "SKU-MULTI",
+          metadata: { list_price_minor: 10000, gst_inclusive: true },
+          prices: [{ amount: 9000, currency_code: "inr", min_quantity: null }],
+        },
+      ],
+      sellerNames: new Map([["sel_1", "Seller One"]]),
+      b2bLists: new Map(),
+      stock: {
+        locationBySeller: new Map(),
+        itemBySku: new Map(),
+        levelByItemLocation: new Map(),
+      },
+      readiness: new Map(),
+      pickupPoints: [pointA, pointB],
+      pickupCoverage: [
+        coverage("c1", pointA, "SKU-MULTI", null),
+        coverage("c2", pointA, "SKU-MULTI", "302001"),
+        coverage("c3", pointA, "SKU-MULTI", "302002"),
+        coverage("c4", pointB, "SKU-MULTI", "327001"),
+        // Inherited seller-wide coverage stays implicit, not duplicated onto the SKU.
+        coverage("c5", pointA, null, "303302"),
+      ],
+    };
+    const rows = buildMasterRows(data);
+    expect(rows).toHaveLength(3);
+    expect(rows[0]).toMatchObject({
+      variant_sku: "SKU-MULTI",
+      seller: "Seller One",
+      product_title: "Multi-point Item",
+      pickup_point_name: "pp_a",
+      pickup_address_1: "12 Main Road",
+      pickup_service_pincodes: "ALL",
+      pickup_routing_active: "yes",
+    });
+    expect(rows[1]).toMatchObject({
+      variant_sku: "SKU-MULTI",
+      seller: "Seller One",
+      pickup_point_name: "pp_a",
+      pickup_service_pincodes: "302001-302002",
+      pickup_routing_active: "yes",
+    });
+    expect(rows[1].product_title ?? "").toBe("");
+    expect(rows[1].b2c_selling_price ?? "").toBe("");
+    expect(rows[2]).toMatchObject({
+      variant_sku: "SKU-MULTI",
+      seller: "Seller One",
+      pickup_point_name: "pp_b",
+      pickup_address_1: "55 New Street",
+      pickup_service_pincodes: "327001",
+      pickup_routing_active: "yes",
+    });
+    expect(rows[2].product_title ?? "").toBe("");
   });
 
   it("formats decimal B2B price-list rows and tiers as rupee cells", () => {

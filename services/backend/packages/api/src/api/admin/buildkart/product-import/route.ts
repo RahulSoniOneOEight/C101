@@ -66,6 +66,11 @@ import {
   type RoutingPlanResult,
 } from "../../../../lib/product-import-routing";
 import {
+  hasPickupServiceCell,
+  routeOnlyPickupRowIndexes,
+  routingRowFromProductRow,
+} from "../../../../lib/product-import-single-csv";
+import {
   bulkUpsertPickupRouting,
   checkPickupFulfilment,
   fetchPickupCoverage,
@@ -119,6 +124,8 @@ type ImportRow = {
   pickup_pincode?: string;
   pickup_phone?: string;
   pickup_hours?: string;
+  pickup_service_pincodes?: string;
+  pickup_routing_active?: string;
   image_file?: string;
   variant_image_file?: string;
   image_file_1?: string;
@@ -205,7 +212,7 @@ type ImportBody = {
   rows?: ImportRow[];
   /** CSV row numbers (header = line 1) that passed Validate and may be applied. */
   approved_rows?: number[];
-  /** Optional pickup pincode routing CSV rows (companion routing import). */
+  /** Legacy optional companion routing rows; the admin UI now sends routing in product rows. */
   routing_rows?: RoutingImportRow[];
   routing_mode?: "merge" | "replace";
   routing_filename?: string;
@@ -255,8 +262,8 @@ type RowResult = {
   sku: string;
   /** ready = validated; created = new product; updated = existing SKU updated in place. */
   status: "ready" | "created" | "updated" | "failed";
-  /** Whether the row creates a new product or updates the existing SKU. */
-  action?: "create" | "update";
+  /** create/update a product, or route = pickup-routing-only repeat row. */
+  action?: "create" | "update" | "route";
   product_id?: string;
   errors: string[];
   /** True when an apply failure happened after media could already have been saved. */
@@ -301,18 +308,38 @@ export async function POST(
     return;
   }
   const rows = incomingRows;
-  const routingIncoming = Array.isArray(body.routing_rows)
+  const legacyRoutingIncoming = Array.isArray(body.routing_rows)
     ? (body.routing_rows as RoutingImportRow[])
     : [];
-  const routingProvided = routingIncoming.length > 0;
   const routingMode = body.routing_mode === "replace" ? "replace" : "merge";
-  if (routingIncoming.length > MAX_IMPORT_ROWS) {
+  const routingIncoming: RoutingImportRow[] = [];
+  const routingLineNumbers: number[] = [];
+  const routingSources: Array<
+    { kind: "legacy" } | { kind: "product"; rowIndex: number }
+  > = [];
+  legacyRoutingIncoming.forEach((row, index) => {
+    routingIncoming.push(row);
+    routingLineNumbers.push(index + 2);
+    routingSources.push({ kind: "legacy" });
+  });
+  // Product CSV rows with pickup_service_pincodes drive SKU routing directly.
+  rows.forEach((row, index) => {
+    const converted = routingRowFromProductRow(
+      row as unknown as Record<string, unknown>,
+    );
+    if (!converted) return;
+    routingIncoming.push(converted);
+    routingLineNumbers.push(index + 2);
+    routingSources.push({ kind: "product", rowIndex: index });
+  });
+  const routingProvided = routingIncoming.length > 0;
+  if (legacyRoutingIncoming.length > MAX_IMPORT_ROWS) {
     res.status(422).json({
       message: `Import at most ${MAX_IMPORT_ROWS} pickup routing rows per file; split this file and import the rest separately.`,
     } as never);
     return;
   }
-  if (rows.length === 0 && !routingProvided) {
+  if (rows.length === 0 && legacyRoutingIncoming.length === 0) {
     res.status(422).json({ message: "No rows supplied." } as never);
     return;
   }
@@ -414,9 +441,31 @@ export async function POST(
     return sellerIdByName.get(key) ?? sellerIdByLowerId.get(key) ?? null;
   };
 
-  // ---- Optional pickup pincode routing import (companion CSV) ----
+  const routeOnlyRowIndexes = routeOnlyPickupRowIndexes(
+    rows as unknown as Array<Record<string, unknown>>,
+    (raw) => resolveSellerIdByRaw(raw) ?? clean(raw).toLowerCase(),
+  );
+  const productRoutingErrorsByRow = new Map<number, string[]>();
+  const addProductRoutingError = (rowNumber: number, message: string) => {
+    const list = productRoutingErrorsByRow.get(rowNumber) ?? [];
+    if (!list.includes(message)) list.push(message);
+    productRoutingErrorsByRow.set(rowNumber, list);
+  };
+  rows.forEach((row, index) => {
+    if (
+      hasPickupServiceCell(row as unknown as Record<string, unknown>) &&
+      parseFulfilmentModeCell(row.fulfilment_mode).value === "delivery_only"
+    ) {
+      addProductRoutingError(
+        index + 2,
+        "pickup_service_pincodes requires fulfilment_mode both or pickup_only, not delivery_only",
+      );
+    }
+  });
+
+  // ---- Pickup pincode routing from the single product CSV ----
   // Product-row pickup addresses validate conflicts with explicit routing defaults.
-  // They are never written as coverage on their own (CHG-131 R2/R5).
+  // They never become coverage unless the row explicitly carries pickup_service_pincodes.
   const routingProductAddresses = new Map<string, PickupAddressInput>();
   let routingPlan: RoutingPlanResult | null = null;
   const routingScopes = new Set<string>();
@@ -503,6 +552,7 @@ export async function POST(
     // Product-row pickup addresses only feed conflict validation against explicit
     // routing default rows. They must never synthesize SKU-default coverage.
     for (const row of rows) {
+      if (hasPickupServiceCell(row as unknown as Record<string, unknown>)) continue;
       const modeCell = parseFulfilmentModeCell(row.fulfilment_mode);
       if (modeCell.value === "delivery_only") continue;
       if (!rowHasPickupCells(row)) continue;
@@ -561,12 +611,21 @@ export async function POST(
         ...productRowOffers,
       ],
       productPickupAddresses: routingProductAddresses,
+      lineNumbers: routingLineNumbers,
+    });
+
+    routingPlan.rows.forEach((planRow, planIndex) => {
+      const source = routingSources[planIndex];
+      if (source?.kind !== "product") return;
+      for (const issue of planRow.errors) {
+        addProductRoutingError(source.rowIndex + 2, issue.message);
+      }
     });
 
     if (mode === "apply" && routingPlan.errors.length > 0) {
       res.status(422).json({
         message:
-          "Pickup pincode routing has errors - fix the routing CSV and run Validate again before importing.",
+          "Pickup routing in this product CSV has errors - fix the failed rows and run Validate again before importing.",
         routing: buildRoutingResponse(false),
       } as never);
       return;
@@ -833,7 +892,7 @@ export async function POST(
   // Per-row operator note when pickup pincode routing governs the row's seller/SKU.
   const routingNotes = new Map<number, string>();
   const ROUTING_GOVERNED_NOTE =
-    "Pickup for this seller is governed by pickup pincode routing; single pickup pins are never written. Change pickup serviceability through the Pickup pincode routing CSV.";
+    "Pickup for this seller/SKU is governed by pincode routing; single pickup pins are never written. Add or edit pickup rows with pickup_service_pincodes in this product CSV to change serviceability.";
 
   const results: RowResult[] = [];
   // Validate used to mark both copies of a repeated SKU "ready"; apply then
@@ -912,7 +971,7 @@ export async function POST(
   for (const [index, row] of rows.entries()) {
     const rowNumber = index + 2; // header is line 1
     const sku = clean(row.variant_sku);
-    const errors: string[] = [];
+    const errors: string[] = [...(productRoutingErrorsByRow.get(rowNumber) ?? [])];
     let createFulfilmentPlan: FulfilmentRowPlan | null = null;
 
     if (approvedRows && !approvedRows.has(rowNumber)) {
@@ -922,6 +981,28 @@ export async function POST(
         status: "failed",
         errors: ["Row was not validated as ready - run Validate again before importing."],
       });
+      continue;
+    }
+    if (routeOnlyRowIndexes.has(index)) {
+      const routeErrors = productRoutingErrorsByRow.get(rowNumber) ?? [];
+      results.push({
+        row: rowNumber,
+        sku,
+        status:
+          routeErrors.length > 0
+            ? "failed"
+            : mode === "apply"
+              ? "updated"
+              : "ready",
+        action: "route",
+        errors: routeErrors,
+      });
+      routingNotes.set(
+        rowNumber,
+        routeErrors.length > 0
+          ? ROUTING_GOVERNED_NOTE
+          : "Pickup routing row from this CSV; product fields are blank so the product is not changed.",
+      );
       continue;
     }
     if (!sku) errors.push("variant_sku is required");
@@ -1099,13 +1180,16 @@ export async function POST(
       const fulfilmentPlan = plan.fulfilmentPlan ?? null;
       if (
         rowRouting.active &&
+        errors.length === 0 &&
         fulfilmentPlan?.errors.length === 0 &&
         rowHasPickupCells(row) &&
         fulfilmentPlan.effectiveMode !== "delivery_only"
       ) {
         routingNotes.set(
           rowNumber,
-          "Pickup address matched an active covered point; routing remains in the Pickup pincode routing CSV and no single pin is written.",
+          hasPickupServiceCell(row as unknown as Record<string, unknown>)
+            ? `Pickup routing from this CSV row ${mode === "apply" ? "was applied" : "will be applied"} for this SKU; no single pin is written.`
+            : "Pickup address matched an active covered point; serviceability is governed by the SKU routing table and no single pin is written.",
         );
       }
       if (errors.length === 0 && fulfilmentPlan) {
@@ -1461,13 +1545,16 @@ export async function POST(
     });
     if (
       createRouting.active &&
+      errors.length === 0 &&
       createFulfilmentPlan.errors.length === 0 &&
       rowHasPickupCells(row) &&
       createFulfilmentPlan.effectiveMode !== "delivery_only"
     ) {
       routingNotes.set(
         rowNumber,
-        "Pickup address matched an active covered point; routing remains in the Pickup pincode routing CSV and no single pin is written.",
+        hasPickupServiceCell(row as unknown as Record<string, unknown>)
+          ? `Pickup routing from this CSV row ${mode === "apply" ? "was applied" : "will be applied"} for this SKU; no single pin is written.`
+          : "Pickup address matched an active covered point; serviceability is governed by the SKU routing table and no single pin is written.",
       );
     }
     for (const message of createFulfilmentPlan.errors) {

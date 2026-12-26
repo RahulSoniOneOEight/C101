@@ -542,6 +542,165 @@ describe("POST product import: route-level Validate/Apply pickup parity", () => 
     ]);
   });
 
+  it("updates SKU pickup routing from the product CSV with no companion routing rows", async () => {
+    const address = "55 New Street";
+    const rows = [
+      {
+        ...row(skus[0], address),
+        pickup_service_pincodes: "302001,302002",
+        pickup_routing_active: "yes",
+      },
+    ];
+    for (const mode of ["validate", "apply"]) {
+      const result = await invoke({ mode, rows });
+      expect(result.status).toBe(200);
+      expect(result.response.results?.[0]).toMatchObject({
+        status: mode === "apply" ? "updated" : "ready",
+        action: "update",
+        routing_governed: true,
+        errors: [],
+      });
+    }
+    expect(routingWrite).toHaveBeenCalledTimes(1);
+    const routingInput = routingWrite.mock.calls[0][0];
+    expect(routingInput.mode).toBe("merge");
+    expect(routingInput.source).toBe("product_import");
+    expect(routingInput.entries).toEqual([
+      expect.objectContaining({
+        seller_id: sellerId,
+        sku: skus[0].toUpperCase(),
+        pincodes: ["302001", "302002"],
+        active: true,
+        address: expect.objectContaining({ address_1: address }),
+      }),
+    ]);
+    expect(update).toHaveBeenCalledTimes(1);
+  });
+
+  it("supports multiple pickup points for one SKU with pickup-routing-only repeat rows", async () => {
+    const rows = [
+      {
+        ...row(skus[0], point.address_1),
+        pickup_service_pincodes: "303302",
+        pickup_routing_active: "yes",
+      },
+      {
+        ...row(skus[0], "55 New Street"),
+        pickup_service_pincodes: "302001",
+        pickup_routing_active: "yes",
+      },
+      {
+        ...row(skus[0], "77 Third Street"),
+        pickup_service_pincodes: "302002",
+        pickup_routing_active: "yes",
+      },
+    ];
+    for (const mode of ["validate", "apply"]) {
+      const result = await invoke({ mode, rows });
+      expect(result.status).toBe(200);
+      expect(result.response.totals).toMatchObject(
+        mode === "apply"
+          ? { ready: 0, updated: 3, failed: 0 }
+          : { ready: 3, updated: 0, failed: 0 },
+      );
+      expect(result.response.results?.map((item) => item.action)).toEqual([
+        "update",
+        "route",
+        "route",
+      ]);
+      expect(
+        result.response.results?.every((item) => item.errors.length === 0),
+      ).toBe(true);
+    }
+    expect(routingWrite).toHaveBeenCalledTimes(1);
+    expect(routingWrite.mock.calls[0][0].entries).toEqual([
+      expect.objectContaining({
+        seller_id: sellerId,
+        sku: skus[0].toUpperCase(),
+        pincodes: ["303302"],
+        address: expect.objectContaining({ address_1: point.address_1 }),
+      }),
+      expect.objectContaining({
+        seller_id: sellerId,
+        sku: skus[0].toUpperCase(),
+        pincodes: ["302001"],
+        address: expect.objectContaining({ address_1: "55 New Street" }),
+      }),
+      expect.objectContaining({
+        seller_id: sellerId,
+        sku: skus[0].toUpperCase(),
+        pincodes: ["302002"],
+        address: expect.objectContaining({ address_1: "77 Third Street" }),
+      }),
+    ]);
+    // Only the first row updates the product; the repeats are routing-only.
+    expect(update).toHaveBeenCalledTimes(1);
+  });
+
+  it("writes an explicit ALL default from a product CSV row", async () => {
+    const rows = [
+      {
+        ...row(skus[0], "55 New Street"),
+        pickup_service_pincodes: "ALL",
+        pickup_routing_active: "yes",
+      },
+    ];
+    const validated = await invoke({ mode: "validate", rows });
+    const applied = await invoke({ mode: "apply", rows });
+    expect(validated.response.totals).toMatchObject({ ready: 1, failed: 0 });
+    expect(applied.response.totals).toMatchObject({ updated: 1, failed: 0 });
+    expect(routingWrite.mock.calls[0][0].entries).toEqual([
+      expect.objectContaining({
+        seller_id: sellerId,
+        sku: skus[0].toUpperCase(),
+        pincodes: [],
+        active: true,
+        address: expect.objectContaining({ address_1: "55 New Street" }),
+      }),
+    ]);
+  });
+
+  it("rejects invalid service pincodes at Validate and blocks Apply before any write", async () => {
+    const rows = [
+      {
+        ...row(skus[0], point.address_1),
+        pickup_service_pincodes: "30200",
+      },
+    ];
+    const validated = await invoke({ mode: "validate", rows });
+    expect(validated.status).toBe(200);
+    expect(validated.response.totals).toMatchObject({ ready: 0, failed: 1 });
+    expect(validated.response.results?.[0].errors.join(" ")).toContain(
+      "six-digit",
+    );
+    const applied = await invoke({ mode: "apply", rows });
+    expect(applied.status).toBe(422);
+    expect(applied.response.message).toContain("product CSV");
+    expect(routingWrite).not.toHaveBeenCalled();
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  it("rejects product/commerce fields on a repeat pickup-routing row", async () => {
+    const rows = [
+      {
+        ...row(skus[0], point.address_1),
+        pickup_service_pincodes: "303302",
+      },
+      {
+        ...row(skus[0], "55 New Street"),
+        b2c_selling_price: "99",
+        pickup_service_pincodes: "302001",
+      },
+    ];
+    const validated = await invoke({ mode: "validate", rows });
+    expect(validated.status).toBe(200);
+    expect(validated.response.totals).toMatchObject({ ready: 1, failed: 1 });
+    expect(validated.response.results?.[1].errors.join(" ")).toContain(
+      "appears more than once",
+    );
+    expect(routingWrite).not.toHaveBeenCalled();
+  });
+
   it("does not promise pickup-only when replace would leave only inactive coverage", async () => {
     const result = await invoke({
       mode: "validate",

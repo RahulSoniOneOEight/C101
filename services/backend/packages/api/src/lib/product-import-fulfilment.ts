@@ -189,8 +189,9 @@ export function planFulfilmentRow(input: {
   if (input.routingActive === true) {
     // Pincode routing controls pickup for this SKU/seller. The product row's
     // pickup address (if any) is only accepted when it matches an active pickup
-    // point already covered by the seller's routing (R2); anything else belongs
-    // in the routing CSV and fails fast here so Validate and Apply agree (R3).
+    // point already covered by the seller's/planned routing (R2); anything else
+    // needs pickup_service_pincodes on a product CSV row and fails fast here so
+    // Validate and Apply agree (R3).
     if (pickupCellsPresent(row)) {
       const validated = validatePickupAddress(rawAddress(row));
       if (!validated.value) {
@@ -207,7 +208,7 @@ export function planFulfilmentRow(input: {
       );
       if (!matchedCovered) {
         errors.push(
-          "Pickup pincode routing is configured for this seller and the row's pickup address does not match an active covered pickup point. Update pickup routing through the bulk import Pickup pincode routing CSV instead of assigning a single pickup point.",
+          "Pickup pincode routing is configured for this seller and the row's pickup address does not match an active covered pickup point. Add pickup_service_pincodes with the pickup address for this SKU in the product CSV, or match an active covered point instead of assigning a single pickup point.",
         );
         return base;
       }

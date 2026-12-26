@@ -70,6 +70,8 @@ export type RoutingPlanInput = {
    * with explicit routing default rows. Never written as coverage.
    */
   productPickupAddresses?: Map<string, PickupAddressInput>;
+  /** Optional CSV line number per row (header = line 1); defaults to index + 2. */
+  lineNumbers?: number[];
 };
 
 export type RoutingPlanResult = {
@@ -254,7 +256,12 @@ export function validateRoutingRows(input: RoutingPlanInput): RoutingPlanResult 
       ),
   );
   const rows: RoutingPlanRow[] = input.rows.map((raw, index) =>
-    planSingleRoutingRow(raw, index + 2, sellers, offerKeys),
+    planSingleRoutingRow(
+      raw,
+      input.lineNumbers?.[index] ?? index + 2,
+      sellers,
+      offerKeys,
+    ),
   );
 
   const errors: Array<{ row: number; column: string; message: string }> = [];

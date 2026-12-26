@@ -1,0 +1,90 @@
+change_id: CHG-132
+revision: 1
+status: implemented-local
+request: >-
+  Make the product master CSV the single upload for product updates and pickup routing:
+  the operator uploads one product CSV containing pickup details, with no second pickup-routing
+  CSV upload. One SKU may need multiple pickup points for different buyer-pincode groups.
+type: single-csv-pickup-routing
+related:
+- CHG-124
+- CHG-131
+requested_by: human-requester
+requested_at_utc: '2026-12-27'
+implementation_authorized: true
+production_release_authorized: false
+approval_source: chat-single-csv-pickup-2026-12-27
+lane: E
+local_iteration_lane: B
+environment: local (worktree bk-bazarbee-brand, branch feat/single-csv-pickup-routing)
+
+scope_lock:
+  allowed_paths:
+  - docs/implementation/product-master-update-flow-2026-12-26.md
+  - docs/implementation/single-csv-pickup-routing-2026-12-27.md
+  - client-projects/client101/changes/CHG-132.yaml
+  - client-projects/client101/evidence/CHG-132/single-csv-pickup-routing-2026-12-27.md
+  - client-projects/client101/workflow/workflow-state.yaml
+  - services/backend/packages/api/src/api/admin/buildkart/product-import/route.ts
+  - services/backend/packages/api/src/lib/product-import-routing.ts
+  - services/backend/packages/api/src/lib/product-import-single-csv.ts
+  - services/backend/packages/api/src/lib/product-master-export.ts
+  - services/backend/packages/api/src/lib/product-import-fulfilment.ts
+  - services/backend/packages/api/src/lib/__tests__/product-import-route-parity.unit.spec.ts
+  - services/backend/packages/api/src/lib/__tests__/product-import-routing.unit.spec.ts
+  - services/backend/packages/api/src/lib/__tests__/product-import-single-csv.unit.spec.ts
+  - services/backend/packages/api/src/lib/__tests__/product-master-export.unit.spec.ts
+  - services/backend/packages/api/src/lib/__tests__/product-import-fulfilment.unit.spec.ts
+  - services/backend/apps/admin/src/routes/products/import/page.tsx
+
+outcome:
+  summary: >-
+    Product master CSV carries buyer-pincode routing columns (pickup_service_pincodes,
+    pickup_routing_active). A product row with pickup details and service pincodes upserts that
+    SKU's pickup routes; blank service pincodes keep current routing. Repeated rows for the same
+    seller+SKU are allowed only as pickup-routing-only rows (blank product/commerce fields) so one
+    SKU can have multiple pickup points for different pincode groups in one CSV. No separate
+    routing CSV upload remains in the admin import page. Seller-wide existing routes remain unless
+    explicitly overridden by a SKU-specific row. Buyer serviceability is never widened implicitly:
+    only explicit pincodes/ranges or ALL default token add/change coverage.
+  decisions:
+  - user chose product CSV drives SKU pincodes from CSV (recommended option)
+  - user chose multiple pickup points per SKU must be supported
+  - >-
+    pickup_service_pincodes accepts comma/pipe six-digit pincodes/ranges, max 500 expanded per
+    row; ALL or * = SKU default fallback route; blank = keep current serviceability
+  - >-
+    pickup_routing_active accepts yes/no (blank defaults yes for a routing row); exported as
+    yes/no
+  - additional rows for same seller+SKU after the first product row only update pickup routing;
+    product/commerce fields must be blank on them
+  - no silent coverage widening; matching address remains informational when no service pincodes
+    are supplied; non-matching pickup address still fails Validate as before unless the row
+    supplies explicit routing details and service pincodes
+  - master export includes explicit SKU-specific routing rows; inherited seller-wide routes stay
+    unchanged/blank in the product CSV
+  acceptance_criteria:
+  - single product CSV template includes pickup_service_pincodes/pickup_routing_active
+  - admin import page has only one CSV upload and no routing CSV upload controls
+  - covered/uncovered existing behavior remains fail-closed and parity-safe
+  - Validate/Apply parity for multiple pickup points on one SKU with pincode groups
+  - explicit ALL default and blank keep-current semantics tested
+  - product master export round-trips explicit SKU routes and multiple points
+  - unit, typecheck and disposable integrated QC pass; no production deploy until separately authorized
+  local_checks:
+  - Jest unit 21 suites / 228 tests pass (excluding 3 Bun-only suites)
+  - Bun 3 suites / 31 tests pass
+  - packages/api tsc --noEmit exit 0; apps/admin tsc -b exit 0
+  - >-
+    Disposable integrated Validate/Apply pass - blank keep-current (zero routing writes); one
+    SKU three points via repeat routing rows; ALL default; invalid pincode 422 before writes;
+    master export 53 columns + explicit multi-point/default routes subset validates; new
+    product create with two points
+  - >-
+    Admin Playwright visual pass - no routing upload controls, one CSV input, valid ready note,
+    invalid Apply disabled, zero post-login console errors
+  pending_checks:
+  - Production-configured candidate image build and rehearsal
+  - Fresh independent review of CHG-132 diff
+  - Explicit human production release authorization for CHG-132
+  deploy: not-deployed; production remains bazarbee-prod-medusa:4c8b4a39-chg131r2

@@ -137,7 +137,7 @@ describe("planFulfilmentRow under pickup pincode routing", () => {
     });
     expect(plan.errors).toHaveLength(1);
     expect(plan.errors[0]).toContain("Pickup pincode routing is configured");
-    expect(plan.errors[0]).toContain("Pickup pincode routing CSV");
+    expect(plan.errors[0]).toContain("pickup_service_pincodes");
     expect(plan.saveInput).toBeNull();
   });
 

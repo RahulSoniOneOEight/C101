@@ -1,5 +1,12 @@
 # Product master CSV as the primary update path — resolution flow
 
+> **Update 2026-12-27 — CHG-132:** the separate companion pickup-routing CSV upload is being
+> replaced by `pickup_service_pincodes` / `pickup_routing_active` columns on the same product CSV
+> (including repeat rows for multiple pickup points on one SKU). Current operator rules:
+> [`single-csv-pickup-routing-2026-12-27.md`](single-csv-pickup-routing-2026-12-27.md). This
+> document records the deployed CHG-131 fix and historical context; wherever it refers to a
+> companion routing CSV upload, CHG-132 supersedes it.
+
 Date: 2026-12-26 · Revision 2 review-fix QC + production release 2026-12-27 · Status: **deployed and verified in production** as `bazarbee-prod-medusa:4c8b4a39-chg131r2` (commit `4c8b4a39`); independent review BLOCK → revision 2 PASS; post-deploy Validate-only A/B/C passed; no production Apply · Lane E (local iteration lane B, UI + API, no schema)
 Trigger: live import of two tyre rows failed at Apply with
 `"Pickup pincode routing is configured for this seller. Update pickup routing through the bulk

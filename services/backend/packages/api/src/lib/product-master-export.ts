@@ -14,12 +14,15 @@ import {
 import {
   fetchAllPickupCoverage,
   fetchAllPickupPoints,
+  type PickupCoverageRowRecord,
   type PickupPointRecord,
 } from "./pickup-points";
 import {
   buildPickupRoutingExportRows,
   pickupRoutingRowsToCsv,
+  type RoutingExportRow,
 } from "./product-import-routing";
+import { PRODUCT_PICKUP_ROUTING_COLUMNS } from "./product-import-single-csv";
 
 /**
  * "Download master" CSV: one row per live SKU (per seller offer) in the same column shape the
@@ -60,6 +63,7 @@ export const MASTER_DATA_COLUMNS = [
   "channel",
   "cod_allowed",
   ...PICKUP_CSV_COLUMNS,
+  ...PRODUCT_PICKUP_ROUTING_COLUMNS,
   "image_file_1",
   "image_file_2",
   "image_file_3",
@@ -215,6 +219,8 @@ export interface MasterBulkData {
   readiness: Map<string, ReadinessChannels>;
   /** Pickup register points, used to export each seller's assigned point + address. */
   pickupPoints?: PickupPointRecord[];
+  /** Explicit SKU-level pickup coverage exported as pickup routing rows. */
+  pickupCoverage?: PickupCoverageRowRecord[];
 }
 
 async function graphAll(
@@ -405,6 +411,39 @@ export function buildMasterRows(data: MasterBulkData): Array<Record<string, stri
     (data.pickupPoints ?? []).map((point) => [point.id, point]),
   );
 
+  // Explicit SKU-level coverage (including SKU defaults) becomes pickup cells/
+  // repeat rows on the product master. Inherited seller-wide routes are not
+  // duplicated onto every SKU row; leaving those cells blank keeps them intact.
+  const routesBySellerSku = new Map<string, RoutingExportRow[]>();
+  const explicitCoverage = (data.pickupCoverage ?? []).filter(
+    (row) => Boolean(String(row.sku ?? "").trim()) && row.point,
+  );
+  if (explicitCoverage.length > 0) {
+    const exportRows = buildPickupRoutingExportRows({
+      coverage: explicitCoverage,
+      sellerLabels: data.sellerNames,
+    });
+    for (const routeRow of exportRows) {
+      if (!routeRow.variant_sku) continue;
+      const key = `${routeRow.seller.trim().toLowerCase()}|${routeRow.variant_sku.trim().toUpperCase()}`;
+      const list = routesBySellerSku.get(key) ?? [];
+      list.push(routeRow);
+      routesBySellerSku.set(key, list);
+    }
+  }
+  const routeCells = (route: RoutingExportRow): Record<string, string> => ({
+    pickup_point_name: route.pickup_point_name,
+    pickup_address_1: route.pickup_address_1,
+    pickup_address_2: route.pickup_address_2,
+    pickup_city: route.pickup_city,
+    pickup_state: route.pickup_state,
+    pickup_pincode: route.pickup_pincode,
+    pickup_phone: route.pickup_phone,
+    pickup_hours: route.pickup_hours,
+    pickup_service_pincodes: route.pickup_service_pincodes || "ALL",
+    pickup_routing_active: route.active || "yes",
+  });
+
   const rows: Array<Record<string, string>> = [];
   for (const product of data.products) {
     if (!product?.id) continue;
@@ -486,6 +525,8 @@ export function buildMasterRows(data: MasterBulkData): Array<Record<string, stri
       pickup_pincode: "",
       pickup_phone: "",
       pickup_hours: "",
+      pickup_service_pincodes: "",
+      pickup_routing_active: "",
       image_file_1: "",
       image_file_2: "",
       image_file_3: "",
@@ -595,11 +636,14 @@ export function buildMasterRows(data: MasterBulkData): Array<Record<string, stri
         const assignedPoint = assignedPointId
           ? pointById.get(assignedPointId) ?? null
           : null;
+        const sellerLabel = data.sellerNames.get(offer.seller_id) ?? offer.seller_id;
+        const routeKey = `${String(sellerLabel).trim().toLowerCase()}|${String(variant.sku ?? offer.sku ?? "").trim().toUpperCase()}`;
+        const explicitRoutes = routesBySellerSku.get(routeKey) ?? [];
 
         rows.push({
           ...baseCells,
           ...variantCells,
-          seller: data.sellerNames.get(offer.seller_id) ?? offer.seller_id,
+          seller: sellerLabel,
           // Legacy offers may have a selling price without list_price_minor metadata.
           // Fall back to the selling price so the exported row validates on re-import.
           b2c_list_price:
@@ -615,7 +659,8 @@ export function buildMasterRows(data: MasterBulkData): Array<Record<string, stri
           cod_allowed: ometa.cod_allowed === false ? "no" : "yes",
           fulfilment_mode:
             (fulfilmentMode === "both" || fulfilmentMode === "pickup_only") &&
-            !assignedPoint
+            !assignedPoint &&
+            explicitRoutes.length === 0
               ? ""
               : fulfilmentMode,
           pickup_point_name: assignedPoint?.name ?? "",
@@ -626,7 +671,17 @@ export function buildMasterRows(data: MasterBulkData): Array<Record<string, stri
           pickup_pincode: assignedPoint?.pincode ?? "",
           pickup_phone: assignedPoint?.phone ?? "",
           pickup_hours: assignedPoint?.hours ?? "",
+          ...(explicitRoutes[0] ? routeCells(explicitRoutes[0]) : {}),
         });
+        // Extra pickup points for the same SKU repeat only identity + routing;
+        // blank product/commerce cells mean "keep current" on import.
+        for (const route of explicitRoutes.slice(1)) {
+          rows.push({
+            variant_sku: variantCells.variant_sku,
+            seller: sellerLabel,
+            ...routeCells(route),
+          });
+        }
       }
     }
   }
@@ -690,11 +745,14 @@ export async function buildProductMasterCsv(scope: MedusaContainer): Promise<str
     ]);
 
   const productIds = products.map((product) => String(product.id)).filter(Boolean);
-  const [readiness, pickupPoints] = await Promise.all([
+  const [readiness, pickupPoints, pickupCoverage] = await Promise.all([
     loadReadinessByProduct(productIds),
     fetchAllPickupPoints()
       .then((result) => result.points)
       .catch(() => [] as PickupPointRecord[]),
+    // Explicit SKU routes must be complete in the master; fail export rather
+    // than emit a product CSV missing pickup routing that an operator edits.
+    fetchAllPickupCoverage(),
   ]);
 
   const sellerNames = new Map<string, string>();
@@ -719,6 +777,7 @@ export async function buildProductMasterCsv(scope: MedusaContainer): Promise<str
     stock,
     readiness,
     pickupPoints,
+    pickupCoverage,
   });
   return masterRowsToCsv(rows);
 }

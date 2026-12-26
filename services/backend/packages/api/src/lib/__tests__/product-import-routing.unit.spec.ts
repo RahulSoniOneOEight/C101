@@ -115,6 +115,17 @@ describe("validateRoutingRows", () => {
     expect(result.rows[0].pincodes).toHaveLength(20);
   });
 
+  it("uses supplied CSV line numbers for product-row routing errors", () => {
+    const result = validateRoutingRows({
+      rows: [row({ pickup_address_1: "" })],
+      sellers,
+      offers,
+      lineNumbers: [9],
+    });
+    expect(result.rows[0].line).toBe(9);
+    expect(result.errors[0]).toMatchObject({ row: 9 });
+  });
+
   it("rejects unknown seller, SKU not belonging to seller and missing address", () => {
     const result = validateRoutingRows({
       rows: [
