@@ -3469,10 +3469,28 @@ const reloadRemoveVariantStep = createStep(
 
 const reloadRemoveVariantAfterAuditStep = createStep(
   "reload-remove-variant-product-after-audit",
-  async (plan: RemoveVariantPlan, { container }) =>
-    new StepResponse(
-      await loadStudioProduct(container, plan.mode, plan.sellerId, plan.productId),
-    ),
+  async (
+    input: {
+      plan: RemoveVariantPlan;
+      fallback: Awaited<ReturnType<typeof loadStudioProduct>>;
+    },
+    { container },
+  ) => {
+    try {
+      const loaded = await loadStudioProduct(
+        container,
+        input.plan.mode,
+        input.plan.sellerId,
+        input.plan.productId,
+      );
+      return new StepResponse({ loaded, warning: null as string | null });
+    } catch (error) {
+      return new StepResponse({
+        loaded: input.fallback,
+        warning: `Post-removal activity refresh failed: ${(error as Error).message}`,
+      });
+    }
+  },
 );
 
 const recordRemoveVariantAuditStep = createStep(
@@ -3579,7 +3597,10 @@ const summarizeRemoveVariantStep = createStep(
   async (
     input: {
       plan: RemoveVariantPlan;
-      loaded: Awaited<ReturnType<typeof loadStudioProduct>>;
+      loaded: {
+        loaded: Awaited<ReturnType<typeof loadStudioProduct>>;
+        warning: string | null;
+      };
       inventory: { removed: number; itemIds: string[]; levelIds: string[] };
       offers: {
         removed: number;
@@ -3600,7 +3621,8 @@ const summarizeRemoveVariantStep = createStep(
       ),
     ];
     return new StepResponse({
-      loaded: input.loaded,
+      loaded: input.loaded.loaded,
+      refreshWarning: input.loaded.warning ?? null,
       removedOffers: actualRemovedOffers,
       productId: input.plan.productId,
       variantId: input.plan.variantId,
@@ -3647,7 +3669,7 @@ const removeStudioVariantWorkflow = createWorkflow(
       }),
     );
     updateRemoveVariantMetadataStep(metadataInput as never);
-    reloadRemoveVariantStep(plan);
+    const preAuditLoaded = reloadRemoveVariantStep(plan);
     const auditInput = transform(
       { plan, inventory, offers },
       ({ plan, inventory, offers }) => ({
@@ -3657,7 +3679,11 @@ const removeStudioVariantWorkflow = createWorkflow(
       }),
     );
     recordRemoveVariantAuditStep(auditInput as never);
-    const loaded = reloadRemoveVariantAfterAuditStep(plan);
+    const postAuditInput = transform(
+      { plan, fallback: preAuditLoaded },
+      ({ plan, fallback }) => ({ plan, fallback }),
+    );
+    const loaded = reloadRemoveVariantAfterAuditStep(postAuditInput as never);
     releaseRemoveVariantLockStep(
       transform({ input }, ({ input }) => ({
         key: `product-studio:product:${input.productId}`,
@@ -3757,6 +3783,7 @@ export async function removeStudioVariant(
   }
   const summary = runResult as unknown as {
     loaded: Awaited<ReturnType<typeof loadStudioProduct>>;
+    refreshWarning?: string | null;
     removedOffers: Array<{ id: string; seller_id: string | null; sku: string }>;
     productId: string;
     variantId: string;
@@ -3771,6 +3798,7 @@ export async function removeStudioVariant(
     cartLinesRemoved: number;
   };
   const warnings: string[] = [];
+  if (summary.refreshWarning) warnings.push(summary.refreshWarning);
 
   // Storefront events only after the workflow (and audit) committed.
   try {
