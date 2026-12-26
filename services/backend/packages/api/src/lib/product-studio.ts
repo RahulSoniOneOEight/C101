@@ -3082,18 +3082,21 @@ const removeVariantRecordStep = createStep(
         [plan.variantId],
       );
       const lockedVariant = lockedRows[0];
-      // Offers planned for removal must still belong to this variant/product and remain
-      // soft-deleted. Reassignment or restoration after the offers step aborts the removal.
-      const plannedOfferRows = plan.offerIds.length
-        ? await pgSelect(
-            trx,
-            `SELECT id, variant_id, product_id, deleted_at FROM offer
-              WHERE id = ANY(?::text[])
-              ORDER BY id
-              FOR UPDATE`,
-            [plan.offerIds],
-          )
-        : [];
+      // Lock the union of planned offers and every existing offer row for this variant,
+      // including previously soft-deleted rows, in one id-ordered query. Reassignment or
+      // restoration after the offers step aborts the removal.
+      const planOfferSet = new Set(plan.offerIds);
+      const variantOfferRows = await pgSelect(
+        trx,
+        `SELECT id, variant_id, product_id, deleted_at, seller_id FROM offer
+          WHERE variant_id = ? OR id = ANY(?::text[])
+          ORDER BY id
+          FOR UPDATE`,
+        [plan.variantId, plan.offerIds],
+      );
+      const plannedOfferRows = variantOfferRows.filter((row) =>
+        planOfferSet.has(String(row.id)),
+      );
       if (
         plannedOfferRows.length !== plan.offerIds.length ||
         plannedOfferRows.some(
@@ -3108,60 +3111,43 @@ const removeVariantRecordStep = createStep(
           "This variant's seller offers changed while it was being removed. Retry the removal.",
         );
       }
-      // Lock every existing offer row for this variant, including previously soft-deleted rows,
-      // before final validation. A previously deleted offer restored concurrently either commits
-      // before this lock (and is seen active below) or waits and sees the variant deletion.
-      const allVariantOffers = await pgSelect(
-        trx,
-        `SELECT id, deleted_at FROM offer
-          WHERE variant_id = ?
-          ORDER BY id
-          FOR UPDATE`,
-        [plan.variantId],
+      const allVariantOffers = variantOfferRows.filter(
+        (row) => String(row.variant_id ?? "") === plan.variantId,
       );
       const remainingOffers = allVariantOffers.filter(
         (row) => row.deleted_at == null,
       );
-      const restoredPlannedOffers = plan.offerIds.length
-        ? await pgSelect(
-            trx,
-            `SELECT id FROM offer
-              WHERE id = ANY(?::text[])
-                AND deleted_at IS NULL
-              LIMIT 1`,
-            [plan.offerIds],
-          )
-        : [];
-      if (remainingOffers.length > 0 || restoredPlannedOffers.length > 0) {
+      if (remainingOffers.length > 0) {
         throw new StudioError(
           409,
           "This variant's seller offers changed while it was being removed. Retry the removal.",
         );
       }
+      // Touch every soft-deleted offer row so a REPEATABLE READ restoration holding an older
+      // snapshot conflicts with this transaction instead of reviving an offer after the variant
+      // deletion commits.
+      if (allVariantOffers.length > 0) {
+        await pgSelect(
+          trx,
+          `UPDATE offer
+              SET updated_at = now()
+            WHERE id = ANY(?::text[])
+              AND deleted_at IS NOT NULL
+            RETURNING id`,
+          [allVariantOffers.map((row) => String(row.id))],
+        );
+      }
       if (plan.mode === "vendor") {
         const actorSellerId = String(plan.sellerId ?? "").trim();
-        const offerSellers = plan.offerIds.length
-          ? await pgSelect(
-              trx,
-              `SELECT seller_id FROM offer WHERE id = ANY(?::text[])`,
-              [plan.offerIds],
-            )
-          : [];
         if (
           !actorSellerId ||
-          offerSellers.some(
+          plannedOfferRows.some(
             (row) => String(row.seller_id ?? "").trim() !== actorSellerId,
           )
         ) {
           throw new StudioError(
             403,
             "You can only remove variants offered by your own seller account.",
-          );
-        }
-        if (offerSellers.length !== plan.offerIds.length) {
-          throw new StudioError(
-            409,
-            "This variant's seller offers changed while it was being removed. Retry the removal.",
           );
         }
       }
