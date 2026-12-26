@@ -2991,8 +2991,8 @@ const removeStudioVariantWorkflow = createWorkflow(
     const loaded = reloadRemoveVariantStep(plan);
     recordRemoveVariantAuditStep(plan);
     releaseRemoveVariantLockStep(
-      transform({ lockKey, input }, ({ lockKey, input }) => ({
-        key: lockKey.key,
+      transform({ input }, ({ input }) => ({
+        key: `product-studio:remove-variant:${input.productId}`,
         ownerId: input.lockOwnerId,
       })) as never,
     );
