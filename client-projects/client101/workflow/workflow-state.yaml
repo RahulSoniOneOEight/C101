@@ -1791,3 +1791,12 @@ active_changes:
     status: deployed-verified
     db_backup: artifacts/buildkart-before-mg44-price-test-20261222T115859Z.dump
     doc: docs/implementation/mg44-price-test-2026-12-22.md
+
+- change_id: CHG-131
+  status: implemented-local
+  implementation_authorized: true
+  production_release_authorized: false
+  scope: implementation-local-only-deploy-pending
+  lane: E
+  proposal: client-projects/client101/changes/CHG-131.yaml
+  evidence: client-projects/client101/evidence/CHG-131/import-routing-parity-2026-12-26.md

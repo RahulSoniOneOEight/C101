@@ -55,6 +55,10 @@ import {
   type FulfilmentRowPlan,
 } from "../../../../lib/product-import-fulfilment";
 import {
+  resolveImportRoutingContext,
+  type CoveredPickupAddress,
+} from "../../../../lib/product-import-routing-context";
+import {
   compressPincodeRanges,
   routingScopeKey,
   validateRoutingRows,
@@ -64,9 +68,11 @@ import {
 import {
   bulkUpsertPickupRouting,
   checkPickupFulfilment,
+  fetchPickupCoverage,
   fetchPickupPointsForSeller,
   rollbackPickupRoutingBatch,
   type BulkRoutingEntryInput,
+  type PickupCoverageResult,
   type PickupPointRecord,
 } from "../../../../lib/pickup-points";
 
@@ -255,6 +261,10 @@ type RowResult = {
   errors: string[];
   /** True when an apply failure happened after media could already have been saved. */
   media_committed?: boolean;
+  /** True when the row's seller/SKU pickup is governed by pickup pincode routing. */
+  routing_governed?: boolean;
+  /** Operator-facing note about routing governance for this row. */
+  routing_note?: string;
 };
 
 const clean = (value: unknown) => String(value ?? "").trim();
@@ -386,6 +396,17 @@ export async function POST(
     const loaded = await fetchPickupPointsForSeller(sellerId, actorId);
     pickupRegisterCache.set(sellerId, loaded);
     return loaded;
+  };
+  // Existing pickup coverage in the register governs rows exactly like an uploaded
+  // routing CSV does, so Validate and Apply must see the same routing state (R1).
+  const coverageCache = new Map<string, Promise<PickupCoverageResult>>();
+  const coverageForSeller = (sellerId: string): Promise<PickupCoverageResult> => {
+    let pending = coverageCache.get(sellerId);
+    if (!pending) {
+      pending = fetchPickupCoverage({ sellerId }, actorId);
+      coverageCache.set(sellerId, pending);
+    }
+    return pending;
   };
   const resolveSellerIdByRaw = (raw: unknown): string | null => {
     const key = clean(raw).toLowerCase();
@@ -685,18 +706,122 @@ export async function POST(
 
   }
 
-  const routingActiveFor = (
+  const routingActiveFor = async (
     sellerId: string | null,
     sku: string,
-  ): { active: boolean; sellerId: string | null } => {
-    if (!routingProvided || !sellerId || !sku) {
-      return { active: false, sellerId: null };
+  ): Promise<{
+    active: boolean;
+    sellerId: string | null;
+    coveredPoints: CoveredPickupAddress[];
+  }> => {
+    if (!sellerId || !sku) {
+      return { active: false, sellerId: null, coveredPoints: [] };
     }
-    const normalizedSku = sku.trim().toUpperCase();
-    const active =
-      routingScopes.has(routingScopeKey(sellerId, normalizedSku)) ||
-      sellerWideRoutingSellers.has(sellerId);
-    return { active, sellerId: active ? sellerId : null };
+    const coverageRows = (await coverageForSeller(sellerId)).rows;
+    const needsPointIds = routingEntries.some(
+      (entry) => entry.seller_id === sellerId && entry.point_id,
+    );
+    const points = needsPointIds ? (await pickupPointsForSeller(sellerId)).points : [];
+    const resolved = resolveImportRoutingContext({
+      sellerId,
+      sku,
+      coverage: coverageRows,
+      entries: routingEntries,
+      mode: routingProvided ? routingMode : "merge",
+      points,
+    });
+    return {
+      ...resolved,
+      sellerId: resolved.active ? sellerId : null,
+    };
+  };
+
+  // Resolve the register before applying any routing batch or product row. An
+  // unavailable register must never be mistaken for "no routing" at Validate.
+  const coverageSellers = new Set(
+    rows.map((row) => resolveSellerIdByRaw(row.seller)).filter((id): id is string => Boolean(id)),
+  );
+  if (routingProvided) {
+    for (const sellerId of routingPlan?.sellerIds ?? []) coverageSellers.add(sellerId);
+  }
+  try {
+    for (const row of rows) {
+      if (clean(row.seller) || !clean(row.variant_sku)) continue;
+      const { data: offers } = await query.graph({
+        entity: "offer",
+        fields: ["seller_id"],
+        filters: { sku: clean(row.variant_sku) },
+        pagination: { take: 50, skip: 0 },
+      });
+      for (const offer of offers ?? []) {
+        if (clean(offer.seller_id)) coverageSellers.add(clean(offer.seller_id));
+      }
+    }
+    await Promise.all([...coverageSellers].map(coverageForSeller));
+    await Promise.all(
+      [...coverageSellers]
+        .filter((sellerId) =>
+          routingEntries.some((entry) => entry.seller_id === sellerId && entry.point_id),
+        )
+        .map((sellerId) => pickupPointsForSeller(sellerId)),
+    );
+  } catch (error) {
+    res.status(502).json({
+      message: `Pickup routing register unavailable: ${(error as Error).message}. Run Validate again before importing.`,
+    } as never);
+    return;
+  }
+
+  const plannedPickupReadinessErrors = async (
+    sellersToCheck: Array<{ seller_id: string; skus: string[] }>,
+    pins: Record<string, string>,
+  ): Promise<string[]> => {
+    const errors: string[] = [];
+    const remaining: typeof sellersToCheck = [];
+    for (const seller of sellersToCheck) {
+      const skusToCheck = seller.skus.length ? seller.skus : [""];
+      const contexts = await Promise.all(
+        skusToCheck.map((skuToCheck) => routingActiveFor(seller.seller_id, skuToCheck)),
+      );
+      if (!contexts.some((context) => context.active)) {
+        if (
+          routingMode === "replace" &&
+          routingEntries.some((entry) => entry.seller_id === seller.seller_id)
+        ) {
+          errors.push(
+            `Pickup-only product cannot be published: replacement routing leaves seller ${seller.seller_id} without an active route for ${skusToCheck.join(", ") || "this product"}.`,
+          );
+        } else {
+          remaining.push(seller);
+        }
+        continue;
+      }
+      const coverageMode = (await coverageForSeller(seller.seller_id)).coverage_mode;
+      if (coverageMode === "legacy") {
+        errors.push(
+          `Pickup-only product cannot be published: pickup coverage is in legacy mode for seller ${seller.seller_id}.`,
+        );
+      }
+      for (const [index, context] of contexts.entries()) {
+        if (context.active && context.coveredPoints.length > 0) continue;
+        errors.push(
+          `Pickup-only product cannot be published: SKU ${skusToCheck[index] || "(default)"} has no active pickup route for seller ${seller.seller_id}.`,
+        );
+      }
+    }
+    if (remaining.length) {
+      errors.push(...await pickupReadinessErrors({
+        mode: "pickup_only",
+        pins: Object.fromEntries(
+          remaining
+            .filter((seller) => pins[seller.seller_id])
+            .map((seller) => [seller.seller_id, pins[seller.seller_id]]),
+        ),
+        sellers: remaining,
+        actorId,
+      }));
+    }
+    return errors;
   };
 
   const fulfilmentModeClaims = new Map<
@@ -707,6 +832,10 @@ export async function POST(
     string,
     { signature: string; row: number }
   >();
+  // Per-row operator note when pickup pincode routing governs the row's seller/SKU.
+  const routingNotes = new Map<number, string>();
+  const ROUTING_GOVERNED_NOTE =
+    "Pickup for this seller is governed by pickup pincode routing; single pickup pins are never written. Change pickup serviceability through the Pickup pincode routing CSV.";
 
   const results: RowResult[] = [];
   // Validate used to mark both copies of a repeated SKU "ready"; apply then
@@ -897,7 +1026,8 @@ export async function POST(
           (variant) => variant.id === snapshot.variantId,
         )?.sellerId ??
         null;
-      const rowRouting = routingActiveFor(rowSellerCandidate, sku);
+      const rowRouting = await routingActiveFor(rowSellerCandidate, sku);
+      if (rowRouting.active) routingNotes.set(rowNumber, ROUTING_GOVERNED_NOTE);
       const context: UpdatePlanContext = {
         categoryIdByName,
         sellerIdByName,
@@ -911,6 +1041,7 @@ export async function POST(
         ),
         routingActive: rowRouting.active,
         routingSellerId: rowRouting.sellerId,
+        routingCoveredPoints: rowRouting.coveredPoints,
       };
       const requestedVideoUrl = clean(row.video_url);
       const currentVariantVideo =
@@ -968,6 +1099,17 @@ export async function POST(
         if (!errors.includes(message)) errors.push(message);
       }
       const fulfilmentPlan = plan.fulfilmentPlan ?? null;
+      if (
+        rowRouting.active &&
+        fulfilmentPlan?.errors.length === 0 &&
+        rowHasPickupCells(row) &&
+        fulfilmentPlan.effectiveMode !== "delivery_only"
+      ) {
+        routingNotes.set(
+          rowNumber,
+          "Pickup address matched an active covered point; routing remains in the Pickup pincode routing CSV and no single pin is written.",
+        );
+      }
       if (errors.length === 0 && fulfilmentPlan) {
         if (fulfilmentPlan.modeSignature) {
           const existingClaim = fulfilmentModeClaims.get(productId);
@@ -1032,10 +1174,11 @@ export async function POST(
               sku: variant.sku,
             })),
           );
-          // In validate mode the routing CSV has not been written to the pickup
-          // register yet; apply writes coverage before the row loop so the real
-          // readiness check runs against the register.
-          if (!(mode === "validate" && fulfilmentPlan.routingActive)) {
+          // Validate predicts the routing CSV's coverage effect before it is
+          // written; Apply checks the committed register after the routing batch.
+          if (mode === "validate" && routingProvided) {
+            errors.push(...await plannedPickupReadinessErrors(sellersForReadiness, pins));
+          } else {
             const readinessErrors = await pickupReadinessErrors({
               mode: "pickup_only",
               pins,
@@ -1298,7 +1441,10 @@ export async function POST(
 
     // Fulfilment columns for a new product (defaults to both when blank).
     let createPickupPoints: PickupPointRecord[] = [];
-    const createRouting = sellerId ? routingActiveFor(sellerId, sku) : { active: false, sellerId: null };
+    const createRouting = sellerId
+      ? await routingActiveFor(sellerId, sku)
+      : { active: false, sellerId: null, coveredPoints: [] as CoveredPickupAddress[] };
+    if (createRouting.active) routingNotes.set(rowNumber, ROUTING_GOVERNED_NOTE);
     if (sellerId && !createRouting.active && rowNeedsPickupRegister(row, "both")) {
       try {
         createPickupPoints = (await pickupPointsForSeller(sellerId)).points;
@@ -1313,7 +1459,19 @@ export async function POST(
       points: createPickupPoints,
       routingActive: createRouting.active,
       routingSellerId: createRouting.sellerId,
+      coveredPoints: createRouting.coveredPoints,
     });
+    if (
+      createRouting.active &&
+      createFulfilmentPlan.errors.length === 0 &&
+      rowHasPickupCells(row) &&
+      createFulfilmentPlan.effectiveMode !== "delivery_only"
+    ) {
+      routingNotes.set(
+        rowNumber,
+        "Pickup address matched an active covered point; routing remains in the Pickup pincode routing CSV and no single pin is written.",
+      );
+    }
     for (const message of createFulfilmentPlan.errors) {
       if (!errors.includes(message)) errors.push(message);
     }
@@ -1326,7 +1484,12 @@ export async function POST(
           pins[sellerId] = PENDING_PICKUP_POINT;
         }
       }
-      if (!(mode === "validate" && createFulfilmentPlan.routingActive)) {
+      if (mode === "validate" && routingProvided) {
+        errors.push(...await plannedPickupReadinessErrors(
+          sellerId ? [{ seller_id: sellerId, skus: sku ? [sku] : [] }] : [],
+          pins,
+        ));
+      } else {
         const readinessErrors = await pickupReadinessErrors({
           mode: "pickup_only",
           pins,
@@ -1603,6 +1766,13 @@ export async function POST(
   const updated = results.filter((row) => row.status === "updated").length;
   const ready = results.filter((row) => row.status === "ready").length;
   const failed = results.filter((row) => row.status === "failed").length;
+  for (const result of results) {
+    const info = routingNotes.get(result.row);
+    if (info) {
+      result.routing_governed = true;
+      result.routing_note = info;
+    }
+  }
   res.json({
     mode,
     totals: { rows: results.length, created, updated, ready, failed },

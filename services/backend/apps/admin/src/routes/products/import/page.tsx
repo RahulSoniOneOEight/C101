@@ -143,6 +143,8 @@ type RowResult = {
   product_id?: string;
   errors: string[];
   media_committed?: boolean;
+  routing_governed?: boolean;
+  routing_note?: string;
 };
 
 type RoutingRowResult = {
@@ -1130,6 +1132,14 @@ export default function ProductImportPage() {
                   </Button>
                 ) : null}
               </div>
+              {result.results.some((row) => row.routing_governed) ? (
+                <div className="mt-3 rounded-lg border border-ui-border-base bg-ui-bg-subtle px-3 py-2 text-xs text-ui-fg-subtle">
+                  Pickup pincode routing governs one or more rows in this file. Pickup columns on
+                  those rows are checked against the seller&apos;s covered pickup points and never
+                  create single pins; change pickup serviceability through the Pickup pincode
+                  routing CSV.
+                </div>
+              ) : null}
               <div className="mt-3 overflow-x-auto rounded-lg border border-ui-border-base">
                 <Table>
                   <Table.Header>
@@ -1181,6 +1191,28 @@ export default function ProductImportPage() {
                           ) : (
                             "—"
                           )}
+                          {row.errors.length === 0 && row.routing_note ? (
+                            <div className="mt-1 text-xs text-ui-fg-subtle">
+                              {row.routing_note}
+                            </div>
+                          ) : null}
+                          {row.routing_governed &&
+                          row.errors.some((message) =>
+                            message.includes("Pickup pincode routing is configured"),
+                          ) ? (
+                            <button
+                              type="button"
+                              className="mt-1 block text-xs text-ui-fg-interactive underline"
+                              onClick={() =>
+                                download(
+                                  "pickup-routing-template.csv",
+                                  ROUTING_COLUMNS.join(",") + "\n",
+                                )
+                              }
+                            >
+                              Download pickup routing template
+                            </button>
+                          ) : null}
                         </Table.Cell>
                       </Table.Row>
                     ))}

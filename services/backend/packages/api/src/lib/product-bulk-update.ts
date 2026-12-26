@@ -48,6 +48,7 @@ import {
   type FulfilmentRowPlan,
 } from "./product-import-fulfilment";
 import type { PickupPointRecord } from "./pickup-points";
+import type { CoveredPickupAddress } from "./product-import-routing-context";
 
 /**
  * Bulk-update-by-SKU for the admin CSV import.
@@ -148,6 +149,8 @@ export interface UpdatePlanContext {
   routingActive?: boolean;
   /** Seller whose single pickup pin must be cleared when routing is active. */
   routingSellerId?: string | null;
+  /** Active pickup points already covered by the seller's routing (match set). */
+  routingCoveredPoints?: CoveredPickupAddress[];
 }
 
 export interface PlannedSkuUpdate {
@@ -582,6 +585,7 @@ export function planExistingSkuUpdate(
     points: snapshot.pickupPoints ?? [],
     routingActive: ctx.routingActive === true,
     routingSellerId: ctx.routingSellerId ?? (effectiveSellerId || null),
+    coveredPoints: ctx.routingCoveredPoints ?? [],
   });
   for (const message of fulfilmentPlan.errors) {
     if (!errors.includes(message)) errors.push(message);

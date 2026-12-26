@@ -7,6 +7,7 @@ import {
   type ProductFulfilmentMode,
 } from "./product-fulfilment";
 import type { PickupPointRecord } from "./pickup-points";
+import type { CoveredPickupAddress } from "./product-import-routing-context";
 import type { StudioFulfilmentInput } from "./product-studio";
 
 export type BulkFulfilmentRow = Record<string, string | undefined>;
@@ -109,6 +110,8 @@ export function planFulfilmentRow(input: {
   routingActive?: boolean;
   /** Seller whose pin must be cleared when routing is active. */
   routingSellerId?: string | null;
+  /** Active pickup points already covered by the seller's routing (R2 match set). */
+  coveredPoints?: CoveredPickupAddress[];
 }): FulfilmentRowPlan {
   const { row, sellerId, current, points } = input;
   const errors: string[] = [];
@@ -139,7 +142,10 @@ export function planFulfilmentRow(input: {
   if (errors.length > 0) return base;
   // Existing rows with no fulfilment cells keep the current mode/pickup untouched.
   // New rows default to `both`, which requires a pickup address (use delivery_only to skip).
-  if (!provided && current !== null) return base;
+  if (!provided && current !== null) {
+    base.informationalOnly = true;
+    return base;
+  }
 
   // Every row that states a fulfilment mode or address claims its effective mode
   // so sibling rows for the same product cannot request conflicting policies.
@@ -182,9 +188,9 @@ export function planFulfilmentRow(input: {
 
   if (input.routingActive === true) {
     // Pincode routing controls pickup for this SKU/seller. The product row's
-    // pickup address (if any) is converted to the SKU default coverage row by the
-    // routing import planner; never keep or create a single product pin.
-    // Pickup cells that are present must still be valid (same rules as product CSV).
+    // pickup address (if any) is only accepted when it matches an active pickup
+    // point already covered by the seller's routing (R2); anything else belongs
+    // in the routing CSV and fails fast here so Validate and Apply agree (R3).
     if (pickupCellsPresent(row)) {
       const validated = validatePickupAddress(rawAddress(row));
       if (!validated.value) {
@@ -193,17 +199,33 @@ export function planFulfilmentRow(input: {
         }
         return base;
       }
+      const matchedCovered = (input.coveredPoints ?? []).some(
+        (point) =>
+          point.active === true &&
+          point.seller_id === sellerId &&
+          pickupPointMatchesAddress(point, validated.value!),
+      );
+      if (!matchedCovered) {
+        errors.push(
+          "Pickup pincode routing is configured for this seller and the row's pickup address does not match an active covered pickup point. Update pickup routing through the bulk import Pickup pincode routing CSV instead of assigning a single pickup point.",
+        );
+        return base;
+      }
     }
     const routingSellerId = clean(input.routingSellerId) || sellerId;
     if (routingSellerId) {
       const pinsToClear = new Set<string>();
       if (currentPin && sellerId) pinsToClear.add(sellerId);
-      pinsToClear.add(routingSellerId);
-      saveInput.pickup_point_by_seller = Object.fromEntries(
-        [...pinsToClear].map((pinSeller) => [pinSeller, null]),
-      );
-      base.cleared = Boolean(currentPin);
-      base.assignmentSellerId = routingSellerId;
+      if (current?.pickup_point_by_seller?.[routingSellerId]) {
+        pinsToClear.add(routingSellerId);
+      }
+      if (pinsToClear.size > 0) {
+        saveInput.pickup_point_by_seller = Object.fromEntries(
+          [...pinsToClear].map((pinSeller) => [pinSeller, null]),
+        );
+        base.cleared = Boolean(currentPin);
+        base.assignmentSellerId = routingSellerId;
+      }
     }
     base.matchedPointId = null;
     base.pendingAddress = false;

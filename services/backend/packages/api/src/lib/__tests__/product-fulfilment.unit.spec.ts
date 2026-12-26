@@ -179,6 +179,9 @@ describe("CSV fulfilment row planner", () => {
       points: [point()],
       routingActive: true,
       routingSellerId: "sel_1",
+      coveredPoints: [
+        point({ name: "Arihant Jaipur", city: "Jaipur", pincode: "302001" }),
+      ],
     });
     expect(plan.errors).toEqual([]);
     expect(plan.routingActive).toBe(true);
@@ -190,6 +193,28 @@ describe("CSV fulfilment row planner", () => {
       mode: "both",
       pickup_point_by_seller: { sel_1: null },
     });
+  });
+
+  it("routing-active rows reject pickup addresses outside the covered points", () => {
+    const plan = planFulfilmentRow({
+      row: {
+        fulfilment_mode: "both",
+        pickup_point_name: "Arihant Jaipur",
+        pickup_address_1: "12 Industrial Area",
+        pickup_city: "Jaipur",
+        pickup_state: "Rajasthan",
+        pickup_pincode: "302001",
+      },
+      sellerId: "sel_1",
+      current: current({ mode: "both", pickup_point_by_seller: {} }),
+      points: [point()],
+      routingActive: true,
+      routingSellerId: "sel_1",
+      coveredPoints: [point()],
+    });
+    expect(plan.errors).toHaveLength(1);
+    expect(plan.errors[0]).toContain("Pickup pincode routing is configured");
+    expect(plan.saveInput).toBeNull();
   });
 
   it("routing-active rows still reject invalid pickup address cells when provided", () => {
