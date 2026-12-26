@@ -1794,10 +1794,11 @@ active_changes:
 
 - change_id: CHG-131
   revision: 2
-  status: review-blocked-remediation-local
+  status: deployed-verified
   implementation_authorized: true
-  production_release_authorized: false
-  scope: revision2-fixes-local-verified-pending-re-review
+  production_release_authorized: true
+  production_approval_source: chat-qc-first-then-production-2026-12-27
+  scope: production-released-validate-only-verified
   revision2_commit: 4c8b4a39
   lane: E
   proposal: client-projects/client101/changes/CHG-131.yaml
@@ -1813,8 +1814,35 @@ active_changes:
     revision2_checks: api-tsc-pass-admin-tsc-pass
     backup_restore: disposable-commerce-and-experience-count-parity-pass
     independent_diff_review_rev1: BLOCK-P0-P1-P2
-    independent_diff_review_rev2: pending
-    hosted_staging_release: pending
+    independent_diff_review_rev2: PASS-no-blocking-findings
+    hosted_staging_release: local-production-image-rehearsal-used-disposable-preview-not-hosted-staging
   production_release:
-    status: blocked-pending-revision2-re-review-and-release-gates
-    production_image: bazarbee-prod-medusa:1f8496c3-removevariant20
+    status: deployed-verified
+    deployed_at_utc: '2026-12-26T19:40:00Z'
+    verified_at_utc: '2026-12-26T19:40:17Z'
+    production_image: bazarbee-prod-medusa:4c8b4a39-chg131r2
+    source_commit: 4c8b4a39af7a6aff9c5ae66ece5a259d53541153
+    release_worktree: /opt/bazarbee-production/release-4c8b4a39
+    server_image_id: sha256:41bbe9300101fd45d06d4b533d7d879e588da732e9b904a9db053805f7c41e85
+    rollback_image: bazarbee-prod-medusa:1f8496c3-removevariant20
+    env_backup: .env.bak-chg131-20261226T193949Z
+    commerce_backup: artifacts/buildkart-before-chg131-20261226T193949Z.dump
+    experience_backup: artifacts/buildkart_experience-before-chg131-20261226T193949Z.dump
+    services_recreated: [medusa-api, medusa-worker]
+    unchanged_images: [experience-api, event-workers, web, flutter]
+    post_deploy_validate:
+      covered_two_minigold: ready-2-failed-0-routing-governed-2
+      uncovered_two_minigold: ready-0-failed-2-routing-governed-2-r3-error
+      full_master: rows-108-ready-108-failed-0-routing-governed-108
+      applied: false
+    health:
+      public_api: 200
+      storefront: 200
+      app: 200
+      ops: 302
+      unauth_import: 401
+      unauth_coverage: 403
+      medusa_api_error_lines: 0
+      medusa_worker_error_lines: 0
+    production_modified: true
+    doc: client-projects/client101/evidence/CHG-131/import-routing-parity-2026-12-26.md

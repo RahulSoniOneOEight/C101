@@ -1,6 +1,6 @@
 change_id: CHG-131
 revision: 2
-status: review-blocked-remediation-local
+status: deployed-verified
 request: >-
   Fix the bulk-import pickup-routing failure seen on 26 Dec (two Minigold tyre rows failed at
   Apply with "Pickup pincode routing is configured for this seller...") and close the CHG-124 P0
@@ -13,8 +13,9 @@ related:
 requested_by: human-requester
 requested_at_utc: '2026-12-26'
 implementation_authorized: true
-production_release_authorized: false
+production_release_authorized: true
 approval_source: chat-yes-continue-2026-12-26
+production_approval_source: chat-qc-first-then-production-2026-12-27
 
 lane: E
 local_iteration_lane: B
@@ -62,10 +63,7 @@ outcome:
   - >-
     Earlier planner in-container (temp module, removed after): covered accepted, uncovered
     rejected, blank informational; not evidence of the final resolver or end-to-end Apply
-  pending_checks:
-  - Fresh independent diff review after revision-2 fixes
-  - Hosted-staging release rehearsal if required by the production gate
-  - Pre-switch production DB and env backups and post-release Validate-only checks
+  pending_checks: []
   qc_2026_12_27:
   - Disposable dev and production-configured candidate-image Validate/Apply cases pass before review fixes
   - Admin Playwright visual QC pass for covered and uncovered rows; no post-login console errors
@@ -86,5 +84,43 @@ outcome:
     - P0: product-row pickup address synthesized a SKU-default coverage row next to a companion seller-wide route, widening serviceability; route tests did not assert routing-write entries
     - P1: existing-pin conversion swallowed pickup-point register failures and allowed Apply to write routes and clear pins without the preserved default
     - P2: typo SKU remains an explicit create path with covered pickup address; residual operator risk, not a blocker
+  independent_review_revision2_2026_12_27:
+    verdict: PASS
+    scope: read-only review of commits 4c8b4a39 and c463a9e5; no blocking findings
+    p0: resolved
+    p1: resolved
+    p2: documented-residual-labeled-in-ui
+    non_blocking: revision-1 test-count wording corrected in e478362c
+    limits: local/local-candidate evidence only; not hosted staging and not production authorization
   conditional_production_request: chat-qc-first-then-production-2026-12-27
-  deploy: blocked pending remediation verification and independent re-review; production unchanged
+  production_release:
+    status: deployed-verified
+    deployed_at_utc: '2026-12-26T19:40:00Z'
+    verified_at_utc: '2026-12-26T19:40:17Z'
+    image: bazarbee-prod-medusa:4c8b4a39-chg131r2
+    source_commit: 4c8b4a39af7a6aff9c5ae66ece5a259d53541153
+    release_worktree: /opt/bazarbee-production/release-4c8b4a39
+    build_log: artifacts/build-4c8b4a39-chg131r2.log
+    server_image_id: sha256:41bbe9300101fd45d06d4b533d7d879e588da732e9b904a9db053805f7c41e85
+    env_backup: .env.bak-chg131-20261226T193949Z
+    commerce_backup: artifacts/buildkart-before-chg131-20261226T193949Z.dump
+    experience_backup: artifacts/buildkart_experience-before-chg131-20261226T193949Z.dump
+    rollback_image: bazarbee-prod-medusa:1f8496c3-removevariant20
+    services_recreated: [medusa-api, medusa-worker]
+    unchanged_images: [experience-api, event-workers, web, flutter]
+    post_deploy_validate:
+      covered_two_minigold: ready-2-failed-0-routing-governed-2
+      uncovered_two_minigold: ready-0-failed-2-routing-governed-2-r3-error
+      full_master: rows-108-ready-108-failed-0-routing-governed-108
+      applied: false
+    health:
+      public_api: 200
+      storefront: 200
+      app: 200
+      ops: 302
+      unauth_import: 401
+      unauth_coverage: 403
+      medusa_api_error_lines: 0
+      medusa_worker_error_lines: 0
+    production_modified: true
+  deploy: deployed-verified; no production Apply performed

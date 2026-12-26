@@ -1,9 +1,10 @@
 # CHG-131 — Bulk import pickup-routing parity (validate/apply) + master-CSV flow
 
-Date: 2026-12-26 · Revision-2 QC updated 2026-12-27 · Lane E (production-bound; local iteration lane B) · Branch
-`feat/import-routing-parity` · Status: independent review returned **BLOCK**; revision-2 fixes
-committed as `4c8b4a39` and locally verified including production-configured candidate image;
-**independent re-review pending; not deployed**.
+Date: 2026-12-26 · Production release verified 2026-12-27 · Lane E · Branch
+`feat/import-routing-parity` · Status: **deployed and verified in production**.
+Revision 2 (`4c8b4a39`) closes the independent review BLOCK; independent re-review PASS; live
+image `bazarbee-prod-medusa:4c8b4a39-chg131r2`; post-deploy **Validate-only** checks passed.
+No production Apply was performed.
 
 ## 1. Trigger
 
@@ -121,18 +122,18 @@ code or end-to-end Validate/Apply parity.
 - Master export shape unchanged (51 columns); enriched desktop copies with extra columns
   (`feature_brief`, `detailed_specs`, `spec_source`) are not import input.
 
-## 7. Deploy plan (conditional human request, remaining gates)
+## 7. Deploy plan (conditional human request; executed — see §10)
 
-1. Revision-2 local verification passed (§9); obtain a fresh independent diff/QC PASS on the
-   revision-2 diff, and rebuild/rehearse the production candidate from that exact commit. Do not
-   mutate shared staging data. The request to QC first and then update production is conditional
-   on these release gates, not permission to skip them.
-2. Verify the exact candidate image and production pin; create production DB and env backups
-   (`.env.bak-chg131-<ts>`). Recreate medusa-api/medusa-worker together only after gates pass.
-3. Post-deploy **validate-only** re-run of cases A/B/C (expect A ready + `routing_governed`,
-    B failed at Validate with R3 message, C 108/108 ready); do not Apply without separate
-    operator authorization.
-4. Rollback: previous image; no schema or experience-api change.
+1. Revision-2 local verification passed (§9); independent re-review PASS recorded. Shared
+   staging was not mutated; the full production-configured release rehearsal used the disposable
+   preview stack. The request to QC first and then update production was conditional on these
+   gates.
+2. Verified the production-built image from the exact source commit; created production DB and
+   env backups (`.env.bak-chg131-20261226T193949Z`). Recreated medusa-api/medusa-worker together
+   as a single controlled switch.
+3. Post-deploy **Validate-only** re-run of cases A/B/C passed (§10); no production Apply was
+    performed or authorized.
+4. Rollback: previous image `1f8496c3-removevariant20`; no schema or experience-api change.
 
 ## 8. Disposable preview / release-candidate QC — revision 1 (before independent review)
 
@@ -195,7 +196,7 @@ rehearsal is not a hosted-staging release.
     and clear pins without the intended preserved default.
   - **P2 residual:** typo SKU remains an explicit create path; UI says “Will create new product”.
     Creates under routing never pin or add coverage.
-- **Revision-2 fixes (committed locally as `4c8b4a39`; not deployed):**
+- **Revision-2 fixes (commit `4c8b4a39`; later deployed — see §10):**
   - Removed product-row → SKU-default synthesis from `product-import/route.ts`. Product-row
     pickup addresses only feed explicit-default conflict validation in
     `product-import-routing.ts` (`productPickupAddresses`), never coverage writes.
@@ -226,7 +227,73 @@ rehearsal is not a hosted-staging release.
     help string; compiled route JS contains `routingProductAddresses` and not the old
     `routingProductDefaults`. Container `/health` returned 200 and passed the same integrated
     harness with `coverage_upserted: 1`, `coverage_removed: 1`, zero synthesized SKU defaults and
-    zero default routes. Candidate is **local only**—not uploaded, pinned, or deployed.
-- **Remaining:** fresh independent re-review of the revision-2 diff; production image handoff,
-  backups and post-release Validate-only checks. Production was read-only checked and remains
-  on the old image; no production writes.
+    zero default routes. That local candidate was not itself uploaded or pinned; the production
+    release built from the same commit on the production host (§10).
+- **Independent re-review revision 2: PASS.** Re-review of commits `4c8b4a39` and `c463a9e5`
+  confirmed P0 and P1 resolved with no blocking regression in Validate/Apply parity, explicit
+  defaults, active-pin preservation, fail-before-write behavior, or admin wording. Non-blocking
+  P3 (revision-1 test-count wording in `CHG-131.yaml`) was corrected in `e478362c`. Re-reviewer
+  reran 216 Jest and 31 Bun tests; worktree clean. It noted P2 remains a documented residual,
+  local evidence is not hosted-staging verification, and production still required lane-E
+  authorization, backups, image/pin verification, and post-release Validate-only checks.
+
+## 10. Production release — 27 Dec 2026
+
+- **Authorization:** human request “can do a qc first and than update prodcutiomn” (chat,
+  2026-12-27) was treated as conditional lane-E approval: independent QC had to pass before the
+  single production switch. Independent revision-2 re-review returned PASS; no production Apply
+  authorized. Branch pushed: `feat/import-routing-parity` at `e478362c` (code `4c8b4a39`).
+- **Release source/build:** production worktree `/opt/bazarbee-production/release-4c8b4a39` at
+  `4c8b4a39af7a6aff9c5ae66ece5a259d53541153`; server-built image
+  `bazarbee-prod-medusa:4c8b4a39-chg131r2`, server image ID
+  `sha256:41bbe9300101fd45d06d4b533d7d879e588da732e9b904a9db053805f7c41e85`
+  (build log `artifacts/build-4c8b4a39-chg131r2.log`, started 19:33:18Z, ended 19:39:38Z).
+  Server-built image statics match the tested source: admin bundle
+  `mercur-admin-DyPbdC3E.js` 8,543,261 bytes with `routing_governed` and “never add coverage”
+  and without old “becomes its SKU default” help; compiled route has `routingProductAddresses`
+  and no old `routingProductDefaults`.
+- **Pre-switch backups (all verified):**
+  - `.env.bak-chg131-20261226T193949Z` (1,346 bytes, identical to `.env`).
+  - `artifacts/buildkart-before-chg131-20261226T193949Z.dump` (2,583,547 bytes; `PGDMP`;
+    `pg_restore --list` 1,433 lines).
+  - `artifacts/buildkart_experience-before-chg131-20261226T193949Z.dump` (862,102 bytes;
+    `PGDMP`; `pg_restore --list` 351 lines).
+  - Additional pre-switch copy `.env.bak-chg131-preswitch-20261226T194000Z`.
+- **Controlled switch:** `.env` pin changed to `PROD_MEDUSA_IMAGE=bazarbee-prod-medusa:4c8b4a39-chg131r2`;
+  `docker compose -f docker-compose.production.yml --env-file .env up -d --no-deps medusa-api medusa-worker`.
+  Both containers recreated together; API healthy and worker running by 19:40:17Z. Experience API
+  + event workers, web, Flutter, Postgres, CMS, Tryton and Workspace were not recreated; no schema
+  migration.
+- **Post-deploy Validate-only (live production, applied=false):**
+  - Case A — two corrected Minigold SKUs with the active seller-wide covered Basanwada point
+    (`pp_b167287577d743de9ec3f68decdcab8e`): HTTP 200, `ready 2/2`, `failed 0`,
+    `routing_governed 2`.
+  - Case B — same SKUs with uncovered Mumbai address: HTTP 200, `ready 0`, `failed 2/2`,
+    `routing_governed 2`, each error names an inactive/non-matching covered point and directs to
+    the Pickup pincode routing CSV. This is now a **Validate** failure, not an Apply-only failure.
+  - Case C — live master export full file: HTTP 200, **108 rows, ready 108/108, failed 0,
+    `routing_governed 108`**.
+  - Note: the ad hoc validation harness initially selected the other active covered point
+    (`pp_129…` Danpur, used only by specific SKU-default rows for certain cement SKUs), so Case A
+    correctly failed R3 for Minigold; the harness was corrected to select the active seller-wide
+    point and re-run. No writes occurred in either run (`mode=validate` only).
+- **Post-deploy health/integrity:**
+  - Public: `api.gobazarbee.com/health` 200; `gobazarbee.com` 200; `app.gobazarbee.com` 200;
+    `ops.gobazarbee.com` 302 (Cloudflare Access). Unauthenticated import route 401;
+    internal Experience coverage route 403.
+  - Log error lines since deploy: `medusa-api` 0, `medusa-worker` 0.
+  - Commerce DB counts unchanged: products 674, variants 679, sellers 1, offers 1,902.
+    Experience register unchanged: pickup points 3, coverage rows 3,350, upload batches 8;
+    0 batches and 0 coverage rows created since deploy.
+  - Containers: `medusa-api` healthy and `medusa-worker` running on the new image; prior services
+    unchanged and healthy.
+- **Residual / not claimed:** no production Apply was run; actual Minigold update / master write
+  remains an operator action after reviewing their file. P2 typo-create risk remains labeled in
+  UI. Hosted staging was not mutated; the full production-configured release rehearsal used the
+  disposable local preview stack documented in §8–§9. `project-context-handoff-2026-12-26.md`
+  was a dated snapshot and was not rewritten; live pin is recorded in CHG-131/workflow state.
+- **Rollback (if needed):** in `/opt/bazarbee-production`, restore
+  `.env.bak-chg131-20261226T193949Z` to `.env` (or set
+  `PROD_MEDUSA_IMAGE=bazarbee-prod-medusa:1f8496c3-removevariant20`) and run
+  `docker compose -f docker-compose.production.yml --env-file .env up -d --no-deps medusa-api medusa-worker`.
+  No schema change shipped, so no DB restore is required for a code rollback.

@@ -1,6 +1,6 @@
 # Product master CSV as the primary update path — resolution flow
 
-Date: 2026-12-26 · Revision 2 review-fix QC 2026-12-27 · Status: local remediation after independent review BLOCK; independent re-review and production release pending · Lane E (production-bound; local iteration lane B, UI + API, no schema)
+Date: 2026-12-26 · Revision 2 review-fix QC + production release 2026-12-27 · Status: **deployed and verified in production** as `bazarbee-prod-medusa:4c8b4a39-chg131r2` (commit `4c8b4a39`); independent review BLOCK → revision 2 PASS; post-deploy Validate-only A/B/C passed; no production Apply · Lane E (local iteration lane B, UI + API, no schema)
 Trigger: live import of two tyre rows failed at Apply with
 `"Pickup pincode routing is configured for this seller. Update pickup routing through the bulk
 import Pickup pincode routing CSV instead of assigning a single pickup point."`
@@ -201,10 +201,14 @@ Revision 2 — independent review blockers and local fixes (27 Dec 2026):
     outage returns 502 with no routing/product writes in both modes.
 - Disposable preview and re-review results are recorded in the CHG-131 evidence file.
 
-Remaining before deploy:
+Release outcome (27 Dec 2026):
 
-1. Pass independent re-review of the final revision-2 diff and rerun disposable integrated/visual
-   QC with the fixes.
-2. Human-approved production release (lane E) with pin guard + env backup; only **after** release,
-   run production Validate-only checks for the two corrected SKUs and 108-row master. No production
-   Apply is authorized by this implementation.
+1. Independent re-review of revision 2 returned **PASS** with no blocking findings.
+2. Human-requested conditional production release completed: image built from commit `4c8b4a39`
+   in `/opt/bazarbee-production/release-4c8b4a39`, medusa-api/medusa-worker recreated together,
+   previous image retained for rollback, production DB and env backups recorded in CHG-131
+   evidence §10.
+3. Production Validate-only checks passed: covered Minigold rows `ready 2/2`, uncovered rows
+   `failed 2/2` at Validate with the routing-CSV error, live master `ready 108/108`; no Apply
+   was run and zero DB rows were written since deploy. Production Apply remains an operator
+   action after reviewing their file.
