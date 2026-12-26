@@ -93,10 +93,15 @@ outcome:
     on approved-row Apply failure, inactive explicit routingExplicit, effective delivery_only,
     repeat-row fulfilment_mode rejection, routing_mode=replace rejection and admin route action
   - >-
-    Revision-2 production-configured candidate bazarbee-prod-medusa:5b8a14a1-chg132r2 built from
-    commit 5b8a14a1 locally and passed full revision-2 harness; admin bundle lacks routing upload;
-    compiled route has approved_rows and replace guards; image ID
-    sha256:c15f0ea7bee7a752cdaa3c656bcf4f298f2fee221590a34a1a3844fa0eaf30cd (local only)
+    Revision-2 candidate 5b8a14a1-chg132r2 passed revision-2 harness only and is superseded;
+    do not deploy
+  - >-
+    Revision-3 production-configured candidate bazarbee-prod-medusa:26c968d0-chg132r3 built from
+    commit 26c968d0 locally and passed full revision-3 harness (including multi-point, inactive,
+    ALL default, invalid 422, exported subset, blank-SKU guard, mixed failed-row filtering and
+    new-product create); admin bundle lacks routing upload and renders warnings; compiled route
+    has approved_rows, pending readiness checks and failed-source tracking; image ID
+    sha256:86f22b5dccbed8ff8b0bff8983df43fdded90a929800f5fc5ffef940060201d3 (local only)
   - >-
     Admin Playwright visual pass from revision 1 remains valid for the unchanged single-upload UI
     and updated type includes route; no post-login console errors
@@ -137,6 +142,6 @@ outcome:
   - failedRoutingSourceRows marks failed plan rows; admin Results renders routing.warnings including rollback/re-apply warnings.
   - Added regression tests for delivery_only export, same-file mode transition, failed-row readiness leak, exported delivery_only validity, rollback-failure warning.
   pending_checks:
-  - Revision-3 local integrated/candidate rehearsal and fresh independent re-review
+  - Fresh independent re-review of revision-3 diff and tests
   - Explicit human production release authorization for CHG-132
   deploy: not-deployed; production remains bazarbee-prod-medusa:4c8b4a39-chg131r2

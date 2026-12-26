@@ -1871,8 +1871,9 @@ active_changes:
     independent_review_rev1: BLOCK-2-high-2-medium-2-low-1-nit
     independent_review_rev2: BLOCK-3-medium-2-low-plus-1-residual
     independent_review_rev3: pending
-    revision3_disposable_integration: pending
-    revision3_production_candidate_image: pending
+    revision3_disposable_integration: pass-blank-multipoint-inactive-default-invalid-export-blank-sku-mixed-create
+    revision3_production_candidate_image: image-26c968d0-chg132r3-local-only-pass
+    revision3_candidate_image_id: sha256-86f22b5dccbed8ff8b0bff8983df43fdded90a929800f5fc5ffef940060201d3
   production_release:
     status: not-deployed-pending-revision3-candidate-re-review-and-human-approval
     production_image: bazarbee-prod-medusa:4c8b4a39-chg131r2

@@ -2,8 +2,9 @@
 
 Date: 2026-12-27 · Lane E (production-bound; local iteration B) · Branch
 `feat/single-csv-pickup-routing` · Status: independent reviews revision 1 and 2 returned
-**BLOCK**; revision-3 fixes implemented and unit/typechecked; **revision-3 integrated/candidate
-rehearsal, fresh independent re-review and production authorization pending; NOT deployed**.
+**BLOCK**; revision-3 fixes committed as `26c968d0`, unit/typechecked and revision-3
+production-configured candidate passed full disposable harness; **fresh independent re-review
+and production authorization pending; NOT deployed**.
 
 Trigger: user requested one product CSV only (with pickup details) and no separate pickup
 routing CSV upload. Follow-up answers: the product CSV drives SKU pincodes, and one SKU must
@@ -98,15 +99,20 @@ Canonical operator rules: `docs/implementation/single-csv-pickup-routing-2026-12
     `...-invalid.png`.
 - Revision-1 candidate (superseded by revision-2 fixes): `bazarbee-prod-medusa:c6b4ced0-chg132qc`
   built from commit `c6b4ced0`; passed revision-1 harness only. Do NOT deploy this tag.
-- **Revision-2 production-configured candidate (local only):**
+- Revision-2 production-configured candidate (local only, superseded):
   `bazarbee-prod-medusa:5b8a14a1-chg132r2` built from commit `5b8a14a1` (image ID
-  `sha256:c15f0ea7bee7a752cdaa3c656bcf4f298f2fee221590a34a1a3844fa0eaf30cd`).
-  Admin bundle `mercur-admin-Da3idAwj.js` (8,533,567 bytes) contains new help and lacks
-  `routing-file-input`; compiled route JS includes the product-CSV routing error,
-  `approved_rows` guard and `routing_mode=replace` rejection. Container `/health` 200 and the same
-  revision-2 disposable integration harness passed (`CHG132_BASE=9012`), including blank-SKU guard,
-  mixed approved/failed row filtering, inactive route export/roundtrip and new-product creation.
-  Candidate is local-only; not uploaded/pinned/deployed.
+  `sha256:c15f0ea7bee7a752cdaa3c656bcf4f298f2fee221590a34a1a3844fa0eaf30cd`);
+  passed revision-2 harness only. Do NOT deploy this tag.
+- **Revision-3 production-configured candidate (local only):**
+  `bazarbee-prod-medusa:26c968d0-chg132r3` built from commit `26c968d0` (image ID
+  `sha256:86f22b5dccbed8ff8b0bff8983df43fdded90a929800f5fc5ffef940060201d3`).
+  Admin bundle `mercur-admin-CbNkxv_E.js` (8,533,881 bytes) contains new help, warnings rendering,
+  and lacks `routing-file-input`; compiled route JS includes the product-CSV routing error,
+  `approved_rows` guard, pending Validate readiness checks and failed-source-row tracking.
+  Container `/health` 200 and the full revision-3 disposable integration harness passed
+  (`CHG132_BASE=9012`), including multi-point SKU, inactive route, explicit ALL default, invalid
+  422, exported subset roundtrip, blank-SKU guard, mixed failed-row filtering and new-product
+  creation. Candidate is local-only; not uploaded/pinned/deployed.
 
 ## 4. Revision-1 independent review BLOCK and revision-2 fixes (27 Dec 2026)
 
@@ -160,7 +166,7 @@ Canonical operator rules: `docs/implementation/single-csv-pickup-routing-2026-12
      plan row status could show applied for a failed source row.
   6. LOW residual — Experience rollback restores coverage only (orphan pickup points remain) and
      refuses if a later batch touched the seller; limited tests for pin-clear skip/rollback failure.
-- Revision-3 fixes (committed locally; candidate rebuild pending at time of writing):
+- Revision-3 fixes (committed as `26c968d0`; candidate `26c968d0-chg132r3`):
   - `product-master-export.ts`: skip explicit SKU route cells/repeat rows when product effective
     mode is `delivery_only`; export unit test added.
   - `route.ts` route-only repeat branch uses primary row's explicit `fulfilment_mode` first, then
@@ -176,11 +182,11 @@ Canonical operator rules: `docs/implementation/single-csv-pickup-routing-2026-12
   rollback can leave orphan pickup points; Experience refuses rollback if a later committed batch
   touched the same sellers (warning rendered, failed row routing may remain). These are existing
   platform limits; normal single-CSV Apply filters unapproved/failed rows before writing.
-- Revision-2 candidate `5b8a14a1-chg132r2` passed revision-2 harness but is superseded by these
-  fixes; do not deploy it. Revision-3 candidate rebuild/rehearsal pending.
+- Revision-3 candidate `26c968d0-chg132r3` passed the full disposable harness; revision-2
+  candidate `5b8a14a1-chg132r2` is superseded/do-not-deploy.
 
 ## 6. Pending before production
 
-- Revision-3 disposable integrated/candidate image rehearsal and fresh independent re-review.
+- Fresh independent re-review of the revision-3 diff and tests.
 - Explicit human production authorization for this new change; deployment must follow CHG-131
   backup/rollback/pin procedure.
