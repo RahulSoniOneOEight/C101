@@ -1868,7 +1868,8 @@ active_changes:
     revision1_candidate_image: image-c6b4ced0-chg132qc-local-only-pass-superseded
     independent_review_rev1: BLOCK-2-high-2-medium-2-low-1-nit
     independent_review_rev2: pending
-    revision2_production_candidate_image: pending
+    revision2_production_candidate_image: image-5b8a14a1-chg132r2-local-only-pass
+    revision2_candidate_image_id: sha256-c15f0ea7bee7a752cdaa3c656bcf4f298f2fee221590a34a1a3844fa0eaf30cd
   production_release:
     status: not-deployed-pending-revision2-candidate-re-review-and-human-approval
     production_image: bazarbee-prod-medusa:4c8b4a39-chg131r2

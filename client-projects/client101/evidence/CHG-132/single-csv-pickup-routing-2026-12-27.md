@@ -2,8 +2,9 @@
 
 Date: 2026-12-27 · Lane E (production-bound; local iteration B) · Branch
 `feat/single-csv-pickup-routing` · Status: revision-1 independent review returned **BLOCK**;
-revision-2 fixes implemented and locally verified; **revision-2 candidate build, independent
-re-review and production authorization pending; NOT deployed**.
+revision-2 fixes implemented, locally verified and revision-2 production-configured candidate
+passed full disposable harness; **fresh independent re-review and production authorization
+pending; NOT deployed**.
 
 Trigger: user requested one product CSV only (with pickup details) and no separate pickup
 routing CSV upload. Follow-up answers: the product CSV drives SKU pincodes, and one SKU must
@@ -97,9 +98,16 @@ Canonical operator rules: `docs/implementation/single-csv-pickup-routing-2026-12
     `C:\Users\LENOVO\AppData\Local\Temp\opencode\chg132-qc-single-csv-valid.png` and
     `...-invalid.png`.
 - Revision-1 candidate (superseded by revision-2 fixes): `bazarbee-prod-medusa:c6b4ced0-chg132qc`
-  built from commit `c6b4ced0` (image ID
-  `sha256:5d97c62b5e52ced3d80ea5ea8687d8d7c7d8eadb985ccbe12cc53767858e0f8d`);
-  passed the revision-1 harness. Do NOT deploy this tag; revision-2 candidate must be rebuilt.
+  built from commit `c6b4ced0`; passed revision-1 harness only. Do NOT deploy this tag.
+- **Revision-2 production-configured candidate (local only):**
+  `bazarbee-prod-medusa:5b8a14a1-chg132r2` built from commit `5b8a14a1` (image ID
+  `sha256:c15f0ea7bee7a752cdaa3c656bcf4f298f2fee221590a34a1a3844fa0eaf30cd`).
+  Admin bundle `mercur-admin-Da3idAwj.js` (8,533,567 bytes) contains new help and lacks
+  `routing-file-input`; compiled route JS includes the product-CSV routing error,
+  `approved_rows` guard and `routing_mode=replace` rejection. Container `/health` 200 and the same
+  revision-2 disposable integration harness passed (`CHG132_BASE=9012`), including blank-SKU guard,
+  mixed approved/failed row filtering, inactive route export/roundtrip and new-product creation.
+  Candidate is local-only; not uploaded/pinned/deployed.
 
 ## 4. Revision-1 independent review BLOCK and revision-2 fixes (27 Dec 2026)
 
@@ -115,7 +123,7 @@ Canonical operator rules: `docs/implementation/single-csv-pickup-routing-2026-12
   5. LOW — routing-only classifier omitted `fulfilment_mode`; hand-maintained field list fragile.
   6. LOW — legacy `routing_mode=replace` remained reachable alongside product-sourced routing.
   7. NIT — admin `RowResult.action` type missed `"route"`.
-- Revision-2 fixes (local, uncommitted at time of writing):
+- Revision-2 fixes (committed as `5b8a14a1`; candidate `5b8a14a1-chg132r2`):
   - `routingRowFromProductRow` returns null without `variant_sku`; product CSV can never create a
     seller-wide route. Blank-SKU row fails with existing product validation errors.
   - Apply parses `approved_rows` before routing conversion, excludes unapproved product rows from
@@ -140,7 +148,6 @@ Canonical operator rules: `docs/implementation/single-csv-pickup-routing-2026-12
 
 ## 5. Pending before production
 
-- Rebuild/rehearse revision-2 production-configured candidate image.
 - Fresh independent re-review of the revision-2 diff and tests.
 - Explicit human production authorization for this new change; deployment must follow CHG-131
   backup/rollback/pin procedure.
