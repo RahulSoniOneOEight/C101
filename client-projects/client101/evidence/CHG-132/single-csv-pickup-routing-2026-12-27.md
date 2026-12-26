@@ -1,8 +1,9 @@
 # CHG-132 — Single product CSV with pickup routing (no companion upload)
 
 Date: 2026-12-27 · Lane E (production-bound; local iteration B) · Branch
-`feat/single-csv-pickup-routing` · Status: implemented locally and local QC passed;
-**independent review and production release still pending; NOT deployed**.
+`feat/single-csv-pickup-routing` · Status: revision-1 independent review returned **BLOCK**;
+revision-2 fixes implemented and locally verified; **revision-2 candidate build, independent
+re-review and production authorization pending; NOT deployed**.
 
 Trigger: user requested one product CSV only (with pickup details) and no separate pickup
 routing CSV upload. Follow-up answers: the product CSV drives SKU pincodes, and one SKU must
@@ -53,8 +54,9 @@ Canonical operator rules: `docs/implementation/single-csv-pickup-routing-2026-12
 
 ## 3. Local verification (27 Dec 2026)
 
-- Jest unit (excluding 3 Bun-only suites): **21 suites / 228 tests pass**.
-- Bun suites: **3 suites / 31 tests pass**.
+- Revision 2: Jest unit (excluding 3 Bun-only suites): **21 suites / 234 tests pass**
+  (revision 1 had 228; 6 new review-regression route tests).
+- Revision 1 and 2: Bun suites **3 suites / 31 tests pass**.
 - `packages/api tsc --noEmit`: exit 0. `apps/admin tsc -b`: exit 0.
 - Disposable stack: local `chg132-qc-postgres` (commerce + Experience), Redis, NATS,
   Experience API (`PICKUP_COVERAGE_MODE=enforced`), Medusa watch API, admin Vite preview.
@@ -79,6 +81,12 @@ Canonical operator rules: `docs/implementation/single-csv-pickup-routing-2026-12
   - New product creation from one CSV with two pickup points: Validate `create,route` both ready;
     Apply `created 1`, `updated 1`, `failed 0`; both coverage rows present and product variant
     exists.
+  - Revision-2 additions in the same disposable harness: explicit inactive route
+    (`pickup_routing_active=no`) Validate/Apply succeeds and exports with active `no`; blank-SKU
+    product row with pincodes fails and writes no seller-wide route; mixed valid/invalid product
+    rows with `approved_rows:[2]` apply only the approved row's routing (failed row pincode absent
+    from coverage); exported affected SKU subset including inactive route row validated
+    `ready 5/5`. Re-run after fixes passed all cases.
 - Admin visual QC (Playwright 1440×900, authenticated local preview):
   - `routing-file-input` count 0, `routing-upload-section` count 0, one CSV file input only.
   - Valid single-CSV row shows "Validated — not saved yet", ready row, routing note
@@ -88,19 +96,51 @@ Canonical operator rules: `docs/implementation/single-csv-pickup-routing-2026-12
   - No post-login console errors. Local screenshots:
     `C:\Users\LENOVO\AppData\Local\Temp\opencode\chg132-qc-single-csv-valid.png` and
     `...-invalid.png`.
-- Production-configured candidate (local only): `bazarbee-prod-medusa:c6b4ced0-chg132qc`
-  built once from commit `c6b4ced0` (image ID
-  `sha256:5d97c62b5e52ced3d80ea5ea8687d8d7c7d8eadb985ccbe12cc53767858e0f8d`).
-  Admin bundle `mercur-admin-Da3idAwj.js` (8,533,567 bytes) contains the new single-CSV help and
-  `pickup_service_pincodes`, lacks `routing-file-input` and old companion CSV help; compiled route
-  contains the product-CSV routing error and `routingProductAddresses`. Container `/health`
-  returned 200 and passed the same full disposable integration harness (`CHG132_BASE=9012`),
-  including multi-point SKU, explicit default, invalid 422, exported subset and new product
-  creation. Candidate is local-only; not uploaded/pinned/deployed.
+- Revision-1 candidate (superseded by revision-2 fixes): `bazarbee-prod-medusa:c6b4ced0-chg132qc`
+  built from commit `c6b4ced0` (image ID
+  `sha256:5d97c62b5e52ced3d80ea5ea8687d8d7c7d8eadb985ccbe12cc53767858e0f8d`);
+  passed the revision-1 harness. Do NOT deploy this tag; revision-2 candidate must be rebuilt.
 
-## 4. Pending before production
+## 4. Revision-1 independent review BLOCK and revision-2 fixes (27 Dec 2026)
 
-- Fresh independent re-review of the CHG-132 diff and tests.
-- Explicit human production authorization for this new change; deployment must follow CHG-131
-  backup/rollback/pin procedure. Production remains on
+- Independent read-only reviewer verdict: **BLOCK**. Findings:
+  1. HIGH — blank-SKU product row became a seller-wide route and was applied even though the row
+     failed.
+  2. HIGH — routing batch included failed/unapproved rows and ran before product-row validation;
+     new-SKU creation failure could leave coverage behind.
+  3. MEDIUM — `pickup_routing_active=no` product row failed Validate and inactive exported route
+     could not round-trip.
+  4. MEDIUM — `delivery_only` contradiction checked only the explicit cell, not the existing
+     product's effective mode.
+  5. LOW — routing-only classifier omitted `fulfilment_mode`; hand-maintained field list fragile.
+  6. LOW — legacy `routing_mode=replace` remained reachable alongside product-sourced routing.
+  7. NIT — admin `RowResult.action` type missed `"route"`.
+- Revision-2 fixes (local, uncommitted at time of writing):
+  - `routingRowFromProductRow` returns null without `variant_sku`; product CSV can never create a
+    seller-wide route. Blank-SKU row fails with existing product validation errors.
+  - Apply parses `approved_rows` before routing conversion, excludes unapproved product rows from
+    routing input/entries, and rejects Apply without `approved_rows` when product rows carry
+    routing. Route-only repeats also require their primary row to have succeeded.
+  - Product-sourced routing rejects `routing_mode:"replace"`; merge preserves seller-wide routes.
+  - If an approved product row still fails during Apply, the routing batch is rolled back and
+    re-applied with only successful/legacy entries (route source row tracked per entry); pin
+    clearing skips offers whose source rows all failed.
+  - Explicit routing rows pass `routingExplicit` through `UpdatePlanContext`/`planFulfilmentRow`
+    so inactive explicit routes validate/apply; export can round-trip `pickup_routing_active=no`.
+  - Effective `delivery_only` check now uses `modeCell ?? snapshot.fulfilment.mode`; route-only
+    repeat rows check existing product metadata effective mode too.
+  - `fulfilment_mode` added to non-pickup product fields; repeat rows carrying it fail duplicate
+    rules instead of silently ignoring it. Updated plan/docs: repeat rows leave `fulfilment_mode`
+    blank.
+  - Admin `RowResult.action` includes `"route"`.
+- Revision-2 local checks pass: **21 Jest suites / 234 tests**, **3 Bun suites / 31 tests**,
+  API/admin tsc, re-run disposable integration above. `product-bulk-update.ts` added to CHG-132
+  scope lock for `routingExplicit`. Production remains untouched on
   `bazarbee-prod-medusa:4c8b4a39-chg131r2`.
+
+## 5. Pending before production
+
+- Rebuild/rehearse revision-2 production-configured candidate image.
+- Fresh independent re-review of the revision-2 diff and tests.
+- Explicit human production authorization for this new change; deployment must follow CHG-131
+  backup/rollback/pin procedure.

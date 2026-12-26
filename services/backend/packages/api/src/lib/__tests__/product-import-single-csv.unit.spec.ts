@@ -24,6 +24,15 @@ describe("single product CSV pickup routing helpers", () => {
         pickup_service_pincodes: "  ",
       }),
     ).toBeNull();
+    // Product CSV routing is SKU-specific; blank SKU must never become seller-wide.
+    expect(
+      routingRowFromProductRow({
+        variant_sku: "",
+        seller: "Seller",
+        pickup_service_pincodes: "302001",
+        ...pickup,
+      }),
+    ).toBeNull();
   });
 
   it("translates ALL and * into a default routing row", () => {
@@ -77,6 +86,7 @@ describe("single product CSV pickup routing helpers", () => {
     ).toBe(false);
     expect(hasNonPickupProductFields({ ...pickup, b2c_selling_price: "99" })).toBe(true);
     expect(hasNonPickupProductFields({ ...pickup, product_title: "Title" })).toBe(true);
+    expect(hasNonPickupProductFields({ ...pickup, fulfilment_mode: "both" })).toBe(true);
   });
 
   it("allows only pickup-routing-only repeats of the same seller + SKU", () => {
@@ -102,6 +112,13 @@ describe("single product CSV pickup routing helpers", () => {
           seller: "Other Seller",
           ...pickup,
           pickup_service_pincodes: "302003",
+        },
+        {
+          variant_sku: "SKU-1",
+          seller: "Seller",
+          ...pickup,
+          fulfilment_mode: "both",
+          pickup_service_pincodes: "302004",
         },
       ],
       (raw) => String(raw ?? "").toLowerCase(),

@@ -112,6 +112,13 @@ export function planFulfilmentRow(input: {
   routingSellerId?: string | null;
   /** Active pickup points already covered by the seller's routing (R2 match set). */
   coveredPoints?: CoveredPickupAddress[];
+  /**
+   * True when this row supplies its own pickup_service_pincodes routing row
+   * (including pickup_routing_active=no). The row's routing address is validated
+   * by the routing parser, so an inactive explicit route must not fail here as
+   * an unmatched active covered point.
+   */
+  routingExplicit?: boolean;
 }): FulfilmentRowPlan {
   const { row, sellerId, current, points } = input;
   const errors: string[] = [];
@@ -206,7 +213,10 @@ export function planFulfilmentRow(input: {
           point.seller_id === sellerId &&
           pickupPointMatchesAddress(point, validated.value!),
       );
-      if (!matchedCovered) {
+      // Explicit routing rows (active or inactive) carry their own validated
+      // pickup point and routing pincode list, so they are not required to
+      // match an already active covered point here.
+      if (!matchedCovered && input.routingExplicit !== true) {
         errors.push(
           "Pickup pincode routing is configured for this seller and the row's pickup address does not match an active covered pickup point. Add pickup_service_pincodes with the pickup address for this SKU in the product CSV, or match an active covered point instead of assigning a single pickup point.",
         );

@@ -151,6 +151,8 @@ export interface UpdatePlanContext {
   routingSellerId?: string | null;
   /** Active pickup points already covered by the seller's routing (match set). */
   routingCoveredPoints?: CoveredPickupAddress[];
+  /** True when the product row itself supplies pickup_service_pincodes (including inactive). */
+  routingExplicit?: boolean;
 }
 
 export interface PlannedSkuUpdate {
@@ -586,6 +588,7 @@ export function planExistingSkuUpdate(
     routingActive: ctx.routingActive === true,
     routingSellerId: ctx.routingSellerId ?? (effectiveSellerId || null),
     coveredPoints: ctx.routingCoveredPoints ?? [],
+    routingExplicit: ctx.routingExplicit === true,
   });
   for (const message of fulfilmentPlan.errors) {
     if (!errors.includes(message)) errors.push(message);

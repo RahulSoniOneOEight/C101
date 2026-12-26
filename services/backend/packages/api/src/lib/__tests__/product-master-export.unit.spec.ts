@@ -344,6 +344,7 @@ describe("product master export formatting", () => {
     });
     const pointA = point("pp_a", "12 Main Road", "303302");
     const pointB = point("pp_b", "55 New Street", "302001");
+    const pointC = point("pp_c", "99 Inactive Road", "302009");
     const coverage = (
       id: string,
       pointRecord: PickupPointRecord,
@@ -406,12 +407,13 @@ describe("product master export formatting", () => {
         coverage("c2", pointA, "SKU-MULTI", "302001"),
         coverage("c3", pointA, "SKU-MULTI", "302002"),
         coverage("c4", pointB, "SKU-MULTI", "327001"),
+        coverage("c6", pointC, "SKU-MULTI", "302009", false),
         // Inherited seller-wide coverage stays implicit, not duplicated onto the SKU.
         coverage("c5", pointA, null, "303302"),
       ],
     };
     const rows = buildMasterRows(data);
-    expect(rows).toHaveLength(3);
+    expect(rows).toHaveLength(4);
     expect(rows[0]).toMatchObject({
       variant_sku: "SKU-MULTI",
       seller: "Seller One",
@@ -439,6 +441,14 @@ describe("product master export formatting", () => {
       pickup_routing_active: "yes",
     });
     expect(rows[2].product_title ?? "").toBe("");
+    expect(rows[3]).toMatchObject({
+      variant_sku: "SKU-MULTI",
+      seller: "Seller One",
+      pickup_point_name: "pp_c",
+      pickup_address_1: "99 Inactive Road",
+      pickup_service_pincodes: "302009",
+      pickup_routing_active: "no",
+    });
   });
 
   it("formats decimal B2B price-list rows and tiers as rupee cells", () => {

@@ -1848,24 +1848,27 @@ active_changes:
     doc: client-projects/client101/evidence/CHG-131/import-routing-parity-2026-12-26.md
 
 - change_id: CHG-132
-  revision: 1
-  status: implemented-local
+  revision: 2
+  status: review-blocked-remediation-local
   implementation_authorized: true
   production_release_authorized: false
-  scope: single-csv-pickup-routing-local-qc-passed-pending-review-and-deploy-approval
+  scope: single-csv-pickup-routing-revision2-fixes-local-verified-pending-candidate-and-re-review
   lane: E
   local_iteration_lane: B
   proposal: client-projects/client101/changes/CHG-132.yaml
   evidence: client-projects/client101/evidence/CHG-132/single-csv-pickup-routing-2026-12-27.md
   doc: docs/implementation/single-csv-pickup-routing-2026-12-27.md
   qc:
-    local_unit: jest-21-suites-228-tests-pass-bun-31-pass
+    revision1_unit: jest-21-suites-228-tests-pass-bun-31-pass
+    revision2_unit: jest-21-suites-234-tests-pass-bun-31-pass
     typecheck: api-tsc-pass-admin-tsc-pass
-    disposable_integration: pass-blank-multipoint-default-invalid-export-create
+    revision1_disposable_integration: pass-blank-multipoint-default-invalid-export-create
+    revision2_disposable_integration: pass-inactive-blank-sku-mixed-rows-export-roundtrip-create
     admin_visual: pass-single-upload-valid-invalid
-    production_candidate_image: image-c6b4ced0-chg132qc-local-only-pass
-    candidate_image_id: sha256-5d97c62b5e52ced3d80ea5ea8687d8d7c7d8eadb985ccbe12cc53767858e0f8d
-    independent_review: pending
+    revision1_candidate_image: image-c6b4ced0-chg132qc-local-only-pass-superseded
+    independent_review_rev1: BLOCK-2-high-2-medium-2-low-1-nit
+    independent_review_rev2: pending
+    revision2_production_candidate_image: pending
   production_release:
-    status: not-deployed-pending-review-and-human-approval
+    status: not-deployed-pending-revision2-candidate-re-review-and-human-approval
     production_image: bazarbee-prod-medusa:4c8b4a39-chg131r2

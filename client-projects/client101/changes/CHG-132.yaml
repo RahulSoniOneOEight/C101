@@ -1,6 +1,6 @@
 change_id: CHG-132
-revision: 1
-status: implemented-local
+revision: 2
+status: review-blocked-remediation-local
 request: >-
   Make the product master CSV the single upload for product updates and pickup routing:
   the operator uploads one product CSV containing pickup details, with no second pickup-routing
@@ -30,6 +30,7 @@ scope_lock:
   - services/backend/packages/api/src/lib/product-import-single-csv.ts
   - services/backend/packages/api/src/lib/product-master-export.ts
   - services/backend/packages/api/src/lib/product-import-fulfilment.ts
+  - services/backend/packages/api/src/lib/product-bulk-update.ts
   - services/backend/packages/api/src/lib/__tests__/product-import-route-parity.unit.spec.ts
   - services/backend/packages/api/src/lib/__tests__/product-import-routing.unit.spec.ts
   - services/backend/packages/api/src/lib/__tests__/product-import-single-csv.unit.spec.ts
@@ -72,7 +73,7 @@ outcome:
   - product master export round-trips explicit SKU routes and multiple points
   - unit, typecheck and disposable integrated QC pass; no production deploy until separately authorized
   local_checks:
-  - Jest unit 21 suites / 228 tests pass (excluding 3 Bun-only suites)
+  - Jest unit 21 suites / 234 tests pass (excluding 3 Bun-only suites; revision 2 has 6 new review-regression tests)
   - Bun 3 suites / 31 tests pass
   - packages/api tsc --noEmit exit 0; apps/admin tsc -b exit 0
   - >-
@@ -84,10 +85,40 @@ outcome:
     Admin Playwright visual pass - no routing upload controls, one CSV input, valid ready note,
     invalid Apply disabled, zero post-login console errors
   - >-
-    Production-configured candidate image c6b4ced0-chg132qc built locally and passed full
-    integrated harness; admin bundle lacks routing-file-input/old companion help, route JS has
-    single-CSV error/routingProductAddresses; image ID sha256:5d97c62b5e52ced3d80ea5ea8687d8d7c7d8eadb985ccbe12cc53767858e0f8d
+    Revision-2 disposable integration pass includes inactive route (active=no) Validate/Apply and
+    export roundtrip; blank-SKU row writes no seller-wide route; mixed approved/failed rows apply
+    only approved routing; new product multi-point create still passes
+  - >-
+    Revision-2 unit tests cover blank-SKU guard, failed/unapproved row exclusion, rollback/re-apply
+    on approved-row Apply failure, inactive explicit routingExplicit, effective delivery_only,
+    repeat-row fulfilment_mode rejection, routing_mode=replace rejection and admin route action
+  - >-
+    Revision-1 candidate c6b4ced0-chg132qc was built/rehearsed but is superseded; revision-2
+    candidate rebuild pending
+  - >-
+    Admin Playwright visual pass from revision 1 remains valid for the unchanged single-upload UI
+    and updated type includes route; no post-login console errors
+  independent_review_revision1_2026_12_27:
+    verdict: BLOCK
+    findings:
+    - HIGH: blank-SKU product row became a seller-wide route and was applied even though the row failed
+    - HIGH: routing batch included failed/unapproved rows and ran before product-row validation; new-SKU failure could leave coverage behind
+    - MEDIUM: pickup_routing_active=no product row failed Validate; master export could not round-trip inactive routes
+    - MEDIUM: delivery_only contradiction only checked explicit CSV cell, not existing effective mode
+    - LOW: routing-only classifier omitted fulfilment_mode; fragile hand-maintained field list
+    - LOW: legacy routing_mode=replace remained reachable with product-sourced routing rows
+    - NIT: admin RowResult.action type missed route
+  revision2_fixes:
+  - Product-sourced routing rows require variant_sku; blank SKU rows never become seller-wide routes.
+  - Apply requires approved_rows for product-sourced routing and excludes unapproved rows before building routing input/entries.
+  - Legacy routing_mode=replace rejected when product CSV rows supply routing.
+  - Approved product rows failing during Apply trigger routing batch rollback and merge re-apply of remaining/successful entries; route-only repeats fail if their primary product row failed; pin clearing skips fully failed sources.
+  - Explicit routing rows pass routingExplicit to fulfilment planner so inactive explicit routes validate/apply and round-trip.
+  - delivery_only check uses explicit or existing effective product mode; route-only repeats check existing product effective mode too.
+  - fulfilment_mode added to non-pickup product fields so repeats carrying it are rejected, not silently ignored.
+  - Admin RowResult.action includes route.
   pending_checks:
-  - Fresh independent review of CHG-132 diff
+  - Revision-2 local tests, disposable integrated/visual QC and candidate image rehearsal
+  - Fresh independent re-review of revision-2 diff
   - Explicit human production release authorization for CHG-132
   deploy: not-deployed; production remains bazarbee-prod-medusa:4c8b4a39-chg131r2

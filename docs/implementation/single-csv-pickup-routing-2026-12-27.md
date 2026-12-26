@@ -52,12 +52,14 @@ Repeat the same `variant_sku` + `seller` on additional rows:
 1. **First row** for the SKU + seller is the product row. It may carry commerce fields and/or
    one pickup-routing group.
 2. **Additional rows** for the same SKU + seller are allowed only as **pickup-routing-only rows**:
-   - Leave all product/commerce columns blank (`product_title`, prices, stock, images, etc.).
+   - Leave all product/commerce/fulfilment columns blank (`product_title`, prices, stock, images,
+     `fulfilment_mode`, etc.).
    - Keep `variant_sku` and `seller` filled.
    - Fill `pickup_*` address columns + `pickup_service_pincodes` for that pickup point.
    - These rows update routing only; they do not write the product.
-3. A repeat row carrying product/commerce fields, or missing pickup routing details, fails with
-   the existing duplicate-SKU error.
+3. A repeat row carrying product/commerce/`fulfilment_mode` fields, or missing pickup routing
+   details, fails with the existing duplicate-SKU error. A repeat row whose primary product row
+   failed also fails and is not applied.
 
 Example (one SKU, two pickup points):
 
@@ -77,17 +79,27 @@ The same file can also update prices on row 1 and routing on both rows in one Ap
 - Any invalid routing row fails its product CSV row at Validate; Apply is blocked before any
   routing batch or product write (HTTP 422). The admin page also disables Apply while routing
   totals show invalid rows.
-- Routing writes happen in the same `bulkUpsertPickupRouting` batch before product rows
-  (mode `merge`), so existing seller-wide routes stay intact and SKU-specific routes override
-  only their listed pincodes.
+- Product CSV routing is SKU-specific only: a blank `variant_sku` product row never becomes a
+  seller-wide route. Legacy API `routing_mode=replace` is rejected when product rows supply
+  routing; single-CSV routing always uses merge semantics so existing seller-wide routes stay
+  intact and SKU-specific routes override only their listed pincodes.
+- Apply requires `approved_rows` for product-sourced routing (the admin UI sends the ready rows
+  from Validate). Unapproved/failed rows never contribute routing entries. If an approved product
+  row still fails during Apply, its routing entries are removed by rolling back the batch and
+  re-applying only the remaining entries; route-only repeats of a failed primary row fail too.
 - Coverage/point register lookup failure returns 502 before any write (CHG-131 fail-closed rule).
 - Active product pin carry-forward remains when routing first begins governing an existing SKU
   without an explicit default (preserves existing serviceability; fail-closed on point lookup).
-- `delivery_only` + `pickup_service_pincodes` is rejected as contradictory.
-- Product master export includes explicit SKU-specific routes (including SKU defaults as `ALL`)
-  and repeats extra points as routing-only rows with blank commerce cells. Inherited seller-wide
-  routes are not duplicated onto every SKU row; leaving them blank keeps the current seller-wide
-  routing untouched on re-import.
+- `delivery_only` + `pickup_service_pincodes` is rejected as contradictory using the explicit
+  cell or the existing product's effective mode; route-only repeats check the existing product's
+  effective mode as well.
+- `pickup_routing_active=no` on an explicit product row is valid: the row supplies its own
+  routing address/pincodes, so it does not fail the "match an active covered point" check when
+  no active point exists; it deactivates/updates the listed route.
+- Product master export includes explicit SKU-specific routes (including SKU defaults as `ALL`,
+  active and inactive rows) and repeats extra points as routing-only rows with blank commerce
+  cells. Inherited seller-wide routes are not duplicated onto every SKU row; leaving them blank
+  keeps the current seller-wide routing untouched on re-import.
 
 ## 5. Operator flow
 

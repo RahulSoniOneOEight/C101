@@ -33,6 +33,7 @@ const NON_PICKUP_PRODUCT_FIELDS = [
   "variant_name",
   "variant_description",
   "variant_image_url",
+  "fulfilment_mode",
   "b2c_list_price",
   "b2c_selling_price",
   "b2c_gst_inclusive",
@@ -80,11 +81,15 @@ export function routingRowFromProductRow(
   row: Record<string, unknown>,
 ): RoutingImportRow | null {
   const service = clean(row.pickup_service_pincodes);
-  if (!service) return null;
+  const sku = clean(row.variant_sku);
+  // Product CSV routing is SKU-specific only. Never let a blank variant_sku
+  // turn a product row into a seller-wide route (legacy routing_rows keeps
+  // its own seller-wide support).
+  if (!service || !sku) return null;
   const defaultRoute = isDefaultPickupServiceToken(service);
   return {
     seller: clean(row.seller),
-    variant_sku: clean(row.variant_sku),
+    variant_sku: sku,
     pickup_service_pincodes: defaultRoute ? "" : service,
     pickup_point_name: clean(row.pickup_point_name),
     pickup_address_1: clean(row.pickup_address_1),

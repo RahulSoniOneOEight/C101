@@ -122,7 +122,7 @@ type RowResult = {
   row: number;
   sku: string;
   status: "ready" | "created" | "updated" | "failed";
-  action?: "create" | "update";
+  action?: "create" | "update" | "route";
   product_id?: string;
   errors: string[];
   media_committed?: boolean;

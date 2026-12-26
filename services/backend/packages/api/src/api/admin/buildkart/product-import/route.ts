@@ -308,6 +308,14 @@ export async function POST(
     return;
   }
   const rows = incomingRows;
+  const approvedRows =
+    mode === "apply" && Array.isArray(body.approved_rows)
+      ? new Set(
+          body.approved_rows
+            .map((value) => Number(value))
+            .filter((value) => Number.isInteger(value) && value >= 2),
+        )
+      : null;
   const legacyRoutingIncoming = Array.isArray(body.routing_rows)
     ? (body.routing_rows as RoutingImportRow[])
     : [];
@@ -323,15 +331,35 @@ export async function POST(
     routingSources.push({ kind: "legacy" });
   });
   // Product CSV rows with pickup_service_pincodes drive SKU routing directly.
+  // In Apply, only rows approved by Validate may contribute routing entries.
   rows.forEach((row, index) => {
+    const rowNumber = index + 2;
+    if (mode === "apply" && approvedRows && !approvedRows.has(rowNumber)) return;
     const converted = routingRowFromProductRow(
       row as unknown as Record<string, unknown>,
     );
     if (!converted) return;
     routingIncoming.push(converted);
-    routingLineNumbers.push(index + 2);
+    routingLineNumbers.push(rowNumber);
     routingSources.push({ kind: "product", rowIndex: index });
   });
+  const productSourcedRoutingCount = routingSources.filter(
+    (source) => source.kind === "product",
+  ).length;
+  if (mode === "apply" && productSourcedRoutingCount > 0 && !approvedRows) {
+    res.status(422).json({
+      message:
+        "Run Validate first and send approved_rows before importing pickup routing from the product CSV.",
+    } as never);
+    return;
+  }
+  if (productSourcedRoutingCount > 0 && routingMode === "replace") {
+    res.status(422).json({
+      message:
+        "routing_mode replace is not supported for pickup routing in product CSV rows; existing seller-wide routes must not be replaced from the product CSV.",
+    } as never);
+    return;
+  }
   const routingProvided = routingIncoming.length > 0;
   if (legacyRoutingIncoming.length > MAX_IMPORT_ROWS) {
     res.status(422).json({
@@ -375,14 +403,6 @@ export async function POST(
       `Import preflight could not load all ${entity} rows; split the catalogue lookup before importing.`,
     );
   };
-  const approvedRows =
-    mode === "apply" && Array.isArray(body.approved_rows)
-      ? new Set(
-          body.approved_rows
-            .map((value) => Number(value))
-            .filter((value) => Number.isInteger(value) && value >= 2),
-        )
-      : null;
   const [categories, sellers, channels] = await Promise.all([
     loadAll("product_category", ["id", "name"]),
     loadAll("seller", ["id", "name", "handle", "stock_locations.id"], 200),
@@ -445,6 +465,26 @@ export async function POST(
     rows as unknown as Array<Record<string, unknown>>,
     (raw) => resolveSellerIdByRaw(raw) ?? clean(raw).toLowerCase(),
   );
+  const routeOnlyPrimaryRowIndex = new Map<number, number>();
+  {
+    const firstRowByGroup = new Map<string, number>();
+    rows.forEach((row, index) => {
+      const sku = clean(row.variant_sku).toUpperCase();
+      if (!sku) return;
+      const sellerRaw = clean(row.seller);
+      const sellerKey = sellerRaw
+        ? resolveSellerIdByRaw(row.seller) ?? sellerRaw.toLowerCase()
+        : "*";
+      const key = `${sellerKey}|${sku}`;
+      if (!firstRowByGroup.has(key)) {
+        firstRowByGroup.set(key, index);
+        return;
+      }
+      if (routeOnlyRowIndexes.has(index)) {
+        routeOnlyPrimaryRowIndex.set(index, firstRowByGroup.get(key)!);
+      }
+    });
+  }
   const productRoutingErrorsByRow = new Map<number, string[]>();
   const addProductRoutingError = (rowNumber: number, message: string) => {
     const list = productRoutingErrorsByRow.get(rowNumber) ?? [];
@@ -471,10 +511,16 @@ export async function POST(
   const routingScopes = new Set<string>();
   const sellerWideRoutingSellers = new Set<string>();
   const routingEntries: BulkRoutingEntryInput[] = [];
+  /** Product CSV row number behind each routingEntries item; null = legacy/companion. */
+  const routingEntrySourceRows: Array<number | null> = [];
+  const routingSourceRowByPlanRow = new Map<object, number>();
+  const firstProductRoutingSourceByScope = new Map<string, number>();
+  const productRoutingSourceRowsByOfferKey = new Map<string, Set<number>>();
   const routingAffectedOffers: Array<{
     sellerId: string;
     sku: string;
     productId: string;
+    sourceRows: number[];
   }> = [];
   const routingWarnings: string[] = [];
   let routingAppliedSummary: {
@@ -617,8 +663,24 @@ export async function POST(
     routingPlan.rows.forEach((planRow, planIndex) => {
       const source = routingSources[planIndex];
       if (source?.kind !== "product") return;
+      const rowNumber = source.rowIndex + 2;
+      routingSourceRowByPlanRow.set(planRow, rowNumber);
       for (const issue of planRow.errors) {
-        addProductRoutingError(source.rowIndex + 2, issue.message);
+        addProductRoutingError(rowNumber, issue.message);
+      }
+      if (
+        planRow.errors.length === 0 &&
+        planRow.sellerId &&
+        planRow.sku
+      ) {
+        const scopeKey = routingScopeKey(planRow.sellerId, planRow.sku);
+        if (!firstProductRoutingSourceByScope.has(scopeKey)) {
+          firstProductRoutingSourceByScope.set(scopeKey, rowNumber);
+        }
+        const sourceRows =
+          productRoutingSourceRowsByOfferKey.get(scopeKey) ?? new Set<number>();
+        sourceRows.add(rowNumber);
+        productRoutingSourceRowsByOfferKey.set(scopeKey, sourceRows);
       }
     });
 
@@ -651,7 +713,16 @@ export async function POST(
         routingScopes.has(routingScopeKey(sellerId, sku)) ||
         sellerWideRoutingSellers.has(sellerId)
       ) {
-        routingAffectedOffers.push({ sellerId, sku, productId });
+        routingAffectedOffers.push({
+          sellerId,
+          sku,
+          productId,
+          sourceRows: [
+            ...(productRoutingSourceRowsByOfferKey.get(
+              routingScopeKey(sellerId, sku),
+            ) ?? []),
+          ],
+        });
       }
     }
     let productMetadataById = new Map<
@@ -672,6 +743,7 @@ export async function POST(
       active: boolean;
       address?: PickupAddressInput;
       pointId?: string;
+      sourceRow: number | null;
     };
     const defaults = new Map<string, DefaultPlan>();
     for (const row of validRoutingRows) {
@@ -679,6 +751,7 @@ export async function POST(
       defaults.set(`${row.sellerId}|${row.sku ?? "*"}`, {
         active: row.active,
         address: row.address as PickupAddressInput,
+        sourceRow: routingSourceRowByPlanRow.get(row) ?? null,
       });
     }
     // Carry an existing active product pin into an explicit default only when
@@ -711,7 +784,11 @@ export async function POST(
           point.seller_id === offer.sellerId,
       );
       if (pinActive) {
-        defaults.set(scopeKey, { active: true, pointId: pinId });
+        defaults.set(scopeKey, {
+          active: true,
+          pointId: pinId,
+          sourceRow: firstProductRoutingSourceByScope.get(scopeKey) ?? null,
+        });
       }
     }
 
@@ -734,6 +811,7 @@ export async function POST(
           hours: address.hours,
         },
       });
+      routingEntrySourceRows.push(routingSourceRowByPlanRow.get(row) ?? null);
     }
     for (const [scopeKey, plan] of defaults) {
       const separator = scopeKey.indexOf("|");
@@ -759,6 +837,7 @@ export async function POST(
             }
           : { point_id: plan.pointId ?? null }),
       });
+      routingEntrySourceRows.push(plan.sourceRow);
     }
 
   }
@@ -984,7 +1063,46 @@ export async function POST(
       continue;
     }
     if (routeOnlyRowIndexes.has(index)) {
-      const routeErrors = productRoutingErrorsByRow.get(rowNumber) ?? [];
+      const routeErrors = [...(productRoutingErrorsByRow.get(rowNumber) ?? [])];
+      const primaryIndex = routeOnlyPrimaryRowIndex.get(index);
+      const primaryRowNumber =
+        primaryIndex !== undefined ? primaryIndex + 2 : null;
+      const primaryResult =
+        primaryRowNumber !== null
+          ? results.find((entry) => entry.row === primaryRowNumber)
+          : undefined;
+      if (primaryResult?.status === "failed") {
+        routeErrors.push(
+          `Primary product row ${primaryRowNumber} for this SKU failed; fix it before this pickup-routing row can be applied.`,
+        );
+      }
+      if (routeErrors.length === 0 && sku) {
+        const { data: existingRows } = await query.graph({
+          entity: "variant",
+          fields: ["id", "product_id"],
+          filters: { sku },
+          pagination: { take: 1, skip: 0 },
+        });
+        const existingProductId = (existingRows ?? [])[0]?.product_id;
+        if (existingProductId) {
+          const { data: productRows } = await query.graph({
+            entity: "product",
+            fields: ["id", "metadata"],
+            filters: { id: existingProductId },
+            pagination: { take: 1, skip: 0 },
+          });
+          const product =
+            (productRows ?? []).find(
+              (entry: any) => String(entry.id) === String(existingProductId),
+            ) ?? (productRows ?? [])[0];
+          const parsed = parseProductFulfilmentMetadata(product?.metadata ?? null);
+          if (parsed.ok && parsed.config.mode === "delivery_only") {
+            routeErrors.push(
+              "pickup_service_pincodes requires fulfilment_mode both or pickup_only, not delivery_only",
+            );
+          }
+        }
+      }
       results.push({
         row: rowNumber,
         sku,
@@ -1064,6 +1182,17 @@ export async function POST(
         continue;
       }
 
+      if (
+        hasPickupServiceCell(row as unknown as Record<string, unknown>) &&
+        (parseFulfilmentModeCell(row.fulfilment_mode).value ??
+          snapshot.fulfilment?.mode ??
+          "both") === "delivery_only"
+      ) {
+        const message =
+          "pickup_service_pincodes requires fulfilment_mode both or pickup_only, not delivery_only";
+        if (!errors.includes(message)) errors.push(message);
+      }
+
       const providedTitle = clean(row.product_title);
       const titleChanged = Boolean(providedTitle && providedTitle !== snapshot.title);
       const effectiveTitle = providedTitle || snapshot.title;
@@ -1121,6 +1250,9 @@ export async function POST(
         routingActive: rowRouting.active,
         routingSellerId: rowRouting.sellerId,
         routingCoveredPoints: rowRouting.coveredPoints,
+        routingExplicit: hasPickupServiceCell(
+          row as unknown as Record<string, unknown>,
+        ),
       };
       const requestedVideoUrl = clean(row.video_url);
       const currentVariantVideo =
@@ -1542,6 +1674,9 @@ export async function POST(
       routingActive: createRouting.active,
       routingSellerId: createRouting.sellerId,
       coveredPoints: createRouting.coveredPoints,
+      routingExplicit: hasPickupServiceCell(
+        row as unknown as Record<string, unknown>,
+      ),
     });
     if (
       createRouting.active &&
@@ -1758,6 +1893,72 @@ export async function POST(
     }
   }
 
+  const failedResultRows = new Set(
+    results.filter((row) => row.status === "failed").map((row) => row.row),
+  );
+  const failedProductRoutingRows = new Set<number>();
+  for (const rowNumber of new Set(routingSourceRowByPlanRow.values())) {
+    if (failedResultRows.has(rowNumber)) failedProductRoutingRows.add(rowNumber);
+  }
+
+  // A row approved at Validate can still fail during Apply (DB/runtime errors).
+  // Remove its routing writes before reporting it skipped: roll the batch back
+  // and re-apply only entries whose product row succeeded (or legacy rows).
+  if (
+    mode === "apply" &&
+    routingAppliedSummary &&
+    failedProductRoutingRows.size > 0
+  ) {
+    const failedBatchId = routingAppliedSummary.batch_id;
+    try {
+      await rollbackPickupRoutingBatch(failedBatchId, actorId);
+      const remainingEntries = routingEntries.filter((_, index) => {
+        const sourceRow = routingEntrySourceRows[index];
+        return sourceRow === null || sourceRow === undefined || !failedProductRoutingRows.has(sourceRow);
+      });
+      if (remainingEntries.length > 0) {
+        const reapplied = await bulkUpsertPickupRouting(
+          {
+            mode: "merge",
+            sellers: [
+              ...new Set([
+                ...routingPlan?.sellerIds ?? [],
+                ...sellerWideRoutingSellers,
+              ]),
+            ],
+            entries: remainingEntries,
+            rows_total: routingIncoming.length,
+            rows_error: 0,
+            filename: clean(body.routing_filename) || null,
+            sha256: clean(body.routing_sha256) || null,
+            source: "product_import",
+          },
+          actorId,
+        );
+        routingAppliedSummary = {
+          batch_id: reapplied.batch_id,
+          points_created: reapplied.points_created,
+          points_reused: reapplied.points_reused,
+          coverage_upserted: reapplied.coverage_upserted,
+          coverage_removed: reapplied.coverage_removed,
+          pins_cleared: 0,
+        };
+        routingWarnings.push(
+          `Pickup routing batch ${failedBatchId} was rolled back and re-applied without failed product row(s) ${[...failedProductRoutingRows].join(", ")}.`,
+        );
+      } else {
+        routingAppliedSummary = null;
+        routingWarnings.push(
+          `Pickup routing batch ${failedBatchId} was rolled back because its product row(s) failed: ${[...failedProductRoutingRows].join(", ")}.`,
+        );
+      }
+    } catch (error) {
+      routingWarnings.push(
+        `Pickup routing batch ${failedBatchId} could not be rolled back/re-applied after failed product row(s) ${[...failedProductRoutingRows].join(", ")}: ${(error as Error).message}`,
+      );
+    }
+  }
+
   // Safety net: when a product CSV was supplied and every product row failed,
   // roll the routing batch back so coverage is never left applied on its own.
   if (
@@ -1794,6 +1995,14 @@ export async function POST(
   ) {
     const affectedByProduct = new Map<string, Set<string>>();
     for (const offer of routingAffectedOffers) {
+      if (
+        offer.sourceRows.length > 0 &&
+        offer.sourceRows.every((rowNumber) =>
+          failedProductRoutingRows.has(rowNumber),
+        )
+      ) {
+        continue;
+      }
       const set = affectedByProduct.get(offer.productId) ?? new Set<string>();
       set.add(offer.sellerId);
       affectedByProduct.set(offer.productId, set);

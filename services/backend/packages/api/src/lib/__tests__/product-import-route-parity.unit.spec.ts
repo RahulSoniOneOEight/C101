@@ -24,6 +24,7 @@ jest.mock("../pickup-points", () => ({
   fetchPickupPointsForSeller: jest.fn(),
   checkPickupFulfilment: jest.fn(),
   bulkUpsertPickupRouting: jest.fn(),
+  rollbackPickupRoutingBatch: jest.fn(),
 }));
 jest.mock("../product-bulk-update", () => ({
   ...jest.requireActual("../product-bulk-update"),
@@ -75,6 +76,7 @@ const row = (sku: string, address?: string) => ({
 describe("POST product import: route-level Validate/Apply pickup parity", () => {
   const coverageRead = jest.mocked(pickup.fetchPickupCoverage);
   const routingWrite = jest.mocked(pickup.bulkUpsertPickupRouting);
+  const routingRollback = jest.mocked(pickup.rollbackPickupRoutingBatch);
   const pickupCheck = jest.mocked(pickup.checkPickupFulfilment);
   const update = jest.mocked(bulk.applyPlannedSkuUpdate);
 
@@ -105,6 +107,10 @@ describe("POST product import: route-level Validate/Apply pickup parity", () => 
       coverage_removed: 0,
       sellers: [sellerId],
       coverage_mode: "enforced",
+    });
+    routingRollback.mockResolvedValue({
+      batch_id: "batch_1",
+      status: "rolled_back",
     });
     jest.mocked(bulk.loadExistingUpdateSnapshot).mockImplementation(
       async (_scope, input) =>
@@ -144,6 +150,7 @@ describe("POST product import: route-level Validate/Apply pickup parity", () => 
           routingActive: context.routingActive,
           routingSellerId: context.routingSellerId,
           coveredPoints: context.routingCoveredPoints,
+          routingExplicit: context.routingExplicit,
         });
         return {
           errors: fulfilmentPlan.errors,
@@ -211,9 +218,18 @@ describe("POST product import: route-level Validate/Apply pickup parity", () => 
     );
     let response: Record<string, unknown> = {};
     let status = 200;
+    const requestBody =
+      body.mode === "apply" &&
+      !Array.isArray(body.approved_rows) &&
+      Array.isArray(body.rows)
+        ? {
+            ...body,
+            approved_rows: (body.rows as unknown[]).map((_, index) => index + 2),
+          }
+        : body;
     await POST(
       {
-        body,
+        body: requestBody,
         auth_context: { actor_id: "admin_1" },
         scope: {
           resolve: (key: string) =>
@@ -586,11 +602,13 @@ describe("POST product import: route-level Validate/Apply pickup parity", () => 
       },
       {
         ...row(skus[0], "55 New Street"),
+        fulfilment_mode: "",
         pickup_service_pincodes: "302001",
         pickup_routing_active: "yes",
       },
       {
         ...row(skus[0], "77 Third Street"),
+        fulfilment_mode: "",
         pickup_service_pincodes: "302002",
         pickup_routing_active: "yes",
       },
@@ -699,6 +717,185 @@ describe("POST product import: route-level Validate/Apply pickup parity", () => 
       "appears more than once",
     );
     expect(routingWrite).not.toHaveBeenCalled();
+  });
+
+  it("accepts pickup_routing_active=no on an explicit product route", async () => {
+    const rows = [
+      {
+        ...row(skus[0], "55 New Street"),
+        pickup_service_pincodes: "302001",
+        pickup_routing_active: "no",
+      },
+    ];
+    const validated = await invoke({ mode: "validate", rows });
+    const applied = await invoke({ mode: "apply", rows });
+    expect(validated.response.totals).toMatchObject({ ready: 1, failed: 0 });
+    expect(applied.response.totals).toMatchObject({ updated: 1, failed: 0 });
+    expect(routingWrite.mock.calls[0][0].entries).toEqual([
+      expect.objectContaining({
+        seller_id: sellerId,
+        sku: skus[0].toUpperCase(),
+        pincodes: ["302001"],
+        active: false,
+        address: expect.objectContaining({ address_1: "55 New Street" }),
+      }),
+    ]);
+  });
+
+  it("never turns a blank-SKU product row into a seller-wide route", async () => {
+    const rows = [
+      {
+        ...row(skus[0], point.address_1),
+        pickup_service_pincodes: "303302",
+      },
+      {
+        seller: "Arihant Trader",
+        fulfilment_mode: "both",
+        pickup_point_name: "Blank SKU Point",
+        pickup_address_1: "55 Blank SKU Street",
+        pickup_address_2: "",
+        pickup_city: "Basanwada",
+        pickup_state: "Rajasthan",
+        pickup_pincode: "303302",
+        pickup_service_pincodes: "327001",
+      },
+    ];
+    const validated = await invoke({ mode: "validate", rows });
+    expect(validated.response.totals).toMatchObject({ ready: 1, failed: 1 });
+    expect(validated.response.routing?.totals).toMatchObject({
+      rows: 1,
+      valid: 1,
+      invalid: 0,
+    });
+    const applied = await invoke({
+      mode: "apply",
+      rows,
+      approved_rows: [2],
+    });
+    expect(applied.response.totals).toMatchObject({ updated: 1, failed: 1 });
+    expect(routingWrite).toHaveBeenCalledTimes(1);
+    expect(routingWrite.mock.calls[0][0].entries).toEqual([
+      expect.objectContaining({
+        seller_id: sellerId,
+        sku: skus[0].toUpperCase(),
+        pincodes: ["303302"],
+      }),
+    ]);
+    expect(
+      routingWrite.mock.calls[0][0].entries.some((entry) => entry.sku === null),
+    ).toBe(false);
+  });
+
+  it("does not write routing for a failed row when another row is approved", async () => {
+    const rows = [
+      {
+        ...row(skus[0], point.address_1),
+        pickup_service_pincodes: "303302",
+      },
+      {
+        ...row(skus[1], "55 New Street"),
+        fulfilment_mode: "not-a-mode",
+        pickup_service_pincodes: "302002",
+      },
+    ];
+    const validated = await invoke({ mode: "validate", rows });
+    expect(validated.response.totals).toMatchObject({ ready: 1, failed: 1 });
+    expect(validated.response.routing?.totals).toMatchObject({
+      rows: 2,
+      valid: 2,
+    });
+    const applied = await invoke({
+      mode: "apply",
+      rows,
+      approved_rows: [2],
+    });
+    expect(applied.response.totals).toMatchObject({ updated: 1, failed: 1 });
+    expect(routingWrite).toHaveBeenCalledTimes(1);
+    expect(routingWrite.mock.calls[0][0].entries).toEqual([
+      expect.objectContaining({
+        seller_id: sellerId,
+        sku: skus[0].toUpperCase(),
+        pincodes: ["303302"],
+      }),
+    ]);
+  });
+
+  it("rolls back and re-applies routing when an approved product row fails during Apply", async () => {
+    const rows = [
+      {
+        ...row(skus[0], point.address_1),
+        pickup_service_pincodes: "303302",
+      },
+      {
+        ...row(skus[1], "55 New Street"),
+        pickup_service_pincodes: "302002",
+      },
+    ];
+    update
+      .mockResolvedValueOnce({ productId: "prod_1" })
+      .mockRejectedValueOnce(new Error("product write failed"));
+    const applied = await invoke({ mode: "apply", rows });
+    expect(applied.response.totals).toMatchObject({ updated: 1, failed: 1 });
+    expect(routingRollback).toHaveBeenCalledWith("batch_1", "admin_1");
+    expect(routingWrite).toHaveBeenCalledTimes(2);
+    expect(routingWrite.mock.calls[0][0].entries).toHaveLength(2);
+    expect(routingWrite.mock.calls[1][0].entries).toEqual([
+      expect.objectContaining({
+        seller_id: sellerId,
+        sku: skus[0].toUpperCase(),
+        pincodes: ["303302"],
+      }),
+    ]);
+  });
+
+  it("rejects legacy routing_mode=replace when product rows supply pickup routing", async () => {
+    const rows = [
+      {
+        ...row(skus[0], point.address_1),
+        pickup_service_pincodes: "302001",
+      },
+    ];
+    const result = await invoke({
+      mode: "validate",
+      rows,
+      routing_mode: "replace",
+    });
+    expect(result.status).toBe(422);
+    expect(result.response.message).toContain("replace is not supported");
+    expect(routingWrite).not.toHaveBeenCalled();
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  it("rejects pickup routing when the existing product's effective mode is delivery_only", async () => {
+    jest.mocked(bulk.loadExistingUpdateSnapshot).mockImplementationOnce(
+      async (_scope, input) =>
+        ({
+          productId: input.productId,
+          variantId: input.variantId,
+          title: "Minigold tyre",
+          fulfilment: {
+            mode: "delivery_only",
+            pickup_point_by_seller: {},
+            configuration_error: null,
+          },
+          variantOffers: [{ offerId: "offer_1", sellerId, sku: input.sku }],
+          variants: [{ id: input.variantId, sellerId, sku: input.sku }],
+        }) as Awaited<ReturnType<typeof bulk.loadExistingUpdateSnapshot>>,
+    );
+    const validated = await invoke({
+      mode: "validate",
+      rows: [
+        {
+          ...row(skus[0], point.address_1),
+          fulfilment_mode: "",
+          pickup_service_pincodes: "303302",
+        },
+      ],
+    });
+    expect(validated.response.totals).toMatchObject({ ready: 0, failed: 1 });
+    expect(validated.response.results?.[0].errors.join(" ")).toContain(
+      "requires fulfilment_mode both or pickup_only",
+    );
   });
 
   it("does not promise pickup-only when replace would leave only inactive coverage", async () => {
