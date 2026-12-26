@@ -266,6 +266,7 @@ describe("POST product import: route-level Validate/Apply pickup parity", () => 
           provided: boolean;
           totals: { valid: number; invalid: number };
           applied: { coverage_upserted: number } | null;
+          warnings: string[];
         };
       },
     };
@@ -895,6 +896,113 @@ describe("POST product import: route-level Validate/Apply pickup parity", () => 
     expect(validated.response.totals).toMatchObject({ ready: 0, failed: 1 });
     expect(validated.response.results?.[0].errors.join(" ")).toContain(
       "requires fulfilment_mode both or pickup_only",
+    );
+  });
+
+  it("rejects a route-only repeat when the primary row switches the same SKU to delivery_only", async () => {
+    const rows = [
+      {
+        variant_sku: skus[0],
+        seller: "Arihant Trader",
+        fulfilment_mode: "delivery_only",
+      },
+      {
+        ...row(skus[0], "55 New Street"),
+        fulfilment_mode: "",
+        pickup_service_pincodes: "302001",
+      },
+    ];
+    const validated = await invoke({ mode: "validate", rows });
+    expect(validated.response.totals).toMatchObject({ ready: 1, failed: 1 });
+    expect(validated.response.results?.[1].errors.join(" ")).toContain(
+      "requires fulfilment_mode both or pickup_only",
+    );
+  });
+
+  it("does not mark pickup-only ready from routing owned by a failed duplicate row", async () => {
+    coverageRead.mockResolvedValue({ coverage_mode: "enforced", rows: [] });
+    pickupCheck.mockResolvedValue({
+      ok: false,
+      blockers: [
+        { code: "pickup_coverage_missing", message: "No active pickup route" },
+      ],
+      warnings: [],
+      coverage_mode: "enforced",
+      mode: "pickup_only",
+    });
+    const rows = [
+      {
+        variant_sku: skus[0],
+        seller: "Arihant Trader",
+        fulfilment_mode: "pickup_only",
+      },
+      {
+        ...row(skus[0], "55 New Street"),
+        fulfilment_mode: "both",
+        product_title: "Duplicate product row",
+        pickup_service_pincodes: "302001",
+      },
+    ];
+    const validated = await invoke({ mode: "validate", rows });
+    expect(validated.response.totals).toMatchObject({ ready: 0, failed: 2 });
+    expect(validated.response.results?.[0].status).toBe("failed");
+    expect(validated.response.results?.[0].errors.join(" ")).toContain(
+      "No active pickup route",
+    );
+    expect(validated.response.results?.[1].errors.join(" ")).toContain(
+      "appears more than once",
+    );
+  });
+
+  it("accepts an exported delivery_only product row without pickup routing cells", async () => {
+    jest.mocked(bulk.loadExistingUpdateSnapshot).mockImplementationOnce(
+      async (_scope, input) =>
+        ({
+          productId: input.productId,
+          variantId: input.variantId,
+          title: "Delivery product",
+          fulfilment: {
+            mode: "delivery_only",
+            pickup_point_by_seller: {},
+            configuration_error: null,
+          },
+          variantOffers: [{ offerId: "offer_1", sellerId, sku: input.sku }],
+          variants: [{ id: input.variantId, sellerId, sku: input.sku }],
+        }) as Awaited<ReturnType<typeof bulk.loadExistingUpdateSnapshot>>,
+    );
+    const validated = await invoke({
+      mode: "validate",
+      rows: [
+        {
+          variant_sku: skus[0],
+          seller: "Arihant Trader",
+          fulfilment_mode: "delivery_only",
+        },
+      ],
+    });
+    expect(validated.response.totals).toMatchObject({ ready: 1, failed: 0 });
+    expect(validated.response.routing?.provided).toBeFalsy();
+  });
+
+  it("surfaces a rollback failure warning when a failed approved row cannot be removed", async () => {
+    const rows = [
+      {
+        ...row(skus[0], point.address_1),
+        pickup_service_pincodes: "303302",
+      },
+      {
+        ...row(skus[1], "55 New Street"),
+        pickup_service_pincodes: "302002",
+      },
+    ];
+    update
+      .mockResolvedValueOnce({ productId: "prod_1" })
+      .mockRejectedValueOnce(new Error("product write failed"));
+    routingRollback.mockRejectedValueOnce(new Error("later routing batch touched seller"));
+    const applied = await invoke({ mode: "apply", rows });
+    expect(applied.response.totals).toMatchObject({ updated: 1, failed: 1 });
+    expect(applied.response.routing?.warnings.join(" ")).toContain(
+      "could not be rolled back/re-applied",
     );
   });
 

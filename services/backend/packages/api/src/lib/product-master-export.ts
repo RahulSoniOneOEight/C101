@@ -638,7 +638,12 @@ export function buildMasterRows(data: MasterBulkData): Array<Record<string, stri
           : null;
         const sellerLabel = data.sellerNames.get(offer.seller_id) ?? offer.seller_id;
         const routeKey = `${String(sellerLabel).trim().toLowerCase()}|${String(variant.sku ?? offer.sku ?? "").trim().toUpperCase()}`;
-        const explicitRoutes = routesBySellerSku.get(routeKey) ?? [];
+        // delivery_only ignores pickup entirely; stale SKU coverage rows must not
+        // be exported as routing cells that would contradict fulfilment_mode.
+        const explicitRoutes =
+          fulfilmentMode === "delivery_only"
+            ? []
+            : routesBySellerSku.get(routeKey) ?? [];
 
         rows.push({
           ...baseCells,

@@ -1,10 +1,9 @@
 # CHG-132 — Single product CSV with pickup routing (no companion upload)
 
 Date: 2026-12-27 · Lane E (production-bound; local iteration B) · Branch
-`feat/single-csv-pickup-routing` · Status: revision-1 independent review returned **BLOCK**;
-revision-2 fixes implemented, locally verified and revision-2 production-configured candidate
-passed full disposable harness; **fresh independent re-review and production authorization
-pending; NOT deployed**.
+`feat/single-csv-pickup-routing` · Status: independent reviews revision 1 and 2 returned
+**BLOCK**; revision-3 fixes implemented and unit/typechecked; **revision-3 integrated/candidate
+rehearsal, fresh independent re-review and production authorization pending; NOT deployed**.
 
 Trigger: user requested one product CSV only (with pickup details) and no separate pickup
 routing CSV upload. Follow-up answers: the product CSV drives SKU pincodes, and one SKU must
@@ -55,9 +54,9 @@ Canonical operator rules: `docs/implementation/single-csv-pickup-routing-2026-12
 
 ## 3. Local verification (27 Dec 2026)
 
-- Revision 2: Jest unit (excluding 3 Bun-only suites): **21 suites / 234 tests pass**
-  (revision 1 had 228; 6 new review-regression route tests).
-- Revision 1 and 2: Bun suites **3 suites / 31 tests pass**.
+- Revision 3: Jest unit (excluding 3 Bun-only suites): **21 suites / 239 tests pass**
+  (revision 1: 228, revision 2: 234; 5 new revision-3 regression tests).
+- Revision 1-3: Bun suites **3 suites / 31 tests pass**.
 - `packages/api tsc --noEmit`: exit 0. `apps/admin tsc -b`: exit 0.
 - Disposable stack: local `chg132-qc-postgres` (commerce + Experience), Redis, NATS,
   Experience API (`PICKUP_COVERAGE_MODE=enforced`), Medusa watch API, admin Vite preview.
@@ -146,8 +145,42 @@ Canonical operator rules: `docs/implementation/single-csv-pickup-routing-2026-12
   scope lock for `routingExplicit`. Production remains untouched on
   `bazarbee-prod-medusa:4c8b4a39-chg131r2`.
 
-## 5. Pending before production
+## 5. Revision-2 independent re-review BLOCK and revision-3 fixes (27 Dec 2026)
 
-- Fresh independent re-review of the revision-2 diff and tests.
+- Independent read-only reviewer verdict on revision 2: **BLOCK**; all seven prior findings were
+  confirmed fixed. Remaining findings:
+  1. MEDIUM — `delivery_only` product with stale explicit SKU coverage exported routing cells that
+     failed Validate on re-import.
+  2. MEDIUM — same-file primary row switching to `delivery_only` plus a route-only repeat passed
+     Validate but failed Apply.
+  3. MEDIUM — pickup-only Validate readiness could rely on routing from a row that failed product
+     validation in the same file; Apply excludes failed rows, so the ready row later failed.
+  4. LOW — seller handle spelling difference in route-only grouping.
+  5. LOW — post-Apply routing rollback/re-apply warnings were not rendered in Admin UI; routing
+     plan row status could show applied for a failed source row.
+  6. LOW residual — Experience rollback restores coverage only (orphan pickup points remain) and
+     refuses if a later batch touched the seller; limited tests for pin-clear skip/rollback failure.
+- Revision-3 fixes (committed locally; candidate rebuild pending at time of writing):
+  - `product-master-export.ts`: skip explicit SKU route cells/repeat rows when product effective
+    mode is `delivery_only`; export unit test added.
+  - `route.ts` route-only repeat branch uses primary row's explicit `fulfilment_mode` first, then
+    live product metadata; same-file delivery_only switch/new product rejects repeats at Validate.
+  - `route.ts` Validate defers pickup-only readiness checks until row results are known, filters
+    planned routing entries to rows ending ready (mirroring Apply approved subset), and re-checks;
+    regression test for failed duplicate row readiness leak added.
+  - `route.ts` seller handle map added to `resolveSellerIdByRaw` for grouping; `failedRoutingSourceRows`
+    marks plan rows failed when Apply source failed; admin Results renders `routing.warnings`.
+  - Added tests for same-file mode transition, delivery_only exported row acceptance, rollback
+    failure warning; full suite now 21 suites / 239 tests.
+- Residual limits recorded: Experience rollback/re-apply restores coverage history only, so a
+  rollback can leave orphan pickup points; Experience refuses rollback if a later committed batch
+  touched the same sellers (warning rendered, failed row routing may remain). These are existing
+  platform limits; normal single-CSV Apply filters unapproved/failed rows before writing.
+- Revision-2 candidate `5b8a14a1-chg132r2` passed revision-2 harness but is superseded by these
+  fixes; do not deploy it. Revision-3 candidate rebuild/rehearsal pending.
+
+## 6. Pending before production
+
+- Revision-3 disposable integrated/candidate image rehearsal and fresh independent re-review.
 - Explicit human production authorization for this new change; deployment must follow CHG-131
   backup/rollback/pin procedure.

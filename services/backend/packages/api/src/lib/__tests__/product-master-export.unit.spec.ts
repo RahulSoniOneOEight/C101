@@ -451,6 +451,92 @@ describe("product master export formatting", () => {
     });
   });
 
+  it("does not export stale SKU pickup coverage on a delivery_only product", () => {
+    const point: PickupPointRecord = {
+      id: "pp_old",
+      seller_id: "sel_1",
+      code: "OLD",
+      name: "Old Point",
+      address_1: "12 Old Road",
+      address_2: null,
+      city: "Banswara",
+      state: "Rajasthan",
+      pincode: "303302",
+      phone: null,
+      hours: "10:00-19:00",
+      active: true,
+    };
+    const data: MasterBulkData = {
+      products: [
+        {
+          id: "prod_delivery",
+          title: "Delivery Only Item",
+          status: "published",
+          metadata: {
+            buildkart_fulfilment: {
+              version: 1,
+              mode: "delivery_only",
+              pickup_point_by_seller: {},
+            },
+          },
+          categories: [{ id: "cat_1", name: "Electrical" }],
+          sales_channels: [{ id: "ch_1", name: "Default Sales Channel" }],
+        },
+      ],
+      attributes: [],
+      variants: [
+        {
+          id: "v_del",
+          product_id: "prod_delivery",
+          title: "Default",
+          sku: "SKU-DELIVERY",
+          metadata: { buildkart_variant_details: "Details" },
+        },
+      ],
+      offers: [
+        {
+          id: "offer_del",
+          seller_id: "sel_1",
+          variant_id: "v_del",
+          product_id: "prod_delivery",
+          sku: "SKU-DELIVERY",
+          metadata: { list_price_minor: 10000, gst_inclusive: true },
+          prices: [{ amount: 9000, currency_code: "inr", min_quantity: null }],
+        },
+      ],
+      sellerNames: new Map([["sel_1", "Seller One"]]),
+      b2bLists: new Map(),
+      stock: {
+        locationBySeller: new Map(),
+        itemBySku: new Map(),
+        levelByItemLocation: new Map(),
+      },
+      readiness: new Map(),
+      pickupPoints: [point],
+      pickupCoverage: [
+        {
+          id: "c_del",
+          seller_id: "sel_1",
+          sku: "SKU-DELIVERY",
+          customer_pincode: "302001",
+          pickup_point_id: point.id,
+          active: true,
+          batch_id: null,
+          point,
+        },
+      ],
+    };
+    const rows = buildMasterRows(data);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      variant_sku: "SKU-DELIVERY",
+      fulfilment_mode: "delivery_only",
+      pickup_point_name: "",
+      pickup_service_pincodes: "",
+      pickup_routing_active: "",
+    });
+  });
+
   it("formats decimal B2B price-list rows and tiers as rupee cells", () => {
     const data: MasterBulkData = {
       products: [

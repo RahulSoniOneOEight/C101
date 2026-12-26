@@ -1,5 +1,5 @@
 change_id: CHG-132
-revision: 2
+revision: 3
 status: review-blocked-remediation-local
 request: >-
   Make the product master CSV the single upload for product updates and pickup routing:
@@ -73,7 +73,7 @@ outcome:
   - product master export round-trips explicit SKU routes and multiple points
   - unit, typecheck and disposable integrated QC pass; no production deploy until separately authorized
   local_checks:
-  - Jest unit 21 suites / 234 tests pass (excluding 3 Bun-only suites; revision 2 has 6 new review-regression tests)
+  - Jest unit 21 suites / 239 tests pass (excluding 3 Bun-only suites; revision 3 adds 5 review-regression tests)
   - Bun 3 suites / 31 tests pass
   - packages/api tsc --noEmit exit 0; apps/admin tsc -b exit 0
   - >-
@@ -119,7 +119,24 @@ outcome:
   - delivery_only check uses explicit or existing effective product mode; route-only repeats check existing product effective mode too.
   - fulfilment_mode added to non-pickup product fields so repeats carrying it are rejected, not silently ignored.
   - Admin RowResult.action includes route.
+  independent_review_revision2_2026_12_27:
+    verdict: BLOCK
+    prior_findings: all-7-resolved
+    findings:
+    - MEDIUM: delivery_only product with stale explicit SKU coverage exported routing cells that failed Validate on re-import
+    - MEDIUM: same-file primary row switching to delivery_only with a route-only repeat passed Validate but failed Apply
+    - MEDIUM: pickup-only Validate readiness used routing from another row that failed validation; Apply excluded it and failed the approved row
+    - LOW: seller handle mismatch in route-only grouping
+    - LOW: post-Apply routing rollback/re-apply warnings invisible in admin UI; routing plan row status inaccurate
+    - LOW residual: Experience rollback restores coverage only (orphan points remain) and refuses when later batch touches sellers; tests for pin-clearing skip / rollback-failure warning limited
+  revision3_fixes:
+  - Master export omits explicit SKU routing cells/repeats when product effective mode is delivery_only.
+  - Route-only repeats derive effective mode from primary row's explicit fulfilment_mode first, then live product metadata; same-file delivery_only switch/new product now rejects repeats at Validate.
+  - Validate pickup-only readiness now deferred until row results are known and uses only routing entries from rows ready in that Validate, mirroring Apply approved-row subset.
+  - Seller handle map added to product seller resolution for route-only grouping.
+  - failedRoutingSourceRows marks failed plan rows; admin Results renders routing.warnings including rollback/re-apply warnings.
+  - Added regression tests for delivery_only export, same-file mode transition, failed-row readiness leak, exported delivery_only validity, rollback-failure warning.
   pending_checks:
-  - Fresh independent re-review of revision-2 diff
+  - Revision-3 local integrated/candidate rehearsal and fresh independent re-review
   - Explicit human production release authorization for CHG-132
   deploy: not-deployed; production remains bazarbee-prod-medusa:4c8b4a39-chg131r2

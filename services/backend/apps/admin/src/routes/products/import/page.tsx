@@ -594,9 +594,10 @@ export default function ProductImportPage() {
               creates/reuses the point and updates that SKU&apos;s routes without writing a
               single pin. For multiple pickup points on one SKU, repeat{" "}
               <code>variant_sku</code> and <code>seller</code> on extra rows, leave all
-              product/commerce columns blank, and fill each row&apos;s pickup details and
-              pincode group. Precedence: SKU+buyer pincode, seller+buyer pincode, SKU
-              default, seller default, then product pin only for SKUs without routing.
+              product/commerce/fulfilment columns blank (including <code>fulfilment_mode</code>),
+              and fill each row&apos;s pickup details and pincode group. Precedence: SKU+buyer
+              pincode, seller+buyer pincode, SKU default, seller default, then product pin only
+              for SKUs without routing.
             </Text>
             <div className="mt-3 flex flex-wrap gap-2">
               <Button
@@ -885,6 +886,13 @@ export default function ProductImportPage() {
                   from its pickup details without writing a single pin. Leave product/commerce
                   cells blank on extra rows when one SKU needs multiple pickup points.
                 </div>
+              ) : null}
+              {result.routing?.warnings?.length ? (
+                <ul className="mt-2 list-disc pl-5 text-xs text-ui-fg-subtle">
+                  {result.routing.warnings.map((warning, index) => (
+                    <li key={index}>{warning}</li>
+                  ))}
+                </ul>
               ) : null}
               <div className="mt-3 overflow-x-auto rounded-lg border border-ui-border-base">
                 <Table>

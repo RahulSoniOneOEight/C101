@@ -99,7 +99,17 @@ The same file can also update prices on row 1 and routing on both rows in one Ap
 - Product master export includes explicit SKU-specific routes (including SKU defaults as `ALL`,
   active and inactive rows) and repeats extra points as routing-only rows with blank commerce
   cells. Inherited seller-wide routes are not duplicated onto every SKU row; leaving them blank
-  keeps the current seller-wide routing untouched on re-import.
+  keeps the current seller-wide routing untouched on re-import. For products whose effective mode
+  is `delivery_only`, stale explicit SKU coverage rows are not exported as routing cells (delivery
+  ignores pickup).
+- Validate pickup-only readiness only counts routing rows whose product CSV rows ended ready in
+  that same Validate (mirroring Apply's approved-row subset); a failed duplicate/invalid row
+  cannot satisfy another row's pickup-only readiness in Validate.
+- A route-only repeat row evaluates the primary row's explicit `fulfilment_mode` before reading
+  live product metadata, so a same-file switch to `delivery_only` rejects the repeat consistently
+  in Validate and Apply (including new-product creation rows).
+- Seller names/handles/ids resolve to the same seller for route-only row grouping; routing
+  rollback/re-apply warnings returned by Apply are rendered in the admin Results section.
 
 ## 5. Operator flow
 
