@@ -201,5 +201,29 @@ export class Migration20261226120000 extends Migration {
     this.addSql(
       `DROP FUNCTION IF EXISTS "buildkart_order_line_item_variant_guard"();`,
     );
+    this.addSql(`
+      DO $$
+      BEGIN
+        IF to_regclass('public.offer_inventory_item') IS NOT NULL THEN
+          DROP TRIGGER IF EXISTS "trg_offer_inventory_link_guard" ON "offer_inventory_item";
+        END IF;
+        IF to_regclass('public.product_variant_inventory_item') IS NOT NULL THEN
+          DROP TRIGGER IF EXISTS "trg_variant_inventory_link_guard" ON "product_variant_inventory_item";
+        END IF;
+        IF to_regclass('public.order_order_line_item_offer_offer') IS NOT NULL THEN
+          DROP TRIGGER IF EXISTS "trg_order_offer_link_guard" ON "order_order_line_item_offer_offer";
+        END IF;
+      END
+      $$;
+    `);
+    this.addSql(
+      `DROP FUNCTION IF EXISTS "buildkart_offer_inventory_link_guard"();`,
+    );
+    this.addSql(
+      `DROP FUNCTION IF EXISTS "buildkart_variant_inventory_link_guard"();`,
+    );
+    this.addSql(
+      `DROP FUNCTION IF EXISTS "buildkart_order_offer_link_guard"();`,
+    );
   }
 }

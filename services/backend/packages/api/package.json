@@ -19,7 +19,7 @@
   ],
   "scripts": {
     "build": "medusa build && node ./scripts/bundle-dashboards.mjs",
-    "predeploy": "medusa db:migrate",
+    "predeploy": "medusa db:migrate && medusa db:migrate:scripts && medusa exec ./src/scripts/verify-product-studio-triggers.ts",
     "seed": "medusa exec ./src/scripts/seed.ts",
     "configure:simulated-payment": "medusa exec ./src/scripts/configure-simulated-payment.ts",
     "configure:razorpay-payment": "medusa exec ./src/scripts/configure-razorpay-payment.ts",
