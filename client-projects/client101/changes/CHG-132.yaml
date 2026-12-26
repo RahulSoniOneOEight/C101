@@ -1,6 +1,6 @@
 change_id: CHG-132
 revision: 3
-status: qc-passed-pending-human-authorization
+status: qc-passed-production-authorized
 request: >-
   Make the product master CSV the single upload for product updates and pickup routing:
   the operator uploads one product CSV containing pickup details, with no second pickup-routing
@@ -12,8 +12,9 @@ related:
 requested_by: human-requester
 requested_at_utc: '2026-12-27'
 implementation_authorized: true
-production_release_authorized: false
+production_release_authorized: true
 approval_source: chat-single-csv-pickup-2026-12-27
+production_approval_source: chat-yes-deploy-chg132-2026-12-27
 lane: E
 local_iteration_lane: B
 environment: local (worktree bk-bazarbee-brand, branch feat/single-csv-pickup-routing)
