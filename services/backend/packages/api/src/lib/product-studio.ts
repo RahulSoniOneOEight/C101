@@ -42,6 +42,7 @@ import { recordSellerProductActivity } from "./seller-activity";
 import {
   cartLineRemovalError,
   importedVariantStructureMismatch,
+  isVariantAvailabilityTriggerError,
   reservationRemovalError,
   sellerProvisionReasonRequired,
   variantCommitGuardError,
@@ -2656,6 +2657,8 @@ const removeVariantInventoryStep = createStep(
     const candidateIds = [...plan.inventoryDeleteIds].sort();
     let deletedItemIds: string[] = [];
     let deletedLevelIds: string[] = [];
+    let deletedItemAt: string | null = null;
+    let deletedLevelAt: string | null = null;
     // One transaction locks the candidate inventory items FOR UPDATE, re-checks reservations and
     // sharing, and soft-deletes only item/level rows still owned solely by this removal. The
     // reservation_item trigger takes FOR SHARE on the inventory item row, so concurrent
@@ -2787,7 +2790,7 @@ const removeVariantInventoryStep = createStep(
                   updated_at = now()
             WHERE inventory_item_id = ANY(?::text[])
               AND deleted_at IS NULL
-            RETURNING id`,
+            RETURNING id, deleted_at::text AS deleted_at_text`,
           [deleteIds],
         );
         const itemRows = await pgSelect(
@@ -2797,11 +2800,17 @@ const removeVariantInventoryStep = createStep(
                   updated_at = now()
             WHERE id = ANY(?::text[])
               AND deleted_at IS NULL
-            RETURNING id`,
+            RETURNING id, deleted_at::text AS deleted_at_text`,
           [deleteIds],
         );
         deletedLevelIds = levelRows.map((row) => String(row.id));
         deletedItemIds = itemRows.map((row) => String(row.id));
+        deletedLevelAt = levelRows[0]?.deleted_at_text != null
+          ? String(levelRows[0].deleted_at_text)
+          : null;
+        deletedItemAt = itemRows[0]?.deleted_at_text != null
+          ? String(itemRows[0].deleted_at_text)
+          : null;
       }
     });
     return new StepResponse(
@@ -2810,7 +2819,12 @@ const removeVariantInventoryStep = createStep(
         itemIds: deletedItemIds,
         levelIds: deletedLevelIds,
       },
-      { itemIds: deletedItemIds, levelIds: deletedLevelIds },
+      {
+        itemIds: deletedItemIds,
+        levelIds: deletedLevelIds,
+        itemDeletedAt: deletedItemAt,
+        levelDeletedAt: deletedLevelAt,
+      },
     );
   },
   async (compensation, { container }) => {
@@ -2828,26 +2842,70 @@ const removeVariantInventoryStep = createStep(
     // reservations stay deleted.
     await pg.transaction(async (trx) => {
       if (compensation.levelIds?.length) {
-        await pgSelect(
+        if (!compensation.levelDeletedAt) {
+          throw new Error(
+            "Missing inventory level deletion timestamp for compensation.",
+          );
+        }
+        const restoredLevels = await pgSelect(
           trx,
           `UPDATE inventory_level
               SET deleted_at = NULL,
                   updated_at = now()
             WHERE id = ANY(?::text[])
-              AND deleted_at IS NOT NULL`,
-          [compensation.levelIds],
+              AND deleted_at = ?::timestamptz
+              AND deleted_at IS NOT NULL
+            RETURNING id`,
+          [compensation.levelIds, compensation.levelDeletedAt],
         );
+        if (restoredLevels.length !== compensation.levelIds.length) {
+          const stuckLevels = await pgSelect(
+            trx,
+            `SELECT id FROM inventory_level
+              WHERE id = ANY(?::text[])
+                AND deleted_at = ?::timestamptz
+                AND deleted_at IS NOT NULL`,
+            [compensation.levelIds, compensation.levelDeletedAt],
+          );
+          if (stuckLevels.length > 0) {
+            throw new Error(
+              "Failed to restore inventory levels during variant removal compensation.",
+            );
+          }
+        }
       }
       if (compensation.itemIds?.length) {
-        await pgSelect(
+        if (!compensation.itemDeletedAt) {
+          throw new Error(
+            "Missing inventory item deletion timestamp for compensation.",
+          );
+        }
+        const restoredItems = await pgSelect(
           trx,
           `UPDATE inventory_item
               SET deleted_at = NULL,
                   updated_at = now()
             WHERE id = ANY(?::text[])
-              AND deleted_at IS NOT NULL`,
-          [compensation.itemIds],
+              AND deleted_at = ?::timestamptz
+              AND deleted_at IS NOT NULL
+            RETURNING id`,
+          [compensation.itemIds, compensation.itemDeletedAt],
         );
+        if (restoredItems.length !== compensation.itemIds.length) {
+          const stuckItems = await pgSelect(
+            trx,
+            `SELECT id FROM inventory_item
+              WHERE id = ANY(?::text[])
+                AND deleted_at = ?::timestamptz
+                AND deleted_at IS NOT NULL`,
+            [compensation.itemIds, compensation.itemDeletedAt],
+          );
+          if (stuckItems.length > 0) {
+            throw new Error(
+              "Failed to restore inventory items during variant removal compensation.",
+            );
+          }
+        }
       }
     });
   },
@@ -3046,14 +3104,19 @@ const removeVariantRecordStep = createStep(
           "This variant's seller offers changed while it was being removed. Retry the removal.",
         );
       }
-      // Any active offer for this variant (new provisioning) or restored planned offer must block
-      // the removal.
-      const remainingOffers = await pgSelect(
+      // Lock every existing offer row for this variant, including previously soft-deleted rows,
+      // before final validation. A previously deleted offer restored concurrently either commits
+      // before this lock (and is seen active below) or waits and sees the variant deletion.
+      const allVariantOffers = await pgSelect(
         trx,
-        `SELECT id FROM offer
-          WHERE variant_id = ? AND deleted_at IS NULL
-          LIMIT 1`,
+        `SELECT id, deleted_at FROM offer
+          WHERE variant_id = ?
+          ORDER BY id
+          FOR UPDATE`,
         [plan.variantId],
+      );
+      const remainingOffers = allVariantOffers.filter(
+        (row) => row.deleted_at == null,
       );
       const restoredPlannedOffers = plan.offerIds.length
         ? await pgSelect(
@@ -3620,6 +3683,12 @@ export async function removeStudioVariant(
     const message = (error as Error)?.message || "The variant could not be removed.";
     if (statusCode >= 400 && statusCode < 500) {
       throw new StudioError(statusCode, message);
+    }
+    if (isVariantAvailabilityTriggerError(error)) {
+      throw new StudioError(
+        409,
+        "This variant is no longer available. Refresh the page and choose another product.",
+      );
     }
     if (isRetryableDbConflict(error)) {
       throw new StudioError(
@@ -4710,6 +4779,15 @@ export function studioErrorResponse(error: unknown): {
 } {
   if (error instanceof StudioError) {
     return { status: error.statusCode, body: { message: error.message } };
+  }
+  if (isVariantAvailabilityTriggerError(error)) {
+    return {
+      status: 409,
+      body: {
+        message:
+          "This variant is no longer available. Refresh the page and choose another product.",
+      },
+    };
   }
   if (error instanceof MedusaError) {
     return { status: 422, body: { message: error.message } };
