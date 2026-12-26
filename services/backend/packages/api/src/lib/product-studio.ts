@@ -2647,17 +2647,6 @@ const prepareRemoveVariantStep = createStep(
 const removeVariantInventoryStep = createStep(
   "remove-variant-inventory",
   async (plan: RemoveVariantPlan, { container }) => {
-    const emptyResult = {
-      removed: 0,
-      itemIds: [] as string[],
-      levelIds: [] as string[],
-    };
-    if (plan.inventoryAllIds.length === 0) {
-      return new StepResponse(emptyResult, {
-        itemIds: [] as string[],
-        levelIds: [] as string[],
-      });
-    }
     const pg = container.resolve(
       ContainerRegistrationKeys.PG_CONNECTION,
     ) as PgQueryConnection;
@@ -2724,13 +2713,16 @@ const removeVariantInventoryStep = createStep(
           [candidateIds],
         );
       }
-      const offerLinkRows = await pgSelect(
-        trx,
-        `SELECT offer_id, inventory_item_id FROM offer_inventory_item
-          WHERE deleted_at IS NULL
-            AND (offer_id = ANY(?::text[]) OR inventory_item_id = ANY(?::text[]))`,
-        [plan.offerIds, plan.inventoryAllIds],
-      );
+      const offerLinkRows =
+        plan.offerIds.length > 0 || plan.inventoryAllIds.length > 0
+          ? await pgSelect(
+              trx,
+              `SELECT offer_id, inventory_item_id FROM offer_inventory_item
+                WHERE deleted_at IS NULL
+                  AND (offer_id = ANY(?::text[]) OR inventory_item_id = ANY(?::text[]))`,
+              [plan.offerIds, plan.inventoryAllIds],
+            )
+          : [];
       const variantLinkRows = await pgSelect(
         trx,
         `SELECT variant_id, inventory_item_id FROM product_variant_inventory_item
@@ -2924,24 +2916,24 @@ const removeVariantOffersStep = createStep(
             AND variant_id = ?
             AND product_id = ?
             AND deleted_at IS NULL
-          RETURNING id, seller_id, sku, deleted_at`,
+          RETURNING id, seller_id, sku, deleted_at::text AS deleted_at_text`,
         [plan.offerIds, plan.variantId, plan.productId],
       );
-      deletedOffers = rows.map((row) => ({
-        id: String(row.id),
-        seller_id: row.seller_id == null ? null : String(row.seller_id),
-        sku: String(row.sku ?? ""),
-      }));
+      deletedOffers = rows
+        .map((row) => ({
+          id: String(row.id),
+          seller_id: row.seller_id == null ? null : String(row.seller_id),
+          sku: String(row.sku ?? ""),
+        }))
+        .sort((left, right) => left.id.localeCompare(right.id));
       if (deletedOffers.length !== plan.offerIds.length) {
         throw new StudioError(
           409,
           "This variant's seller offers changed while it was being removed. Retry the removal.",
         );
       }
-      const rawDeletedAt = rows[0]?.deleted_at;
-      deletedAt = rawDeletedAt
-        ? new Date(rawDeletedAt as string | Date).toISOString()
-        : null;
+      const rawDeletedAt = rows[0]?.deleted_at_text;
+      deletedAt = rawDeletedAt != null ? String(rawDeletedAt) : null;
     });
     const deletedOfferIds = deletedOffers.map((offer) => offer.id);
     return new StepResponse(
@@ -2960,9 +2952,10 @@ const removeVariantOffersStep = createStep(
       ContainerRegistrationKeys.PG_CONNECTION,
     ) as PgQueryConnection;
     // Restore only offers still owned by the original variant/product and still carrying the
-    // exact deletion timestamp written by this workflow. A concurrently reassigned offer is
-    // never activated on its new variant by compensation.
-    await pg.raw(
+    // exact PostgreSQL deletion timestamp written by this workflow. A concurrently reassigned
+    // offer is never activated on its new variant by compensation.
+    const restored = await pgSelect(
+      pg,
       `UPDATE offer
           SET deleted_at = NULL,
               updated_at = now()
@@ -2970,7 +2963,8 @@ const removeVariantOffersStep = createStep(
           AND variant_id = ?
           AND product_id = ?
           AND deleted_at = ?::timestamptz
-          AND deleted_at IS NOT NULL`,
+          AND deleted_at IS NOT NULL
+        RETURNING id`,
       [
         compensation.ids,
         compensation.variantId,
@@ -2978,6 +2972,26 @@ const removeVariantOffersStep = createStep(
         compensation.deletedAt,
       ],
     );
+    if (restored.length !== compensation.ids.length) {
+      const remaining = await pgSelect(
+        pg,
+        `SELECT id, variant_id, product_id, deleted_at::text AS deleted_at_text
+           FROM offer
+          WHERE id = ANY(?::text[])`,
+        [compensation.ids],
+      );
+      const stuck = remaining.some(
+        (row) =>
+          String(row.variant_id ?? "") === compensation.variantId &&
+          String(row.product_id ?? "") === compensation.productId &&
+          String(row.deleted_at_text ?? "") === compensation.deletedAt,
+      );
+      if (stuck) {
+        throw new Error(
+          "Failed to restore deleted offers during variant removal compensation.",
+        );
+      }
+    }
   },
 );
 
@@ -3096,50 +3110,62 @@ const removeVariantRecordStep = createStep(
           "At least one variant must remain on the product. Delete the whole product instead.",
         );
       }
-      if (plan.inventoryAllIds.length > 0) {
-        const offerLinkRows = await pgSelect(
+      const associatedInventoryIds = [...plan.inventoryAllIds].sort();
+      if (associatedInventoryIds.length > 0) {
+        await pgSelect(
           trx,
-          `SELECT offer_id, inventory_item_id FROM offer_inventory_item
-            WHERE deleted_at IS NULL
-              AND (offer_id = ANY(?::text[]) OR inventory_item_id = ANY(?::text[]))`,
-          [plan.offerIds, plan.inventoryAllIds],
+          `SELECT id FROM inventory_item
+            WHERE id = ANY(?::text[])
+            ORDER BY id
+            FOR UPDATE`,
+          [associatedInventoryIds],
         );
-        const variantLinkRows = await pgSelect(
-          trx,
-          `SELECT variant_id, inventory_item_id FROM product_variant_inventory_item
-            WHERE deleted_at IS NULL
-              AND (variant_id = ? OR inventory_item_id = ANY(?::text[]))`,
-          [plan.variantId, plan.inventoryAllIds],
+      }
+      const offerLinkRows =
+        plan.offerIds.length > 0 || plan.inventoryAllIds.length > 0
+          ? await pgSelect(
+              trx,
+              `SELECT offer_id, inventory_item_id FROM offer_inventory_item
+                WHERE deleted_at IS NULL
+                  AND (offer_id = ANY(?::text[]) OR inventory_item_id = ANY(?::text[]))`,
+              [plan.offerIds, plan.inventoryAllIds],
+            )
+          : [];
+      const variantLinkRows = await pgSelect(
+        trx,
+        `SELECT variant_id, inventory_item_id FROM product_variant_inventory_item
+          WHERE deleted_at IS NULL
+            AND (variant_id = ? OR inventory_item_id = ANY(?::text[]))`,
+        [plan.variantId, plan.inventoryAllIds],
+      );
+      const plannedOfferSet = new Set(plan.offerIds);
+      const ownSet = new Set<string>();
+      const foreignSet = new Set<string>();
+      for (const row of offerLinkRows) {
+        const itemId = String(row.inventory_item_id ?? "");
+        if (!itemId) continue;
+        if (plannedOfferSet.has(String(row.offer_id ?? ""))) ownSet.add(itemId);
+        else foreignSet.add(itemId);
+      }
+      for (const row of variantLinkRows) {
+        const itemId = String(row.inventory_item_id ?? "");
+        if (!itemId) continue;
+        if (String(row.variant_id ?? "") === plan.variantId) ownSet.add(itemId);
+        else foreignSet.add(itemId);
+      }
+      const expectedInventoryIds = [...plan.inventoryAllIds].sort();
+      if (JSON.stringify([...ownSet].sort()) !== JSON.stringify(expectedInventoryIds)) {
+        throw new StudioError(
+          409,
+          "This variant's inventory links changed while it was being removed. Retry the removal.",
         );
-        const plannedOfferSet = new Set(plan.offerIds);
-        const ownSet = new Set<string>();
-        const foreignSet = new Set<string>();
-        for (const row of offerLinkRows) {
-          const itemId = String(row.inventory_item_id ?? "");
-          if (!itemId) continue;
-          if (plannedOfferSet.has(String(row.offer_id ?? ""))) ownSet.add(itemId);
-          else foreignSet.add(itemId);
-        }
-        for (const row of variantLinkRows) {
-          const itemId = String(row.inventory_item_id ?? "");
-          if (!itemId) continue;
-          if (String(row.variant_id ?? "") === plan.variantId) ownSet.add(itemId);
-          else foreignSet.add(itemId);
-        }
-        const expectedInventoryIds = [...plan.inventoryAllIds].sort();
-        if (JSON.stringify([...ownSet].sort()) !== JSON.stringify(expectedInventoryIds)) {
-          throw new StudioError(
-            409,
-            "This variant's inventory links changed while it was being removed. Retry the removal.",
-          );
-        }
-        const removedSet = new Set(input.removedInventoryIds);
-        if ([...foreignSet].some((id) => removedSet.has(id))) {
-          throw new StudioError(
-            409,
-            "This variant's inventory is now shared with another offer or variant. Retry the removal.",
-          );
-        }
+      }
+      const removedSet = new Set(input.removedInventoryIds);
+      if ([...foreignSet].some((id) => removedSet.has(id))) {
+        throw new StudioError(
+          409,
+          "This variant's inventory is now shared with another offer or variant. Retry the removal.",
+        );
       }
       const cartRows = await pgSelect(
         trx,
@@ -3347,7 +3373,9 @@ const recordRemoveVariantAuditStep = createStep(
     { container },
   ) => {
     const plan = input.plan;
-    const actuallyRemovedOffers = input.removedOffers ?? [];
+    const actuallyRemovedOffers = [...(input.removedOffers ?? [])].sort(
+      (left, right) => left.id.localeCompare(right.id),
+    );
     const actualSellerId = actuallyRemovedOffers[0]?.seller_id ?? null;
     const pg = container.resolve(
       ContainerRegistrationKeys.PG_CONNECTION,
@@ -3448,7 +3476,9 @@ const summarizeRemoveVariantStep = createStep(
     },
   ) => {
     const actualOfferIds = input.offers?.offerIds ?? [];
-    const actualRemovedOffers = input.offers?.removedOffers ?? [];
+    const actualRemovedOffers = [...(input.offers?.removedOffers ?? [])].sort(
+      (left, right) => left.id.localeCompare(right.id),
+    );
     const priceIds = [
       ...new Set(
         actualOfferIds.flatMap(

@@ -104,13 +104,23 @@ export class Migration20261226120000 extends Migration {
         IF NEW.variant_id IS NULL OR NEW.deleted_at IS NOT NULL THEN
           RETURN NEW;
         END IF;
-        -- Lock only NEW.variant_id. Locking OLD.variant_id here would invert the removal lock
-        -- order (PostgreSQL locks the updated offer tuple before running this trigger).
-        SELECT pv.deleted_at
-          INTO variant_deleted_at
-          FROM product_variant pv
-         WHERE pv.id = NEW.variant_id
-           FOR SHARE;
+        -- New offers and active reassignments take FOR SHARE on the target variant so they
+        -- serialize with that variant's removal. Same-variant updates (including restoration)
+        -- validate without locking to avoid tuple-offer -> variant lock inversion; the removal
+        -- record step locks offer rows and revalidates them before deleting the variant.
+        IF TG_OP = 'INSERT'
+           OR (TG_OP = 'UPDATE' AND OLD.variant_id IS DISTINCT FROM NEW.variant_id) THEN
+          SELECT pv.deleted_at
+            INTO variant_deleted_at
+            FROM product_variant pv
+           WHERE pv.id = NEW.variant_id
+             FOR SHARE;
+        ELSE
+          SELECT pv.deleted_at
+            INTO variant_deleted_at
+            FROM product_variant pv
+           WHERE pv.id = NEW.variant_id;
+        END IF;
         IF NOT FOUND OR variant_deleted_at IS NOT NULL THEN
           RAISE EXCEPTION 'Cannot create an offer for a variant that is no longer available'
             USING ERRCODE = 'check_violation';
