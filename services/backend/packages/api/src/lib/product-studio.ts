@@ -3,12 +3,15 @@ import type { MedusaContainer } from "@medusajs/framework";
 import {
   ContainerRegistrationKeys,
   MedusaError,
+  Modules,
 } from "@medusajs/framework/utils";
 import {
   createInventoryLevelsWorkflow,
   createProductOptionsWorkflow,
   createProductTagsWorkflow,
   createProductVariantsWorkflow,
+  deleteInventoryItemWorkflow,
+  deleteLineItemsWorkflow,
   deleteProductOptionsWorkflow,
   deleteProductVariantsWorkflow,
   deleteProductsWorkflow,
@@ -19,6 +22,7 @@ import {
   createAndLinkProductAttributesToProductWorkflow,
   createOffersWorkflow,
   createProductsWorkflow,
+  deleteOffersWorkflow,
   recordProductAuditChangeWorkflow,
 } from "@mercurjs/core/workflows";
 import { AttributeType, ProductChangeActionType } from "@mercurjs/types";
@@ -30,6 +34,7 @@ import {
   sellerProvisionReasonRequired,
   variantNameIssue,
   variantOptionsEqual,
+  variantRemovalError,
   vendorSellerAssignmentConflict,
 } from "./product-studio-guard";
 import {
@@ -2251,6 +2256,301 @@ export async function addStudioVariant(
   });
 
   return loadStudioProduct(scope, mode, sellerId, productId);
+}
+
+/**
+ * Removes one variant from a studio-managed product (including published/offered products).
+ *
+ * Preflights order references, vendor offer ownership, remaining-variant count and stock
+ * reservations before deleting anything. Cleans up open-cart lines, soft-deletes the variant's
+ * offers and inventory items, soft-deletes the variant, and records an audit entry. Order
+ * history is never mutated: variants referenced by orders must be disabled via stock instead.
+ */
+export async function removeStudioVariant(
+  scope: MedusaContainer,
+  mode: StudioMode,
+  actorId: string,
+  sellerId: string | null,
+  productId: string,
+  variantId: string,
+): Promise<
+  Awaited<ReturnType<typeof loadStudioProduct>> & {
+    removed_variant: {
+      id: string;
+      title: string;
+      sku: string;
+      seller_id: string | null;
+      offers_removed: number;
+      inventory_items_removed: number;
+      cart_lines_removed: number;
+    };
+  }
+> {
+  const current = await loadStudioProduct(scope, mode, sellerId, productId);
+  if (!current.product.can_edit) {
+    throw new StudioError(403, "You do not have permission to edit this product.");
+  }
+  const q = query(scope);
+  const variants = (current.product.variants ?? []) as Array<{
+    id?: string;
+    title?: string;
+    sku?: string;
+  }>;
+  const variant = variants.find((row) => row.id === variantId) ?? null;
+  const { data: offerRows } = await q.graph({
+    entity: "offer",
+    fields: [
+      "id",
+      "seller_id",
+      "sku",
+      "variant_id",
+      "product_id",
+      "inventory_items.id",
+      "inventory_items.sku",
+    ],
+    filters: { variant_id: variantId },
+    pagination: { take: 100, skip: 0 },
+  });
+  const offers = (offerRows ?? []) as Array<{
+    id: string;
+    seller_id?: string | null;
+    sku?: string | null;
+    variant_id?: string | null;
+    inventory_items?: Array<{ id?: string; sku?: string | null }>;
+  }>;
+  const { data: orderRows } = await q.graph({
+    entity: "order_line_item",
+    fields: ["id"],
+    filters: { variant_id: variantId },
+    pagination: { take: 1, skip: 0 },
+  });
+  const guard = variantRemovalError({
+    studioManaged: Boolean(current.product.studio_managed),
+    optionsCount: (current.product.options ?? []).length,
+    variantExists: Boolean(variant),
+    variantCount: variants.length,
+    orderReferenceCount: (orderRows ?? []).length,
+    mode,
+    actorSellerId: sellerId,
+    offerSellerIds: offers.map((offer) => String(offer.seller_id ?? "")),
+  });
+  if (guard) throw new StudioError(guard.statusCode, guard.message);
+  const target = variant as { id?: string; title?: string; sku?: string };
+  const inventoryIds = [
+    ...new Set(
+      offers
+        .flatMap((offer) => offer.inventory_items ?? [])
+        .map((item) => String(item?.id ?? ""))
+        .filter(Boolean),
+    ),
+  ];
+
+  // Open carts must not keep a line pointing at a variant that is about to disappear. Orders are
+  // protected by the guard above; completed carts follow their order and are left untouched.
+  let cartLinesRemoved = 0;
+  const cartService = scope.resolve(Modules.CART) as {
+    listLineItems?: (
+      filters: Record<string, unknown>,
+    ) => Promise<Array<{ id: string; cart_id?: string | null }>>;
+  };
+  const cartLines =
+    typeof cartService.listLineItems === "function"
+      ? ((await cartService.listLineItems({ variant_id: variantId })) ?? [])
+      : [];
+  if (cartLines.length > 0) {
+    const cartIds = [
+      ...new Set(
+        cartLines
+          .map((line) => String(line.cart_id ?? ""))
+          .filter(Boolean),
+      ),
+    ];
+    const { data: cartRows } = cartIds.length
+      ? await q.graph({
+          entity: "cart",
+          fields: ["id", "completed_at"],
+          filters: { id: cartIds },
+          pagination: { take: 500, skip: 0 },
+        })
+      : { data: [] };
+    const completedCarts = new Set(
+      (cartRows ?? [])
+        .filter((cart: any) => Boolean(cart?.completed_at))
+        .map((cart: any) => String(cart.id)),
+    );
+    const linesByCart = new Map<string, string[]>();
+    for (const line of cartLines) {
+      const cartId = String(line.cart_id ?? "");
+      if (!cartId || completedCarts.has(cartId)) continue;
+      const ids = linesByCart.get(cartId) ?? [];
+      ids.push(line.id);
+      linesByCart.set(cartId, ids);
+    }
+    for (const [cartId, ids] of linesByCart) {
+      await deleteLineItemsWorkflow(scope).run({
+        input: { cart_id: cartId, ids } as never,
+      });
+      cartLinesRemoved += ids.length;
+    }
+  }
+
+  // Only delete inventory items that belong solely to this variant's offers. Reserved stock
+  // blocks removal (open orders/cart reservations must be cleared first).
+  let inventoryToDelete = inventoryIds;
+  if (inventoryIds.length > 0) {
+    const { data: inventoryRows } = await q.graph({
+      entity: "inventory_item",
+      fields: ["id", "sku", "reserved_quantity"],
+      filters: { id: inventoryIds },
+      pagination: { take: 500, skip: 0 },
+    });
+    const inventoryItems = (inventoryRows ?? []) as Array<{
+      id?: string;
+      sku?: string | null;
+      reserved_quantity?: number | string | null;
+    }>;
+    const skus = [
+      ...new Set(
+        inventoryItems
+          .map((item) => String(item.sku ?? "").trim())
+          .filter(Boolean),
+      ),
+    ];
+    const parentOfferIds = new Set(offers.map((offer) => offer.id));
+    const { data: siblingOfferRows } = skus.length
+      ? await q.graph({
+          entity: "offer",
+          fields: ["id", "variant_id", "sku"],
+          filters: { sku: skus },
+          pagination: { take: 500, skip: 0 },
+        })
+      : { data: [] };
+    const sharedSkus = new Set(
+      (siblingOfferRows ?? [])
+        .filter(
+          (offer: any) =>
+            !parentOfferIds.has(String(offer?.id ?? "")) &&
+            String(offer?.variant_id ?? "") !== variantId,
+        )
+        .map((offer: any) => String(offer?.sku ?? "").trim().toLowerCase())
+        .filter(Boolean),
+    );
+    const deletable = inventoryItems.filter(
+      (item) => !sharedSkus.has(String(item.sku ?? "").trim().toLowerCase()),
+    );
+    const reserved = deletable.filter(
+      (item) => Number(item.reserved_quantity ?? 0) > 0,
+    );
+    if (reserved.length > 0) {
+      throw new StudioError(
+        409,
+        `Cannot remove variant: inventory for SKU ${target.sku || "unknown"} has reserved stock. Release reservations before removing it.`,
+      );
+    }
+    inventoryToDelete = deletable
+      .map((item) => String(item.id ?? ""))
+      .filter(Boolean);
+  }
+
+  if (inventoryToDelete.length > 0) {
+    await deleteInventoryItemWorkflow(scope).run({
+      input: inventoryToDelete as never,
+    });
+  }
+  if (offers.length > 0) {
+    await deleteOffersWorkflow(scope).run({
+      input: { ids: offers.map((offer) => offer.id) } as never,
+    });
+  }
+  await deleteProductVariantsWorkflow(scope).run({
+    input: { ids: [variantId] } as never,
+  });
+
+  // Drop removed offers from the product-level B2B pricing snapshot, if present.
+  const productMetadata = (current.product.metadata ?? {}) as Record<string, unknown>;
+  const b2bSnapshot = (productMetadata.buildkart_b2b_pricing ?? {}) as Record<
+    string,
+    unknown
+  >;
+  const removedOfferIds = new Set(offers.map((offer) => offer.id));
+  const remainingB2b = Object.fromEntries(
+    Object.entries(b2bSnapshot).filter(
+      ([offerId]) => !removedOfferIds.has(offerId),
+    ),
+  );
+  if (Object.keys(remainingB2b).length !== Object.keys(b2bSnapshot).length) {
+    await updateProductsWorkflow(scope).run({
+      input: {
+        selector: { id: productId },
+        update: {
+          metadata: {
+            ...productMetadata,
+            buildkart_b2b_pricing: remainingB2b,
+          },
+        },
+      },
+    } as never);
+  }
+
+  const previousVariantCount = variants.length;
+  const previousOfferCount = current.product.offers?.length ?? 0;
+  await recordProductAuditChangeWorkflow(scope).run({
+    input: {
+      actor_id: actorId,
+      changes: [
+        {
+          product_id: productId,
+          internal_note: `Removed variant "${target.title || "Unnamed variant"}" (SKU ${target.sku || "none"}) from the product`,
+          actions: [
+            {
+              product_id: productId,
+              action: ProductChangeActionType.UPDATE,
+              details: {
+                source: "product_studio",
+                actor_role: mode,
+                change: "variant_removed",
+                variant: {
+                  id: variantId,
+                  title: target.title ?? "",
+                  sku: target.sku ?? "",
+                  seller_id: offers[0]?.seller_id ?? null,
+                },
+                removed_offers: offers.map((offer) => ({
+                  id: offer.id,
+                  seller_id: offer.seller_id ?? null,
+                  sku: offer.sku ?? "",
+                })),
+                removed_inventory_items: inventoryToDelete,
+                cart_lines_removed: cartLinesRemoved,
+                before: {
+                  variant_count: previousVariantCount,
+                  offer_count: previousOfferCount,
+                },
+                after: {
+                  variant_count: previousVariantCount - 1,
+                  offer_count: Math.max(0, previousOfferCount - offers.length),
+                },
+              },
+            },
+          ],
+        },
+      ],
+    },
+  } as never);
+
+  const loaded = await loadStudioProduct(scope, mode, sellerId, productId);
+  return {
+    ...loaded,
+    removed_variant: {
+      id: variantId,
+      title: target.title ?? "",
+      sku: target.sku ?? "",
+      seller_id: offers[0]?.seller_id ?? null,
+      offers_removed: offers.length,
+      inventory_items_removed: inventoryToDelete.length,
+      cart_lines_removed: cartLinesRemoved,
+    },
+  };
 }
 
 function toStudioError(error: unknown): StudioError {

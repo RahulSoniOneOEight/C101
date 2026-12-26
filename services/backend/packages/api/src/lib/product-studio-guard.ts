@@ -58,6 +58,77 @@ export function variantNameIssue(title: string | null | undefined): string | nul
   return null;
 }
 
+export type VariantRemovalGuardInput = {
+  studioManaged: boolean;
+  optionsCount: number;
+  variantExists: boolean;
+  variantCount: number;
+  orderReferenceCount: number;
+  mode: "admin" | "vendor";
+  actorSellerId: string | null;
+  offerSellerIds: string[];
+};
+
+export type VariantRemovalGuardError = {
+  statusCode: number;
+  message: string;
+};
+
+/**
+ * Server-side guard for removing a live/offered Product Studio variant. Kept pure so the
+ * admin/vendor routes share one policy and unit tests cover every refusal path.
+ */
+export function variantRemovalError(
+  input: VariantRemovalGuardInput,
+): VariantRemovalGuardError | null {
+  if (!input.studioManaged) {
+    return {
+      statusCode: 409,
+      message:
+        "Imported catalogue variants are read-only; a variant cannot be removed here.",
+    };
+  }
+  if (input.optionsCount > 0) {
+    return {
+      statusCode: 409,
+      message:
+        "This product uses variant options; removing a single variant is not supported here.",
+    };
+  }
+  if (!input.variantExists) {
+    return { statusCode: 404, message: "Variant was not found on this product." };
+  }
+  if (input.variantCount <= 1) {
+    return {
+      statusCode: 409,
+      message:
+        "At least one variant must remain on the product. Delete the whole product instead.",
+    };
+  }
+  const actorSellerId = String(input.actorSellerId ?? "").trim();
+  if (
+    input.mode === "vendor" &&
+    actorSellerId &&
+    input.offerSellerIds.some(
+      (sellerId) => Boolean(sellerId) && sellerId.trim() !== actorSellerId,
+    )
+  ) {
+    return {
+      statusCode: 403,
+      message:
+        "You can only remove variants offered by your own seller account.",
+    };
+  }
+  if (input.orderReferenceCount > 0) {
+    return {
+      statusCode: 409,
+      message:
+        "Cannot remove this variant because it is referenced by existing orders. Set its stock to 0 or unpublish the product instead.",
+    };
+  }
+  return null;
+}
+
 /** Canonical comparison of variant option mappings (axis title -> selected value). */
 export function variantOptionsEqual(
   left: Record<string, string> | null | undefined,

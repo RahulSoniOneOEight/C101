@@ -3,6 +3,7 @@ import {
   sellerProvisionReasonRequired,
   variantNameIssue,
   variantOptionsEqual,
+  variantRemovalError,
   vendorSellerAssignmentConflict,
 } from "../product-studio-guard";
 
@@ -69,6 +70,68 @@ describe("importedVariantStructureMismatch", () => {
         [{ id: "var_2" }, { id: "var_1" }],
       ),
     ).toBe(false);
+  });
+});
+
+describe("variantRemovalError", () => {
+  const base = {
+    studioManaged: true,
+    optionsCount: 0,
+    variantExists: true,
+    variantCount: 2,
+    orderReferenceCount: 0,
+    mode: "admin" as const,
+    actorSellerId: null as string | null,
+    offerSellerIds: ["sel_1"],
+  };
+
+  it("allows removing an unoffered or order-free variant on a studio product", () => {
+    expect(variantRemovalError(base)).toBeNull();
+    expect(variantRemovalError({ ...base, variantCount: 3 })).toBeNull();
+    expect(
+      variantRemovalError({ ...base, mode: "vendor", actorSellerId: "sel_1" }),
+    ).toBeNull();
+  });
+
+  it("blocks imported, option-based, missing and last variants", () => {
+    expect(variantRemovalError({ ...base, studioManaged: false })).toMatchObject({
+      statusCode: 409,
+      message: expect.stringContaining("Imported catalogue variants"),
+    });
+    expect(variantRemovalError({ ...base, optionsCount: 2 })).toMatchObject({
+      statusCode: 409,
+      message: expect.stringContaining("variant options"),
+    });
+    expect(variantRemovalError({ ...base, variantExists: false })).toMatchObject({
+      statusCode: 404,
+      message: expect.stringContaining("not found"),
+    });
+    expect(variantRemovalError({ ...base, variantCount: 1 })).toMatchObject({
+      statusCode: 409,
+      message: expect.stringContaining("At least one variant"),
+    });
+  });
+
+  it("blocks order-referenced variants and cross-seller vendor removal", () => {
+    expect(variantRemovalError({ ...base, orderReferenceCount: 1 })).toMatchObject({
+      statusCode: 409,
+      message: expect.stringContaining("existing orders"),
+    });
+    expect(
+      variantRemovalError({
+        ...base,
+        mode: "vendor",
+        actorSellerId: "sel_1",
+        offerSellerIds: ["sel_1", "sel_other"],
+      }),
+    ).toMatchObject({
+      statusCode: 403,
+      message: expect.stringContaining("own seller account"),
+    });
+    // Admin may remove a variant whose offers belong to multiple sellers.
+    expect(
+      variantRemovalError({ ...base, offerSellerIds: ["sel_1", "sel_other"] }),
+    ).toBeNull();
   });
 });
 

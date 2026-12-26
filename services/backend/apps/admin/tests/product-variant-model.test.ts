@@ -30,6 +30,7 @@ describe("product variant model helpers", () => {
     expect(locked.canSelectRows).toBe(false);
     expect(locked.lockMessage).toContain("published and has 1 seller offer");
     expect(locked.lockMessage).toContain("Use Add variant");
+    expect(locked.lockMessage).toContain("Remove variant");
     expect(locked.lockMessage).toContain(
       "Unpublishing does not remove seller offers",
     );

@@ -1773,6 +1773,13 @@ export function ProductStudioForm({
   });
   const [addVariantError, setAddVariantError] = useState<string | null>(null);
   const [addVariantSaving, setAddVariantSaving] = useState(false);
+  const [removeVariantTarget, setRemoveVariantTarget] = useState<{
+    id: string;
+    title: string;
+    sku: string;
+  } | null>(null);
+  const [removeVariantError, setRemoveVariantError] = useState<string | null>(null);
+  const [removeVariantSaving, setRemoveVariantSaving] = useState(false);
   const [newImageUrl, setNewImageUrl] = useState("");
   const [openInventorySku, setOpenInventorySku] = useState<string | null>(null);
   const autoOpenedVariant = useRef(false);
@@ -2637,16 +2644,89 @@ export function ProductStudioForm({
     }
   };
 
-  // Close the add-variant dialog on Escape.
+  // ---- Remove a variant from a live / offered product (audited server flow) ----
+  const openRemoveVariantModal = (variant: Variant) => {
+    if (!variant.id) return;
+    setRemoveVariantTarget({
+      id: variant.id,
+      title: variant.title.trim() || "Unnamed variant",
+      sku: variant.sku.trim() || "no SKU",
+    });
+    setRemoveVariantError(null);
+  };
+
+  const closeRemoveVariantModal = () => {
+    if (removeVariantSaving) return;
+    setRemoveVariantTarget(null);
+    setRemoveVariantError(null);
+  };
+
+  const submitRemoveVariant = async () => {
+    if (!productId || !removeVariantTarget || removeVariantSaving) return;
+    setRemoveVariantSaving(true);
+    setRemoveVariantError(null);
+    const removedTitle = removeVariantTarget.title;
+    try {
+      const result = await request<{ product: StudioProduct }>(
+        `${apiBase}/${productId}/variants/${encodeURIComponent(removeVariantTarget.id)}`,
+        { method: "DELETE" },
+      );
+      const product = result.product;
+      setOptions(
+        (product.options ?? []).filter((option) => option.name !== "__default__"),
+      );
+      setOptionValueDrafts({});
+      setVariants(
+        product.variants?.length
+          ? product.variants.map((variant) =>
+              normalizeVariantMedia(variant as unknown as Record<string, unknown>),
+            )
+          : [emptyVariant()],
+      );
+      setOffers(product.offers ?? []);
+      setStatus(product.status);
+      setLifecycleState(product.lifecycle_state ?? null);
+      setCanEdit(product.can_edit);
+      setOptionsEditable(Boolean(product.options_editable));
+      setStudioManaged(Boolean(product.studio_managed));
+      setReadiness(product.readiness ?? null);
+      setActivity(product.activity ?? []);
+      setAvailableChannels(
+        product.available_channels ?? product.sales_channels ?? [],
+      );
+      setSelectedChannelIds(
+        (product.sales_channels ?? []).map((channel) => channel.id),
+      );
+      setOpenVariantIndex(null);
+      setSelectedVariantIndexes([]);
+      setRemoveVariantTarget(null);
+      setDirty(false);
+      setLastSaved(new Date().toLocaleTimeString());
+      setNotice({
+        kind: "success",
+        text: `Variant “${removedTitle}” removed.`,
+      });
+    } catch (error) {
+      setRemoveVariantError(
+        (error as Error).message || "The variant could not be removed.",
+      );
+    } finally {
+      setRemoveVariantSaving(false);
+    }
+  };
+
+  // Close the add/remove-variant dialogs on Escape.
   useEffect(() => {
-    if (!addVariantModalOpen) return;
+    if (!addVariantModalOpen && !removeVariantTarget) return;
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") closeAddVariantModal();
+      if (event.key !== "Escape") return;
+      if (addVariantModalOpen) closeAddVariantModal();
+      else closeRemoveVariantModal();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [addVariantModalOpen, addVariantSaving]);
+  }, [addVariantModalOpen, addVariantSaving, removeVariantTarget, removeVariantSaving]);
 
   const fillBlankSkus = () => {
     const prefix = skuPrefix.trim();
@@ -4615,6 +4695,23 @@ export function ProductStudioForm({
                                   Remove
                                 </Button>
                               ) : null}
+                              {structuralLocked &&
+                              studioManaged &&
+                              canEdit &&
+                              options.length === 0 &&
+                              variants.length > 1 &&
+                              variant.id ? (
+                                <Button
+                                  size="small"
+                                  type="button"
+                                  variant="transparent"
+                                  disabled={removeVariantSaving}
+                                  onClick={() => openRemoveVariantModal(variant)}
+                                  data-testid={`variant-remove-live-${index}`}
+                                >
+                                  Remove variant
+                                </Button>
+                              ) : null}
                             </div>
                           </Table.Cell>
                         </Table.Row>
@@ -6383,6 +6480,106 @@ export function ProductStudioForm({
                 data-testid="variant-add-submit"
               >
                 Add variant
+              </Button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+      {removeVariantTarget ? (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="variant-remove-title"
+          data-testid="variant-remove-backdrop"
+          style={{
+            position: "fixed",
+            inset: 0,
+            zIndex: 80,
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            background: "rgba(0,0,0,0.45)",
+            padding: 16,
+          }}
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) closeRemoveVariantModal();
+          }}
+        >
+          <div
+            data-testid="variant-remove-modal"
+            style={{
+              width: "100%",
+              maxWidth: 520,
+              background: "var(--ui-bg-base, #ffffff)",
+              borderRadius: 12,
+              border: "1px solid var(--ui-border-base, #e4e4e7)",
+              padding: 20,
+              maxHeight: "90vh",
+              overflowY: "auto",
+              boxShadow: "0 20px 50px rgba(0,0,0,0.25)",
+            }}
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <Heading level="h2" id="variant-remove-title">
+                  Remove variant
+                </Heading>
+                <Text size="small" className="mt-1 block text-ui-fg-subtle">
+                  Remove “{removeVariantTarget.title}” (SKU{" "}
+                  {removeVariantTarget.sku}) from this product?
+                </Text>
+              </div>
+              <Button
+                size="small"
+                type="button"
+                variant="transparent"
+                onClick={closeRemoveVariantModal}
+                aria-label="Close remove variant dialog"
+                data-testid="variant-remove-close"
+              >
+                A-
+              </Button>
+            </div>
+            <div
+              className="mt-4 rounded-lg border border-ui-border-base bg-ui-bg-subtle px-3 py-2"
+              data-testid="variant-remove-warning"
+            >
+              <Text size="small" className="text-ui-fg-subtle">
+                This removes the variant’s seller offer and inventory setup and
+                removes it from open carts. It is blocked if the variant appears
+                in existing orders or has reserved stock. This cannot be undone
+                from Product Studio.
+              </Text>
+            </div>
+            {removeVariantError ? (
+              <div
+                role="alert"
+                data-testid="variant-remove-error"
+                className="mt-3 rounded-lg border border-ui-border-error bg-ui-bg-error px-3 py-2 text-sm text-ui-fg-error"
+              >
+                {removeVariantError}
+              </div>
+            ) : null}
+            <div className="mt-5 flex flex-wrap justify-end gap-2">
+              <Button
+                size="small"
+                type="button"
+                variant="secondary"
+                onClick={closeRemoveVariantModal}
+                disabled={removeVariantSaving}
+                data-testid="variant-remove-cancel"
+              >
+                Cancel
+              </Button>
+              <Button
+                size="small"
+                type="button"
+                isLoading={removeVariantSaving}
+                disabled={removeVariantSaving}
+                onClick={() => void submitRemoveVariant()}
+                data-testid="variant-remove-submit"
+              >
+                Remove variant
               </Button>
             </div>
           </div>
