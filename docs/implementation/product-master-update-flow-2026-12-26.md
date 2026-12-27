@@ -1,9 +1,10 @@
 # Product master CSV as the primary update path — resolution flow
 
-> **Update 2026-12-27 — CHG-132 deployed:** the separate companion pickup-routing CSV upload
-> was replaced by `pickup_service_pincodes` / `pickup_routing_active` columns on the same product
-> CSV (including repeat rows for multiple pickup points on one SKU), live as
-> `bazarbee-prod-medusa:26c968d0-chg132r3`. Current operator rules:
+> **Update 2026-12-27 — CHG-132 deployed / CHG-133 template simplification:** the separate
+> companion pickup-routing CSV upload was replaced by the `pickup_service_pincodes` column on
+> the same product CSV (including repeat rows for multiple pickup points on one SKU); the
+> separate `pickup_routing_active` template column is being removed by CHG-133. Current operator
+> rules:
 > [`single-csv-pickup-routing-2026-12-27.md`](single-csv-pickup-routing-2026-12-27.md). This
 > document records the earlier deployed CHG-131 fix and historical context; wherever it refers to
 > a companion routing CSV upload, CHG-132 supersedes it.

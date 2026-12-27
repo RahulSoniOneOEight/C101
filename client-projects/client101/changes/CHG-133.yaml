@@ -1,0 +1,70 @@
+change_id: CHG-133
+revision: 1
+status: implemented-local
+request: >-
+  Remove the pickup_routing_active column from the single product CSV template/master so
+  pickup_service_pincodes is the only routing column. Product CSV routing rows are always active;
+  a row with pickup details + pickup_service_pincodes updates/creates only those pincodes for
+  that seller/SKU (merge), leaving additional existing pickup routes for the same SKU/seller
+  unchanged. Regenerate the Minigold CSV with Danpur pickup details and the existing serviceable
+  pincodes.
+type: simplify-single-csv-routing-template
+related:
+- CHG-124
+- CHG-131
+- CHG-132
+requested_by: human-requester
+requested_at_utc: '2026-12-27'
+implementation_authorized: true
+production_release_authorized: false
+approval_source: chat-remove-routing-active-and-update-danpur-2026-12-27
+lane: E
+local_iteration_lane: B
+environment: local (worktree bk-bazarbee-brand, branch feat/simplify-pickup-template)
+
+scope_lock:
+  allowed_paths:
+  - docs/implementation/product-master-update-flow-2026-12-26.md
+  - docs/implementation/single-csv-pickup-routing-2026-12-27.md
+  - client-projects/client101/changes/CHG-133.yaml
+  - client-projects/client101/evidence/CHG-133/remove-routing-active-2026-12-27.md
+  - client-projects/client101/workflow/workflow-state.yaml
+  - services/backend/packages/api/src/api/admin/buildkart/product-import/route.ts
+  - services/backend/packages/api/src/lib/product-import-single-csv.ts
+  - services/backend/packages/api/src/lib/product-import-fulfilment.ts
+  - services/backend/packages/api/src/lib/product-master-export.ts
+  - services/backend/packages/api/src/lib/__tests__/product-import-single-csv.unit.spec.ts
+  - services/backend/packages/api/src/lib/__tests__/product-import-route-parity.unit.spec.ts
+  - services/backend/packages/api/src/lib/__tests__/product-master-export.unit.spec.ts
+  - services/backend/apps/admin/src/routes/products/import/page.tsx
+
+outcome:
+  summary: >-
+    Remove pickup_routing_active from the product CSV template/master/UI/export. Keep
+    pickup_service_pincodes as the only routing column. Product CSV routing rows are always active
+    yes; legacy files containing pickup_routing_active=no are rejected with an ops-console message
+    rather than silently reactivating. Master export omits inactive SKU coverage to avoid
+    reactivation on re-import. Merge semantics keep other existing seller/SKU routes unchanged.
+    Regenerate Minigold CSV with Danpur pickup details and the existing seller-wide 3,336
+    serviceable pincodes for both Minigold SKUs via repeat routing-only rows (7 chunks per SKU;
+    max 500 pincodes per row).
+  acceptance_criteria:
+  - Product template has 44 columns and master 52 columns; no pickup_routing_active column
+  - Product CSV routing rows always active yes; pickup_routing_active=no rejected safely
+  - Master export omits inactive SKU coverage; active multi-point/default rounds-trip
+  - Additional pickup rows for same SKU/seller remain (merge) and are tested
+  - Minigold CSV regenerated with Danpur address + all existing serviceable pincodes; production Validate-only ready
+  - Unit, typecheck, integrated/candidate QC pass; production release/Apply only after separate human approval
+  local_checks:
+  - Jest unit 21 suites / 241 tests pass (excluding 3 Bun suites)
+  - Bun 3 suites / 31 tests pass
+  - packages/api tsc --noEmit exit 0; apps/admin tsc -b exit 0
+  - Product template 44 columns; master 52 columns; no pickup_routing_active
+  - Additive merge test passes (existing seller/SKU 302010 retained; new 302011/302012 written)
+  - Minigold CSV regenerated: 52 columns, 14 rows, 2 primary + 12 route rows, Danpur, 3,336 pincodes per SKU in 7 chunks (500 max)
+  - Production Validate-only exact CSV rows: HTTP 200 ready 14/14 failed 0 actions update 2 / route 12; applied null; no writes
+  pending_checks:
+  - Production-configured candidate build/rehearsal and independent review
+  - Human production release approval for template change
+  - Separate approval before applying the regenerated Minigold CSV in production
+  deploy: not-deployed; production remains bazarbee-prod-medusa:26c968d0-chg132r3

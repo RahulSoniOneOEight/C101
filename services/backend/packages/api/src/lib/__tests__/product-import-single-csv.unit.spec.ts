@@ -43,7 +43,6 @@ describe("single product CSV pickup routing helpers", () => {
           variant_sku: "sku-1",
           seller: "Seller",
           pickup_service_pincodes: token,
-          pickup_routing_active: "no",
           ...pickup,
         }),
       ).toEqual({
@@ -58,9 +57,30 @@ describe("single product CSV pickup routing helpers", () => {
         pickup_pincode: "302001",
         pickup_phone: "",
         pickup_hours: "10:00-19:00",
-        active: "no",
+        active: "yes",
       });
     }
+  });
+
+  it("ignores the removed active column for yes but refuses legacy no", () => {
+    expect(
+      routingRowFromProductRow({
+        variant_sku: "SKU-1",
+        seller: "Seller",
+        pickup_service_pincodes: "302001",
+        pickup_routing_active: "yes",
+        ...pickup,
+      })?.active,
+    ).toBe("yes");
+    expect(
+      routingRowFromProductRow({
+        variant_sku: "SKU-1",
+        seller: "Seller",
+        pickup_service_pincodes: "302001",
+        pickup_routing_active: "no",
+        ...pickup,
+      }),
+    ).toBeNull();
   });
 
   it("preserves explicit pincode groups and defaults active to yes", () => {
@@ -81,7 +101,6 @@ describe("single product CSV pickup routing helpers", () => {
         seller: "Seller",
         ...pickup,
         pickup_service_pincodes: "302001",
-        pickup_routing_active: "yes",
       }),
     ).toBe(false);
     expect(hasNonPickupProductFields({ ...pickup, b2c_selling_price: "99" })).toBe(true);

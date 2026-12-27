@@ -20,7 +20,12 @@ Added to the product import template and product master export:
 | Column | Meaning |
 |---|---|
 | `pickup_service_pincodes` | Buyer pincodes served by the pickup address on this row. Comma/pipe-separated six-digit pincodes or ranges (`302001-302020`), max 500 expanded per row. `ALL` or `*` = SKU default fallback route. **Blank = keep current serviceability** (no routing change). |
-| `pickup_routing_active` | `yes`/`no` (or true/false/1/0/active/inactive). Applies only when `pickup_service_pincodes` is filled; blank defaults to `yes`. Exported as `yes`/`no`. |
+
+CHG-133 removed `pickup_routing_active` from the template/master (template now 44 columns; master
+52 columns). Product CSV routing rows are always active. Deactivate/remove a route in the routing
+ops console; a legacy sheet cell `pickup_routing_active=no` is rejected with a clear message rather
+than silently reactivating the route. Inactive SKU coverage is omitted from the product master
+export so re-import cannot reactivate it.
 
 `pickup_pincode` remains the **pickup location's own PIN**, not the buyer service pincodes.
 
@@ -66,9 +71,9 @@ Repeat the same `variant_sku` + `seller` on additional rows:
 Example (one SKU, two pickup points):
 
 ```csv
-variant_sku,seller,product_title,b2c_selling_price,pickup_point_name,pickup_address_1,pickup_city,pickup_state,pickup_pincode,pickup_service_pincodes,pickup_routing_active
-TYRE-1,Arihant Trader,Tyre 1,1499,Main Store,12 Main Road,Banswara,Rajasthan,303302,"302001-302020",yes
-TYRE-1,Arihant Trader,,,,Depot,55 Depot Road,Banswara,Rajasthan,303302,327001,yes
+variant_sku,seller,product_title,b2c_selling_price,pickup_point_name,pickup_address_1,pickup_city,pickup_state,pickup_pincode,pickup_service_pincodes
+TYRE-1,Arihant Trader,Tyre 1,1499,Main Store,12 Main Road,Banswara,Rajasthan,303302,"302001-302020"
+TYRE-1,Arihant Trader,,,,Depot,55 Depot Road,Banswara,Rajasthan,303302,327001
 ```
 
 The same file can also update prices on row 1 and routing on both rows in one Apply.
@@ -95,9 +100,11 @@ The same file can also update prices on row 1 and routing on both rows in one Ap
 - `delivery_only` + `pickup_service_pincodes` is rejected as contradictory using the explicit
   cell or the existing product's effective mode; route-only repeats check the existing product's
   effective mode as well.
-- `pickup_routing_active=no` on an explicit product row is valid: the row supplies its own
-  routing address/pincodes, so it does not fail the "match an active covered point" check when
-  no active point exists; it deactivates/updates the listed route.
+- Every product CSV routing row is active. A provider/seller/SKU currently without active
+  coverage can be routed by filling pickup details + `pickup_service_pincodes`; merge upserts
+  only the listed pincode keys for that seller/SKU and leaves all other existing routes
+  (including other pincode groups/pickup points for the same SKU/seller) unchanged.
+  Deactivate/remove routes in the routing ops console.
 - Product master export includes explicit SKU-specific routes (including SKU defaults as `ALL`,
   active and inactive rows) and repeats extra points as routing-only rows with blank commerce
   cells. Inherited seller-wide routes are not duplicated onto every SKU row; leaving them blank
@@ -128,8 +135,8 @@ The same file can also update prices on row 1 and routing on both rows in one Ap
 
 ## 6. Out of scope
 
-- Deleting an existing route by clearing the CSV (blank keeps current). Deactivation is possible
-  by repeating the same pincode/address with `pickup_routing_active=no`; route deletion/cleanup
-  remains an ops-console/database operation for now.
+- Deleting or deactivating an existing route is not done from the product CSV (blank keeps
+  current, and `pickup_routing_active` is no longer in the template); use the routing ops console
+  for deactivate/cleanup. Inactive routes are not included in the product master export.
 - Editing inherited seller-wide route rows from the product CSV; the product CSV manages
   SKU-specific routes/defaults and leaves existing seller-wide routes intact.

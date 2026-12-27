@@ -720,7 +720,51 @@ describe("POST product import: route-level Validate/Apply pickup parity", () => 
     expect(routingWrite).not.toHaveBeenCalled();
   });
 
-  it("accepts pickup_routing_active=no on an explicit product route", async () => {
+  it("adds pickup rows for a SKU without removing its existing seller/SKU routes", async () => {
+    coverageRead.mockResolvedValue({
+      coverage_mode: "enforced",
+      rows: [
+        ...coverage,
+        {
+          id: "pc_existing_sku",
+          seller_id: sellerId,
+          sku: skus[0].toUpperCase(),
+          customer_pincode: "302010",
+          pickup_point_id: point.id,
+          active: true,
+          batch_id: null,
+          point,
+        },
+      ],
+    });
+    const rows = [
+      {
+        ...row(skus[0], "55 New Street"),
+        pickup_service_pincodes: "302011",
+      },
+      {
+        ...row(skus[0], "77 Third Street"),
+        fulfilment_mode: "",
+        pickup_service_pincodes: "302012",
+      },
+    ];
+    const validated = await invoke({ mode: "validate", rows });
+    expect(validated.response.totals).toMatchObject({ ready: 2, failed: 0 });
+    const applied = await invoke({ mode: "apply", rows });
+    expect(applied.response.totals).toMatchObject({ updated: 2, failed: 0 });
+    expect(routingWrite).toHaveBeenCalledTimes(1);
+    const write = routingWrite.mock.calls[0][0];
+    expect(write.mode).toBe("merge");
+    expect(write.entries.map((entry) => entry.pincodes).flat()).toEqual([
+      "302011",
+      "302012",
+    ]);
+    expect(
+      write.entries.some((entry) => entry.pincodes.includes("302010")),
+    ).toBe(false);
+  });
+
+  it("rejects legacy pickup_routing_active=no from a product CSV row", async () => {
     const rows = [
       {
         ...row(skus[0], "55 New Street"),
@@ -729,18 +773,14 @@ describe("POST product import: route-level Validate/Apply pickup parity", () => 
       },
     ];
     const validated = await invoke({ mode: "validate", rows });
+    expect(validated.response.totals).toMatchObject({ ready: 0, failed: 1 });
+    expect(validated.response.results?.[0].errors.join(" ")).toContain(
+      "pickup_routing_active is no longer supported",
+    );
+    expect(validated.response.routing?.provided).toBeFalsy();
     const applied = await invoke({ mode: "apply", rows });
-    expect(validated.response.totals).toMatchObject({ ready: 1, failed: 0 });
-    expect(applied.response.totals).toMatchObject({ updated: 1, failed: 0 });
-    expect(routingWrite.mock.calls[0][0].entries).toEqual([
-      expect.objectContaining({
-        seller_id: sellerId,
-        sku: skus[0].toUpperCase(),
-        pincodes: ["302001"],
-        active: false,
-        address: expect.objectContaining({ address_1: "55 New Street" }),
-      }),
-    ]);
+    expect(applied.response.totals).toMatchObject({ updated: 0, failed: 1 });
+    expect(routingWrite).not.toHaveBeenCalled();
   });
 
   it("never turns a blank-SKU product row into a seller-wide route", async () => {

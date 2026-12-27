@@ -415,8 +415,15 @@ export function buildMasterRows(data: MasterBulkData): Array<Record<string, stri
   // repeat rows on the product master. Inherited seller-wide routes are not
   // duplicated onto every SKU row; leaving those cells blank keeps them intact.
   const routesBySellerSku = new Map<string, RoutingExportRow[]>();
+  // Only active explicit SKU routes are exported. Inactive coverage is managed
+  // in the routing console; exporting it without an active column would
+  // reactivate it on re-import.
   const explicitCoverage = (data.pickupCoverage ?? []).filter(
-    (row) => Boolean(String(row.sku ?? "").trim()) && row.point,
+    (row) =>
+      Boolean(String(row.sku ?? "").trim()) &&
+      row.point &&
+      row.active === true &&
+      row.point.active === true,
   );
   if (explicitCoverage.length > 0) {
     const exportRows = buildPickupRoutingExportRows({
@@ -441,7 +448,6 @@ export function buildMasterRows(data: MasterBulkData): Array<Record<string, stri
     pickup_phone: route.pickup_phone,
     pickup_hours: route.pickup_hours,
     pickup_service_pincodes: route.pickup_service_pincodes || "ALL",
-    pickup_routing_active: route.active || "yes",
   });
 
   const rows: Array<Record<string, string>> = [];
@@ -526,7 +532,6 @@ export function buildMasterRows(data: MasterBulkData): Array<Record<string, stri
       pickup_phone: "",
       pickup_hours: "",
       pickup_service_pincodes: "",
-      pickup_routing_active: "",
       image_file_1: "",
       image_file_2: "",
       image_file_3: "",

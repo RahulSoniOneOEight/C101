@@ -125,7 +125,6 @@ type ImportRow = {
   pickup_phone?: string;
   pickup_hours?: string;
   pickup_service_pincodes?: string;
-  pickup_routing_active?: string;
   image_file?: string;
   variant_image_file?: string;
   image_file_1?: string;
@@ -512,6 +511,18 @@ export async function POST(
       addProductRoutingError(
         index + 2,
         "pickup_service_pincodes requires fulfilment_mode both or pickup_only, not delivery_only",
+      );
+    }
+    const legacyActive = clean(
+      (row as unknown as Record<string, unknown>).pickup_routing_active,
+    );
+    if (
+      legacyActive &&
+      !["yes", "true", "1", "active"].includes(legacyActive.toLowerCase())
+    ) {
+      addProductRoutingError(
+        index + 2,
+        "pickup_routing_active is no longer supported in the product CSV; deactivate routes in the routing console. Remove the column or set it to yes.",
       );
     }
   });

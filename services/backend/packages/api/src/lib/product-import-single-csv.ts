@@ -1,9 +1,8 @@
 import type { RoutingImportRow } from "./product-import-routing";
 
-/** Buyer-pincode routing columns carried by the single product master CSV. */
+/** Buyer-pincode routing column carried by the single product master CSV. */
 export const PRODUCT_PICKUP_ROUTING_COLUMNS = [
   "pickup_service_pincodes",
-  "pickup_routing_active",
 ] as const;
 
 /**
@@ -86,6 +85,15 @@ export function routingRowFromProductRow(
   // turn a product row into a seller-wide route (legacy routing_rows keeps
   // its own seller-wide support).
   if (!service || !sku) return null;
+  // A legacy sheet cell disabling a route is not supported by the single-CSV
+  // template; route the row error separately instead of silently activating.
+  const legacyActive = clean(row.pickup_routing_active);
+  if (
+    legacyActive &&
+    !["yes", "true", "1", "active"].includes(legacyActive.toLowerCase())
+  ) {
+    return null;
+  }
   const defaultRoute = isDefaultPickupServiceToken(service);
   return {
     seller: clean(row.seller),
@@ -99,7 +107,10 @@ export function routingRowFromProductRow(
     pickup_pincode: clean(row.pickup_pincode),
     pickup_phone: clean(row.pickup_phone),
     pickup_hours: clean(row.pickup_hours),
-    active: clean(row.pickup_routing_active) || "yes",
+    // Product CSV routing rows are always active. Deactivation/removal is an
+    // ops-console operation; the removed pickup_routing_active sheet column is
+    // not part of the single-CSV template.
+    active: "yes",
   };
 }
 

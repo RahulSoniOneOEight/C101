@@ -113,10 +113,9 @@ export function planFulfilmentRow(input: {
   /** Active pickup points already covered by the seller's routing (R2 match set). */
   coveredPoints?: CoveredPickupAddress[];
   /**
-   * True when this row supplies its own pickup_service_pincodes routing row
-   * (including pickup_routing_active=no). The row's routing address is validated
-   * by the routing parser, so an inactive explicit route must not fail here as
-   * an unmatched active covered point.
+   * True when this row supplies its own pickup_service_pincodes routing row.
+   * The row's routing address is validated by the routing parser, so an explicit
+   * route must not fail here as an unmatched active covered point.
    */
   routingExplicit?: boolean;
 }): FulfilmentRowPlan {

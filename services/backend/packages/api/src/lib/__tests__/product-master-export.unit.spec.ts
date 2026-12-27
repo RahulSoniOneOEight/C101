@@ -40,7 +40,6 @@ describe("product master export formatting", () => {
         "image_url_3",
         "video_url",
         "pickup_service_pincodes",
-        "pickup_routing_active",
         "image_file_1",
         "image_file_2",
         "image_file_3",
@@ -413,7 +412,7 @@ describe("product master export formatting", () => {
       ],
     };
     const rows = buildMasterRows(data);
-    expect(rows).toHaveLength(4);
+    expect(rows).toHaveLength(3);
     expect(rows[0]).toMatchObject({
       variant_sku: "SKU-MULTI",
       seller: "Seller One",
@@ -421,14 +420,13 @@ describe("product master export formatting", () => {
       pickup_point_name: "pp_a",
       pickup_address_1: "12 Main Road",
       pickup_service_pincodes: "ALL",
-      pickup_routing_active: "yes",
     });
+    expect(rows[0]).not.toHaveProperty("pickup_routing_active");
     expect(rows[1]).toMatchObject({
       variant_sku: "SKU-MULTI",
       seller: "Seller One",
       pickup_point_name: "pp_a",
       pickup_service_pincodes: "302001-302002",
-      pickup_routing_active: "yes",
     });
     expect(rows[1].product_title ?? "").toBe("");
     expect(rows[1].b2c_selling_price ?? "").toBe("");
@@ -438,17 +436,10 @@ describe("product master export formatting", () => {
       pickup_point_name: "pp_b",
       pickup_address_1: "55 New Street",
       pickup_service_pincodes: "327001",
-      pickup_routing_active: "yes",
     });
     expect(rows[2].product_title ?? "").toBe("");
-    expect(rows[3]).toMatchObject({
-      variant_sku: "SKU-MULTI",
-      seller: "Seller One",
-      pickup_point_name: "pp_c",
-      pickup_address_1: "99 Inactive Road",
-      pickup_service_pincodes: "302009",
-      pickup_routing_active: "no",
-    });
+    // Inactive coverage must not be exported as an active route.
+    expect(rows.some((row) => row.pickup_service_pincodes === "302009")).toBe(false);
   });
 
   it("does not export stale SKU pickup coverage on a delivery_only product", () => {
@@ -533,8 +524,8 @@ describe("product master export formatting", () => {
       fulfilment_mode: "delivery_only",
       pickup_point_name: "",
       pickup_service_pincodes: "",
-      pickup_routing_active: "",
     });
+    expect(rows[0]).not.toHaveProperty("pickup_routing_active");
   });
 
   it("formats decimal B2B price-list rows and tiers as rupee cells", () => {

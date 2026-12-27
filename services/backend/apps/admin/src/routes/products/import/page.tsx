@@ -63,7 +63,6 @@ const TEMPLATE_COLUMNS = [
   "pickup_phone",
   "pickup_hours",
   "pickup_service_pincodes",
-  "pickup_routing_active",
   "image_file_1",
   "image_file_2",
   "image_file_3",
@@ -111,7 +110,6 @@ const SAMPLE = [
   "9876543210",
   "10:00-19:00",
   "302001-302020",
-  "yes",
   "",
   "",
   "",
@@ -588,16 +586,16 @@ export default function ProductImportPage() {
               <code>pickup_service_pincodes</code> lists the buyer pincodes served by the
               pickup address on this row (comma/pipe separated six-digit pincodes or ranges
               like <code>302001-302020</code>; <code>ALL</code> or <code>*</code> makes it
-              the SKU default fallback). Leave it blank to keep current serviceability.{" "}
-              <code>pickup_routing_active</code> is <code>yes</code> or <code>no</code>{" "}
-              (blank = <code>yes</code>). A row with pickup details and service pincodes
-              creates/reuses the point and updates that SKU&apos;s routes without writing a
-              single pin. For multiple pickup points on one SKU, repeat{" "}
+              the SKU default fallback). Leave it blank to keep current serviceability. Every
+              routing row in this CSV is active. A row with pickup details and service pincodes
+              creates/reuses the point and updates only those pincodes for that SKU without
+              writing a single pin; other existing pickup routes for the same seller/SKU remain.
+              For multiple pickup points on one SKU, repeat{" "}
               <code>variant_sku</code> and <code>seller</code> on extra rows, leave all
               product/commerce/fulfilment columns blank (including <code>fulfilment_mode</code>),
               and fill each row&apos;s pickup details and pincode group. Precedence: SKU+buyer
               pincode, seller+buyer pincode, SKU default, seller default, then product pin only
-              for SKUs without routing.
+              for SKUs without routing. To disable or remove a route, use the routing console.
             </Text>
             <div className="mt-3 flex flex-wrap gap-2">
               <Button

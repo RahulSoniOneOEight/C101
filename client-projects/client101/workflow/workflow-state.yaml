@@ -1908,3 +1908,27 @@ active_changes:
       medusa_worker_error_lines: 0
     production_modified: true
     doc: client-projects/client101/evidence/CHG-132/single-csv-pickup-routing-2026-12-27.md
+
+- change_id: CHG-133
+  revision: 1
+  status: implemented-local
+  implementation_authorized: true
+  production_release_authorized: false
+  scope: remove-pickup-routing-active-column-local-qc-passed-pending-candidate-review-and-deploy-approval
+  lane: E
+  local_iteration_lane: B
+  proposal: client-projects/client101/changes/CHG-133.yaml
+  evidence: client-projects/client101/evidence/CHG-133/remove-routing-active-2026-12-27.md
+  doc: docs/implementation/single-csv-pickup-routing-2026-12-27.md
+  qc:
+    local_unit: jest-21-suites-241-tests-pass-bun-31-pass
+    typecheck: api-tsc-pass-admin-tsc-pass
+    template_columns: 44-master-52
+    merge_additional_route: unit-test-pass
+    minigold_csv: regenerated-52-cols-14-rows-danpur-3336-pincodes-per-sku-production-validate-ready-14-14
+    production_candidate_image: pending
+    independent_review: pending
+  production_release:
+    status: not-deployed-pending-candidate-review-and-human-approval
+    production_image: bazarbee-prod-medusa:26c968d0-chg132r3
+    minigold_apply_authorized: false
