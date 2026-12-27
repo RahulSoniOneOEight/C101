@@ -1,6 +1,6 @@
 change_id: CHG-133
 revision: 1
-status: implemented-local
+status: production-authorized-pending-deploy
 request: >-
   Remove the pickup_routing_active column from the single product CSV template/master so
   pickup_service_pincodes is the only routing column. Product CSV routing rows are always active;
@@ -16,8 +16,11 @@ related:
 requested_by: human-requester
 requested_at_utc: '2026-12-27'
 implementation_authorized: true
-production_release_authorized: false
+production_release_authorized: true
 approval_source: chat-remove-routing-active-and-update-danpur-2026-12-27
+production_approval_source: chat-deploy-chg133-and-apply-minigold-full-2026-12-27
+minigold_apply_authorized: true
+minigold_apply_scope: full-csv-including-product-fields
 lane: E
 local_iteration_lane: B
 environment: local (worktree bk-bazarbee-brand, branch feat/simplify-pickup-template)
@@ -64,7 +67,6 @@ outcome:
   - Minigold CSV regenerated: 52 columns, 14 rows, 2 primary + 12 route rows, Danpur, 3,336 pincodes per SKU in 7 chunks (500 max)
   - Production Validate-only exact CSV rows: HTTP 200 ready 14/14 failed 0 actions update 2 / route 12; applied null; no writes
   pending_checks:
-  - Production-configured candidate build/rehearsal and independent review
-  - Human production release approval for template change
-  - Separate approval before applying the regenerated Minigold CSV in production
-  deploy: not-deployed; production remains bazarbee-prod-medusa:26c968d0-chg132r3
+  - Production-configured candidate build/verification and independent review
+  - Production template deployment, then Apply full regenerated Minigold CSV, then post-deploy verification
+  deploy: production-authorized-not-yet-deployed; current production remains bazarbee-prod-medusa:26c968d0-chg132r3
