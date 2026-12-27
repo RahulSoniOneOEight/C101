@@ -1911,11 +1911,11 @@ active_changes:
 
 - change_id: CHG-133
   revision: 1
-  status: production-authorized-pending-deploy
+  status: deployed-and-applied
   implementation_authorized: true
   production_release_authorized: true
   production_approval_source: chat-deploy-chg133-and-apply-minigold-full-2026-12-27
-  scope: remove-pickup-routing-active-column-approved-deploy-and-full-minigold-apply-pending-review-recheck
+  scope: remove-pickup-routing-active-column-deployed-and-minigold-full-csv-applied
   lane: E
   local_iteration_lane: B
   proposal: client-projects/client101/changes/CHG-133.yaml
@@ -1927,12 +1927,87 @@ active_changes:
     template_columns: 44-master-52
     merge_additional_route: unit-test-pass
     minigold_csv: regenerated-52-cols-14-rows-danpur-3336-pincodes-per-sku-production-validate-ready-14-14
-    production_candidate_image: server-built-428c66d4-chg133r1-pending-static-verification-and-switch
     independent_review_rev1: BLOCK-docs-and-state-only-no-functional-defect
-    independent_review_docs_fix: local-corrected-pending-recheck
+    independent_review_recheck: PASS-at-2d9b6bab
+    candidate_static_verify: pass-admin-bundle-route-master-helper
   production_release:
-    status: authorized-not-deployed-pending-review-recheck
-    production_image: bazarbee-prod-medusa:26c968d0-chg132r3
-    candidate_image: bazarbee-prod-medusa:428c66d4-chg133r1
-    minigold_apply_authorized: true
-    minigold_apply_scope: full-csv-including-product-fields
+    status: deployed-and-applied-verified
+    deployed_at_utc: '2026-12-27T05:16:15Z'
+    verified_at_utc: '2026-12-27T05:16:36Z'
+    production_image: bazarbee-prod-medusa:428c66d4-chg133r1
+    source_commit: 428c66d4550f47bcefa99b71a2026e246875a19d
+    docs_commit: 2d9b6bab
+    release_worktree: /opt/bazarbee-production/release-428c66d4
+    server_image_id: sha256:a26b748907155882ec0d3930b630d180426b707a7e6552b6189059983f1b01df
+    rollback_image: bazarbee-prod-medusa:26c968d0-chg132r3
+    env_backup: .env.bak-chg133-20261227T051546Z
+    pre_switch_env_backup: .env.bak-chg133-preswitch-20261227T051615Z
+    commerce_backup: artifacts/buildkart-before-chg133-20261227T051546Z.dump
+    experience_backup: artifacts/buildkart_experience-before-chg133-20261227T051546Z.dump
+    services_recreated: [medusa-api, medusa-worker]
+    unchanged_images: [experience-api, event-workers, web, flutter]
+    post_deploy_validate:
+      covered_two_minigold: ready-2-failed-0
+      uncovered_two_minigold: failed-2-active-covered-point
+      full_master_52_cols: rows-108-ready-108-failed-0-routing-default-rows-14
+      single_csv_multi_point: rows-2-ready-2-actions-update-route-routing-2
+      legacy_active_no: failed-1-rejected-message-routing-null
+      legacy_active_yes: ready-1-routing-valid-1
+      applied: false
+    minigold_apply:
+      authorized: true
+      scope: full-csv-including-product-fields
+      batch_id: pcb_2adf32dc2f0546458f73d5b11a2a3e81
+      mode: merge
+      rows_total: 14
+      rows_valid: 14
+      rows_error: 0
+      updated: 14
+      failed: 0
+      points_created: 0
+      points_reused: 1
+      reused_point_id: pp_129ada01722d40b69ffd04243f5606d8
+      coverage_upserted: 6672
+      coverage_removed: 0
+      pins_cleared: 0
+    post_apply_db:
+      pickup_points: 3
+      pickup_coverage: 10022
+      seller_wide_active: 3336
+      sku_pincode_active: 6672
+      sku_default_active: 14
+      inactive: 0
+      pickup_upload_batches: 9
+      minigold_mg44_pincode_routes_to_danpur: 3336
+      minigold_mg49_pincode_routes_to_danpur: 3336
+      missing_vs_sellerwide: 0
+      extra_vs_sellerwide: 0
+      not_danpur: 0
+      commerce_counts: '674|679|1|1902'
+    post_apply_master:
+      columns: 52
+      rows: 120
+      validate_ready: 120
+      validate_failed: 0
+      routing_rows: 28
+      routing_valid: 28
+      route_rows: 14
+      default_rows: 14
+      routing_pincodes: 6672
+      applied: false
+    product_fields:
+      variant_level_applied_per_sku: true
+      shared_product_id: prod_01MACVP82FZ6GMXG52XQ3MZCEK
+      shared_product_level_last_row_wins: MG49
+      blank_csv_cells: kept-existing
+    health:
+      public_api: 200
+      storefront: 200
+      app: 200
+      ops: 302
+      unauth_import: 401
+      unauth_coverage: 403
+      medusa_api_error_lines: 0
+      medusa_worker_error_lines: 0
+    production_modified: true
+    doc: client-projects/client101/evidence/CHG-133/remove-routing-active-2026-12-27.md

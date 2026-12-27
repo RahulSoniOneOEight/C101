@@ -1,6 +1,6 @@
 change_id: CHG-133
 revision: 1
-status: production-authorized-pending-deploy
+status: deployed-and-applied
 request: >-
   Remove the pickup_routing_active column from the single product CSV template/master so
   pickup_service_pincodes is the only routing column. Product CSV routing rows are always active;
@@ -66,7 +66,21 @@ outcome:
   - Additive merge test passes (existing seller/SKU 302010 retained; new 302011/302012 written)
   - Minigold CSV regenerated: 52 columns, 14 rows, 2 primary + 12 route rows, Danpur, 3,336 pincodes per SKU in 7 chunks (500 max)
   - Production Validate-only exact CSV rows: HTTP 200 ready 14/14 failed 0 actions update 2 / route 12; applied null; no writes
-  pending_checks:
-  - Production-configured candidate build/verification and independent review
-  - Production template deployment, then Apply full regenerated Minigold CSV, then post-deploy verification
-  deploy: production-authorized-not-yet-deployed; current production remains bazarbee-prod-medusa:26c968d0-chg132r3
+  production_checks:
+  - Candidate image bazarbee-prod-medusa:428c66d4-chg133r1 built server-side from 428c66d4; ID sha256:a26b748907155882ec0d3930b630d180426b707a7e6552b6189059983f1b01df; static bundle/route/export/helper checks passed
+  - Independent review rev1 BLOCK (docs/state only, no code defect); recheck at 2d9b6bab PASS
+  - Deploy 2026-12-27T05:16:15Z-05:16:36Z; only medusa-api/medusa-worker recreated; API healthy, worker running
+  - Post-deploy Validate-only: master 52 cols/108 rows ready 108/108; multi-point ready 2 update,route; legacy active=no rejected; legacy active=yes accepted; covered 2/2; uncovered failed 2/2; zero writes
+  - Apply full 14-row Minigold CSV: HTTP 200 updated 14 failed 0; merge; batch pcb_2adf32dc2f0546458f73d5b11a2a3e81; points_created 0 reused 1 (Danpur pp_129ada01722d40b69ffd04243f5606d8); coverage_upserted 6672; coverage_removed 0; pins_cleared 0
+  - Post-Apply DB: points 3, coverage 10022 (3336 seller-wide + 6672 SKU pincode + 14 default, 0 inactive), batches 9; seller-wide 3336 unchanged to Basanwada; MG44/MG49 each 3336 distinct pincodes to Danpur; missing/extra/not-Danpur 0; commerce counts unchanged 674|679|1|1902
+  - Post-Apply master: 52 cols, 120 rows, Validate-only ready 120/120 failed 0, routing 28 valid, route_rows 14, default_rows 14, pincodes 6672, applied null; both Minigold SKUs 7 rows each with Danpur pickup and exact seller-wide pincode set
+  - Product fields applied per CSV; shared product prod_01MACVP82FZ6GMXG52XQ3MZCEK product-level title/model reflect last row MG49; variant-level prices/tiers/stock/names per SKU; blank cells kept existing values
+  - Health API/storefront/app 200, ops 302; unauth import 401; unauth coverage 403; medusa-api and medusa-worker error lines 0 since deploy
+  pending_checks: []
+  deploy: >-
+    deployed 2026-12-27T05:16:15Z-05:16:36Z; production image bazarbee-prod-medusa:428c66d4-chg133r1
+    (source 428c66d4550f47bcefa99b71a2026e246875a19d); rollback bazarbee-prod-medusa:26c968d0-chg132r3;
+    pre-deploy backups .env.bak-chg133-20261227T051546Z,
+    artifacts/buildkart-before-chg133-20261227T051546Z.dump,
+    artifacts/buildkart_experience-before-chg133-20261227T051546Z.dump;
+    Minigold full CSV applied via batch pcb_2adf32dc2f0546458f73d5b11a2a3e81
