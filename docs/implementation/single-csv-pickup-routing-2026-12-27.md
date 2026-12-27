@@ -105,12 +105,13 @@ The same file can also update prices on row 1 and routing on both rows in one Ap
   only the listed pincode keys for that seller/SKU and leaves all other existing routes
   (including other pincode groups/pickup points for the same SKU/seller) unchanged.
   Deactivate/remove routes in the routing ops console.
-- Product master export includes explicit SKU-specific routes (including SKU defaults as `ALL`,
-  active and inactive rows) and repeats extra points as routing-only rows with blank commerce
-  cells. Inherited seller-wide routes are not duplicated onto every SKU row; leaving them blank
-  keeps the current seller-wide routing untouched on re-import. For products whose effective mode
-  is `delivery_only`, stale explicit SKU coverage rows are not exported as routing cells (delivery
-  ignores pickup).
+- Product master export includes explicit active SKU-specific routes (including SKU defaults as
+  `ALL`) and repeats extra points as routing-only rows with blank commerce cells. Inactive SKU
+  coverage and coverage on inactive points are omitted; manage them in the routing console so
+  re-import cannot reactivate them. Inherited seller-wide routes are not duplicated onto every SKU
+  row; leaving them blank keeps the current seller-wide routing untouched on re-import. For
+  products whose effective mode is `delivery_only`, stale explicit SKU coverage rows are not
+  exported as routing cells (delivery ignores pickup).
 - Validate pickup-only readiness only counts routing rows whose product CSV rows ended ready in
   that same Validate (mirroring Apply's approved-row subset); a failed duplicate/invalid row
   cannot satisfy another row's pickup-only readiness in Validate.
@@ -122,7 +123,7 @@ The same file can also update prices on row 1 and routing on both rows in one Ap
 
 ## 5. Operator flow
 
-1. Admin → Import products → **Download master** (freshest file; 53 columns including new pickup
+1. Admin → Import products → **Download master** (freshest file; 52 columns including new pickup
    routing columns).
 2. Edit commerce cells and/or pickup details in the same CSV:
    - Commerce only: leave pickup cells and `pickup_service_pincodes` blank.

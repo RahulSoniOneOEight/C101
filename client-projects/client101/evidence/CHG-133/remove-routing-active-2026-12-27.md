@@ -2,7 +2,8 @@
 
 Date: 2026-12-27 · Lane E (local iteration B) · Branch `feat/simplify-pickup-template` ·
 Status: implemented locally, unit/typecheck and production Validate-only file check passed;
-**production code deploy and production Apply pending human approval**.
+**human production deploy + full-Minigold-CSV Apply authorized (`c2e450c0`); deploy/Apply pending
+after review doc/state corrections**. Production remains on `bazarbee-prod-medusa:26c968d0-chg132r3`.
 
 ## Trigger
 User requested removing `pickup_routing_active` from the product CSV template/master so
@@ -57,9 +58,35 @@ leaves additional existing pickup routes for the same SKU/seller unchanged.
   HTTP 200, rows 14, **ready 14/14, failed 0**, actions `update 2`, `route 12`, routing applied null.
   No production writes/Apply performed.
 
+## Independent review (revision 1)
+- Reviewer verdict: **BLOCK — documentation/governance-state inconsistency only; no functional
+  code defect found.**
+- Reviewer verified template 44 / master 52 / UI no active column, legacy `pickup_routing_active=no`
+  rejected with no routing entry, merge semantics preserve existing routes, inactive coverage
+  omitted from export, Minigold 14-row CSV has 52 cols + 3,336 unique pincodes per SKU, full Jest
+  241 tests and typechecks pass.
+- Findings: doc still said export includes inactive rows and master 53 columns (fixed); workflow
+  state/evidence still showed production unauthorized (updated for `c2e450c0`); optional low notes
+  on legacy `y` active token (no longer accepted; fail-closed) and test coverage of active coverage
+  on an inactive point.
+- Reviewer reran checks but did not access production/Docker; candidate build and release evidence
+  remain gates.
+
+## Production authorization (received)
+- Human answered **“Deploy template + Apply Minigold CSV”** and then **“Apply full CSV including
+  product fields”** on 2026-12-27. This authorizes:
+  1. deploying CHG-133 column removal to production (`medusa-api`/`medusa-worker` only), and
+  2. applying the full regenerated 14-row Minigold CSV, including its product fields (titles,
+     descriptions, prices/tiers, stock, images) and Danpur SKU routing for the 3,336 existing
+     serviceable pincodes per SKU.
+- Pre-Apply comparison confirmed the full CSV will change current Minigold product fields
+  (e.g. MG44 B2C 1699/1499 → file 1600/1350; MG49 selling 1400 → 1360); user explicitly approved
+  full CSV including product fields after being shown this difference.
+- Expected Apply: 14 rows ready/applied (2 update +12 route), `coverage_upserted=6672`,
+  `coverage_removed=0`; seller-wide Basanwada 3,336 routes remain. Separate rollback via routing
+  batch and DB backups.
+
 ## Pending
-- Build/rehearse production candidate and independent review of CHG-133 diff.
-- Human authorization to deploy CHG-133 template/code change to production.
-- Separate explicit approval before applying the regenerated Minigold CSV in production (this would
-  write SKU-specific Danpur coverage for 3,336 pincodes per Minigold SKU; no seller-wide routes
-  are removed).
+- Correct docs/workflow/evidence findings above (in progress); recheck independent reviewer.
+- Deploy CHG-133 candidate (server-built `428c66d4-chg133r1`) and Apply full Minigold CSV; verify
+  post-deploy Validate-only/health/DB counts and record release evidence.

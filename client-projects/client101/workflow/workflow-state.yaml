@@ -1911,10 +1911,11 @@ active_changes:
 
 - change_id: CHG-133
   revision: 1
-  status: implemented-local
+  status: production-authorized-pending-deploy
   implementation_authorized: true
-  production_release_authorized: false
-  scope: remove-pickup-routing-active-column-local-qc-passed-pending-candidate-review-and-deploy-approval
+  production_release_authorized: true
+  production_approval_source: chat-deploy-chg133-and-apply-minigold-full-2026-12-27
+  scope: remove-pickup-routing-active-column-approved-deploy-and-full-minigold-apply-pending-review-recheck
   lane: E
   local_iteration_lane: B
   proposal: client-projects/client101/changes/CHG-133.yaml
@@ -1926,9 +1927,12 @@ active_changes:
     template_columns: 44-master-52
     merge_additional_route: unit-test-pass
     minigold_csv: regenerated-52-cols-14-rows-danpur-3336-pincodes-per-sku-production-validate-ready-14-14
-    production_candidate_image: pending
-    independent_review: pending
+    production_candidate_image: server-built-428c66d4-chg133r1-pending-static-verification-and-switch
+    independent_review_rev1: BLOCK-docs-and-state-only-no-functional-defect
+    independent_review_docs_fix: local-corrected-pending-recheck
   production_release:
-    status: not-deployed-pending-candidate-review-and-human-approval
+    status: authorized-not-deployed-pending-review-recheck
     production_image: bazarbee-prod-medusa:26c968d0-chg132r3
-    minigold_apply_authorized: false
+    candidate_image: bazarbee-prod-medusa:428c66d4-chg133r1
+    minigold_apply_authorized: true
+    minigold_apply_scope: full-csv-including-product-fields
